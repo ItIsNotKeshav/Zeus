@@ -14,6 +14,12 @@
 
 use super::*;
 
+/// Most archived chats held in memory before spilling a batch to the archive,
+/// so a long history sync with many archived groups stays bounded in RAM.
+const MAX_DEFERRED_CHATS: usize = 64;
+/// Archived chats committed together in one idle pass.
+const DEFERRED_BATCH: usize = 8;
+
 impl Worker {
     /// Takes the archived chats out of a history chunk and queues them, so
     /// the rest of the chunk can be filed first. Returns how many were queued.
@@ -56,9 +62,25 @@ impl Worker {
             .any(|(queued, _)| *queued == id);
         if queued || self.history_chat_archived(&id, &chat) {
             self.deferred_history.push_back((id, chat));
+            if self.deferred_history.len() > MAX_DEFERRED_CHATS {
+                self.file_deferred_history();
+            }
             None
         } else {
             Some(chat)
+        }
+    }
+
+    /// Updates queued keys when a privacy id maps to its phone-number id so
+    /// opening the chat or receiving another chunk matches what is queued.
+    pub(super) fn rekey_deferred_history(&mut self, from: &str, to: &str) {
+        if from == to {
+            return;
+        }
+        for (queued, _) in &mut self.deferred_history {
+            if queued == from {
+                *queued = to.to_owned();
+            }
         }
     }
 
@@ -74,16 +96,30 @@ impl Worker {
         })
     }
 
-    /// Files the next queued archived chat. The worker calls this only when
-    /// no command or WhatsApp event is waiting.
+    /// Files the next batch of queued archived chats. The worker calls this
+    /// only when no command or WhatsApp event is waiting.
     pub(super) fn file_deferred_history(&mut self) {
-        let Some((_, chat)) = self.deferred_history.pop_front() else {
+        let count = self.deferred_history.len().min(DEFERRED_BATCH);
+        if count == 0 {
             return;
-        };
-        self.file_history_chats(vec![chat]);
+        }
+        let batch: Vec<ParsedChat> = self
+            .deferred_history
+            .drain(..count)
+            .map(|(_, chat)| chat)
+            .collect();
+        self.file_history_chats(batch);
         if self.deferred_history.is_empty() {
             log::info!("history: archived chats filed");
             self.emit_chats();
+        }
+    }
+
+    /// Files all remaining queued archived chats before shutdown so initial
+    /// history sync chunks are not lost when Zeus closes.
+    pub(super) fn flush_deferred_history(&mut self) {
+        while !self.deferred_history.is_empty() {
+            self.file_deferred_history();
         }
     }
 
@@ -162,6 +198,27 @@ mod tests {
         let mut parsed = chunk();
         worker.defer_archived_history(&mut parsed);
         worker.file_deferred_chat(ARCHIVED);
+        assert!(worker.archive.chat(ARCHIVED).unwrap().is_some());
+        assert!(worker.deferred_history.is_empty());
+    }
+
+    #[test]
+    fn rekeying_moves_queued_privacy_id_chats() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let mut parsed = history("999@lid", &[1, 2]);
+        parsed.chats[0].archived = Some(true);
+        worker.defer_archived_history(&mut parsed);
+        worker.rekey_deferred_history("999@lid", "15551234567@s.whatsapp.net");
+        worker.file_deferred_chat("15551234567@s.whatsapp.net");
+        assert!(worker.deferred_history.is_empty());
+    }
+
+    #[test]
+    fn flush_writes_all_queued_archived_chats() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let mut parsed = chunk();
+        worker.defer_archived_history(&mut parsed);
+        worker.flush_deferred_history();
         assert!(worker.archive.chat(ARCHIVED).unwrap().is_some());
         assert!(worker.deferred_history.is_empty());
     }
