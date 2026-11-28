@@ -19,7 +19,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Instant;
 
 use egui::{Rect, Vec2, pos2, vec2};
@@ -56,6 +56,16 @@ const CACHE_PAGES: usize = 32;
 const ZOOM_SETTLE: f64 = 0.18;
 /// Stack for the worker threads: a deeply nested file recurses.
 const STACK: usize = 16 << 20;
+/// Largest PDF the in-app viewer reads into memory; larger files open in the
+/// system viewer instead.
+const MAX_FILE_BYTES: u64 = 128 << 20;
+/// Most pages the in-app viewer will index or lay out; guards against crafted
+/// page-tree bombs from untrusted senders.
+const MAX_PAGES: usize = 2_000;
+/// Most glyphs retained for search on a single page.
+const MAX_TEXT_GLYPHS_PER_PAGE: usize = 50_000;
+/// Most folded characters retained across a whole document for search.
+const MAX_TOTAL_TEXT_CHARS: usize = 4_000_000;
 
 /// Whether `path` holds a PDF: its header, `%PDF-`, within the first
 /// kilobyte, where the format allows junk before it. Reads that kilobyte.
@@ -283,9 +293,14 @@ impl Shared {
     }
 }
 
+enum Source {
+    Bytes(Arc<Vec<u8>>),
+    File(PathBuf),
+}
+
 /// The threads behind one open document.
 struct Worker {
-    bytes: Arc<Vec<u8>>,
+    bytes: Arc<OnceLock<Arc<Vec<u8>>>>,
     shared: Arc<Shared>,
     replies: Receiver<Reply>,
     sender: Sender<Reply>,
@@ -294,22 +309,26 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(bytes: Arc<Vec<u8>>, ctx: egui::Context) -> Self {
+    fn start(source: Source, ctx: egui::Context) -> Self {
         let shared = Arc::new(Shared {
             queue: Mutex::new(Queue::default()),
             wake: Condvar::new(),
             closed: AtomicBool::new(false),
         });
+        let bytes = Arc::new(OnceLock::new());
+        if let Source::Bytes(ref data) = source {
+            let _ = bytes.set(data.clone());
+        }
         let (sender, replies) = channel();
         {
-            let bytes = bytes.clone();
+            let bytes_slot = bytes.clone();
             let shared = shared.clone();
             let replies = sender.clone();
             let ctx = ctx.clone();
             let spawned = std::thread::Builder::new()
                 .name("pdf-render".into())
                 .stack_size(STACK)
-                .spawn(move || render_thread(&bytes, &shared, &replies, &ctx));
+                .spawn(move || render_thread(source, &bytes_slot, &shared, &replies, &ctx));
             if let Err(error) = spawned {
                 log::warn!("pdf: could not start the render thread: {error}");
                 let _ = sender.send(Reply::Failed(Failure::Unreadable));
@@ -329,8 +348,10 @@ impl Worker {
         if self.text_started {
             return;
         }
+        let Some(bytes) = self.bytes.get().cloned() else {
+            return;
+        };
         self.text_started = true;
-        let bytes = self.bytes.clone();
         let shared = self.shared.clone();
         let sender = self.sender.clone();
         let ctx = self.ctx.clone();
@@ -376,7 +397,7 @@ impl Drop for Worker {
 fn open(bytes: &Arc<Vec<u8>>) -> Result<hayro::hayro_syntax::Pdf, Failure> {
     use hayro::hayro_syntax::{LoadPdfError, Pdf};
     match Pdf::new(bytes.clone()) {
-        Ok(pdf) if !pdf.pages().is_empty() => Ok(pdf),
+        Ok(pdf) if !pdf.pages().is_empty() && pdf.pages().len() <= MAX_PAGES => Ok(pdf),
         Ok(_) => Err(Failure::Unreadable),
         Err(LoadPdfError::Decryption(_)) => Err(Failure::Locked),
         Err(_) => Err(Failure::Unreadable),
@@ -399,7 +420,8 @@ fn contained<T>(work: impl FnOnce() -> T) -> Option<T> {
 }
 
 fn render_thread(
-    bytes: &Arc<Vec<u8>>,
+    source: Source,
+    bytes_slot: &OnceLock<Arc<Vec<u8>>>,
     shared: &Shared,
     sender: &Sender<Reply>,
     ctx: &egui::Context,
@@ -410,7 +432,25 @@ fn render_thread(
         ctx.request_repaint();
     };
     let started = Instant::now();
-    let pdf = match contained(|| open(bytes)).unwrap_or(Err(Failure::Unreadable)) {
+    let bytes = match source {
+        Source::Bytes(data) => data,
+        Source::File(path) => {
+            let Ok(data) = std::fs::read(&path) else {
+                log::info!("pdf: could not read document");
+                reply(Reply::Failed(Failure::Unreadable));
+                return;
+            };
+            if data.len() as u64 > MAX_FILE_BYTES {
+                log::info!("pdf: document exceeds {MAX_FILE_BYTES} bytes");
+                reply(Reply::Failed(Failure::Unreadable));
+                return;
+            }
+            let data = Arc::new(data);
+            let _ = bytes_slot.set(data.clone());
+            data
+        }
+    };
+    let pdf = match contained(|| open(&bytes)).unwrap_or(Err(Failure::Unreadable)) {
         Ok(pdf) => pdf,
         Err(failure) => {
             log::info!("pdf: could not open a document ({failure:?})");
@@ -525,12 +565,19 @@ fn text_thread(
     };
     let interpreter = hayro::hayro_interpret::InterpreterSettings::default();
     let started = Instant::now();
+    let mut total_chars = 0usize;
     for index in 0..pages.min(pdf.pages().len()) {
         if shared.closed.load(Ordering::Acquire) {
             return;
         }
-        let page = &pdf.pages()[index];
-        let text = contained(|| page_text(page, &interpreter)).unwrap_or_default();
+        let text = if total_chars < MAX_TOTAL_TEXT_CHARS {
+            let page = &pdf.pages()[index];
+            let extracted = contained(|| page_text(page, &interpreter)).unwrap_or_default();
+            total_chars = total_chars.saturating_add(extracted.chars.len());
+            extracted
+        } else {
+            PageText::default()
+        };
         let _ = sender.send(Reply::Text(index, text));
         // Results show as pages come in, without a repaint for every one.
         if index % 8 == 7 || index + 1 == pages {
@@ -618,6 +665,9 @@ impl<'a> hayro::hayro_interpret::Device<'a> for TextDevice {
                     bounds.y1 as f32 / self.size.y,
                 ),
             );
+            if self.glyphs.len() >= MAX_TEXT_GLYPHS_PER_PAGE {
+                break;
+            }
             if rect.is_finite() {
                 self.glyphs.push((unicode, rect));
             }
@@ -808,9 +858,9 @@ pub struct Viewer {
 }
 
 impl Viewer {
-    /// Reads `path` and starts rendering it. The read is the only work on
-    /// this thread: a chat's PDF is already on disk, and even a large one
-    /// reads in milliseconds.
+    /// Validates `path` and starts reading and rendering it on the worker
+    /// thread. Files larger than [`MAX_FILE_BYTES`] return an error so the
+    /// caller can hand them to the system viewer.
     pub fn open(
         path: PathBuf,
         title: String,
@@ -818,12 +868,37 @@ impl Viewer {
         message: String,
         ctx: &egui::Context,
     ) -> std::io::Result<Self> {
-        let bytes = Arc::new(std::fs::read(&path)?);
-        Ok(Self::from_bytes(bytes, path, title, chat, message, ctx))
+        let meta = std::fs::metadata(&path)?;
+        if meta.len() > MAX_FILE_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "PDF exceeds in-app viewer size limit",
+            ));
+        }
+        Ok(Self::from_source(
+            Source::File(path.clone()),
+            path,
+            title,
+            chat,
+            message,
+            ctx,
+        ))
     }
 
+    #[cfg(test)]
     fn from_bytes(
         bytes: Arc<Vec<u8>>,
+        path: PathBuf,
+        title: String,
+        chat: ChatId,
+        message: String,
+        ctx: &egui::Context,
+    ) -> Self {
+        Self::from_source(Source::Bytes(bytes), path, title, chat, message, ctx)
+    }
+
+    fn from_source(
+        source: Source,
         path: PathBuf,
         title: String,
         chat: ChatId,
@@ -835,7 +910,7 @@ impl Viewer {
             title,
             chat,
             message,
-            worker: Worker::start(bytes, ctx.clone()),
+            worker: Worker::start(source, ctx.clone()),
             load: Load::Opening,
             zoom: 1.0,
             zoomed_at: f64::NEG_INFINITY,
