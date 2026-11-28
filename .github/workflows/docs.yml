@@ -3,7 +3,6 @@ name: Docs
 # Upstream ZapFast docs workflow; manual dispatch only on Zeus.
 on:
   workflow_dispatch:
-  workflow_dispatch:
 
 permissions:
   contents: read
