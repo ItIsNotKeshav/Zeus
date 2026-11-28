@@ -238,7 +238,7 @@ impl Draft {
         if self.text.trim().is_empty() {
             return Err(Invalid::NoText);
         }
-        if self.text.len() > MAX_TEXT {
+        if self.text.chars().count() > MAX_TEXT {
             return Err(Invalid::TooLong);
         }
         let due = parse_local(&self.date, &self.time, zone)?;
@@ -500,6 +500,8 @@ mod tests {
         assert_eq!(draft.validated(NOON, &zone), Err(Invalid::BadDate));
         draft.date = "2026-11-28".into();
         draft.time = "13:00".into();
+        draft.text = "😀".repeat(MAX_TEXT);
+        assert_eq!(draft.validated(NOON, &zone), Ok(NOON + 3600));
         draft.text = "x".repeat(MAX_TEXT + 1);
         assert_eq!(draft.validated(NOON, &zone), Err(Invalid::TooLong));
     }

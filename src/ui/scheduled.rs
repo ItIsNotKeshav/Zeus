@@ -222,7 +222,11 @@ pub fn list(app: &mut App, ui: &mut egui::Ui, chat: &str) {
                         );
                         // One line of the text: the dialog is a list, and
                         // Edit shows the rest.
-                        let first = row.text.lines().next().unwrap_or_default();
+                        let first = row
+                            .text
+                            .lines()
+                            .find(|line| !line.trim().is_empty())
+                            .unwrap_or_default();
                         theme::text(ui, first, theme::regular(theme::TEXT_BODY), palette.text);
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
