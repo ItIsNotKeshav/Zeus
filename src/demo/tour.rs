@@ -752,9 +752,15 @@ impl Tour {
                 Gesture::Move(target) => {
                     let Some(end) = self.target(target, app, ctx) else {
                         self.failed = true;
-                        log::error!("tour stopped: missing UI target {target:?} at step {}", self.next);
+                        log::error!(
+                            "tour stopped: missing UI target {target:?} at step {}",
+                            self.next
+                        );
                         #[cfg(test)]
-                        eprintln!("tour stopped: missing UI target {target:?} at step {}", self.next);
+                        eprintln!(
+                            "tour stopped: missing UI target {target:?} at step {}",
+                            self.next
+                        );
                         self.marks.failed(at, self.next);
                         return;
                     };
@@ -1018,7 +1024,8 @@ impl Tour {
                             if rect.intersects(clipped.clip_rect) {
                                 let spot = transform * rect.center();
                                 self.labels.insert(text.galley.text().to_owned(), spot);
-                                self.spots.push((text.galley.text().to_owned(), spot, layer.order));
+                                self.spots
+                                    .push((text.galley.text().to_owned(), spot, layer.order));
                             }
                         }
                     }
