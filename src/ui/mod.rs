@@ -36,6 +36,7 @@ pub mod rail;
 pub mod reaction_list;
 mod room;
 pub(crate) mod rounded_clip;
+pub mod scheduled;
 pub(crate) mod scroll_springs;
 pub mod settings;
 pub mod setup;

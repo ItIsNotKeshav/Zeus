@@ -100,6 +100,15 @@ pub struct Account {
     pub sticker_import_pending: bool,
     pub sticker_link: String,
     pub poll_draft: PollDraft,
+    /// Scheduled messages (beta): every reminder of this account, soonest
+    /// first, as the worker last sent them.
+    pub scheduled: Vec<crate::scheduled::Scheduled>,
+    /// What the schedule dialog holds.
+    pub schedule_draft: crate::scheduled::Draft,
+    /// Reminders that came due in the open chat while one of our messages
+    /// was being edited there: the composer holds the edit, so they wait
+    /// until it is done (`App::release_held_reminders`).
+    pub(crate) held_reminders: Vec<crate::scheduled::Scheduled>,
     /// What the location dialog has to read, cleared when it opens.
     pub location_draft: String,
     pub poll_creating: bool,
@@ -239,6 +248,9 @@ impl Account {
             sticker_import_pending: false,
             sticker_link: String::new(),
             poll_draft: Default::default(),
+            scheduled: Vec::new(),
+            schedule_draft: Default::default(),
+            held_reminders: Vec::new(),
             location_draft: String::new(),
             poll_creating: false,
             poll_voting: HashSet::new(),

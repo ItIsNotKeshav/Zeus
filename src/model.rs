@@ -2693,6 +2693,11 @@ pub enum Dialog {
         messages: Vec<String>,
     },
     CreatePoll(ChatId),
+    /// Scheduled messages (beta): picks the text and time of a new or
+    /// changed reminder for a chat. The draft is `Account::schedule_draft`.
+    ScheduleMessage(ChatId),
+    /// Scheduled messages (beta): the chat's reminders, to change or cancel.
+    ScheduledMessages(ChatId),
     /// Picks the spot to send, from coordinates or a map link.
     SendLocation(ChatId),
     PollResults {
@@ -3045,6 +3050,17 @@ pub enum Action {
         chat: ChatId,
         draft: PollDraft,
     },
+    /// Opens the schedule dialog for the chat's composer text (beta).
+    ComposeScheduled(ChatId),
+    /// Opens the schedule dialog on an existing reminder (beta).
+    EditScheduled(i64),
+    /// Stores the schedule dialog's reminder: a new one, or the one it edits.
+    SaveScheduled {
+        chat: ChatId,
+        draft: crate::scheduled::Draft,
+    },
+    /// Cancels a reminder (beta).
+    CancelScheduled(i64),
     RefreshPoll {
         chat: ChatId,
         message: String,
