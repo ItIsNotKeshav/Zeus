@@ -327,14 +327,62 @@ fn made_for_this<T>(made_for: &Weak<T>, context: &Arc<T>) -> bool {
     std::ptr::eq(made_for.as_ptr(), Arc::as_ptr(context))
 }
 
-/// The two programs, and the render targets for each size frosted lately.
-struct Glass {
-    blur: glow::Program,
-    compose: glow::Program,
-    vao: glow::VertexArray,
+struct BlurUniforms {
+    texture: Option<glow::UniformLocation>,
+    step: Option<glow::UniformLocation>,
+}
+
+struct ComposeUniforms {
+    sharp: Option<glow::UniformLocation>,
+    blur: Option<glow::UniformLocation>,
+    light: Option<glow::UniformLocation>,
+    fade: Option<glow::UniformLocation>,
+    saturation: Option<glow::UniformLocation>,
+    size: Option<glow::UniformLocation>,
+    radius: Option<glow::UniformLocation>,
+    amount: Option<glow::UniformLocation>,
+}
+
+struct SheetBlurUniforms {
+    texture: Option<glow::UniformLocation>,
+    step: Option<glow::UniformLocation>,
+    origin: Option<glow::UniformLocation>,
+    extent: Option<glow::UniformLocation>,
+    low: Option<glow::UniformLocation>,
+    high: Option<glow::UniformLocation>,
+}
+
+struct SheetLayUniforms {
+    blur: Option<glow::UniformLocation>,
+    light: Option<glow::UniformLocation>,
+    origin: Option<glow::UniformLocation>,
+    extent: Option<glow::UniformLocation>,
+    low: Option<glow::UniformLocation>,
+    high: Option<glow::UniformLocation>,
+    fade: Option<glow::UniformLocation>,
+    saturation: Option<glow::UniformLocation>,
+    size: Option<glow::UniformLocation>,
+    radius: Option<glow::UniformLocation>,
+}
+
+/// Render targets for each size frosted lately, separated so `frost` can
+/// borrow cached uniform locations alongside a mutable target set.
+#[derive(Default)]
+struct TargetPool {
     sets: Vec<Targets>,
     /// Counts frosts, to find the set used least lately.
     clock: u64,
+}
+
+/// The two programs, their cached uniform locations, and the render targets
+/// for each size frosted lately.
+struct Glass {
+    blur: glow::Program,
+    blur_uniforms: BlurUniforms,
+    compose: glow::Program,
+    compose_uniforms: ComposeUniforms,
+    vao: glow::VertexArray,
+    pool: TargetPool,
     /// What a sheet blurs with, or nothing where its programs would not
     /// build; its frosts then go on their own.
     sheet: Option<SheetObjects>,
@@ -345,7 +393,9 @@ struct Glass {
 /// progressive frosts keep.
 struct SheetObjects {
     blur: glow::Program,
+    blur_uniforms: SheetBlurUniforms,
     lay: glow::Program,
+    lay_uniforms: SheetLayUniforms,
     atlas: [Target; 3],
 }
 
@@ -496,16 +546,31 @@ impl Glass {
             let blur = program(gl, header, BLUR)?;
             let compose = program(gl, header, COMPOSE)?;
             let vao = gl.create_vertex_array().ok()?;
+            let blur_uniforms = BlurUniforms {
+                texture: gl.get_uniform_location(blur, "u_texture"),
+                step: gl.get_uniform_location(blur, "u_step"),
+            };
+            let compose_uniforms = ComposeUniforms {
+                sharp: gl.get_uniform_location(compose, "u_sharp"),
+                blur: gl.get_uniform_location(compose, "u_blur"),
+                light: gl.get_uniform_location(compose, "u_light"),
+                fade: gl.get_uniform_location(compose, "u_fade"),
+                saturation: gl.get_uniform_location(compose, "u_saturation"),
+                size: gl.get_uniform_location(compose, "u_size"),
+                radius: gl.get_uniform_location(compose, "u_radius"),
+                amount: gl.get_uniform_location(compose, "u_amount"),
+            };
             let sheet = SheetObjects::new(gl, header);
             if sheet.is_none() {
                 log::info!("shared glass unavailable: each frost copies its own");
             }
             Some(Self {
                 blur,
+                blur_uniforms,
                 compose,
+                compose_uniforms,
                 vao,
-                sets: Vec::new(),
-                clock: 0,
+                pool: TargetPool::default(),
                 sheet,
             })
         }
@@ -556,31 +621,6 @@ impl Glass {
         true
     }
 
-    /// The targets already `size` pixels, else the ones used least lately,
-    /// or new ones while there are fewer than [`TARGET_SETS`].
-    unsafe fn targets(&mut self, gl: &glow::Context, size: (i32, i32)) -> Option<&mut Targets> {
-        self.clock += 1;
-        let at = match self.sets.iter().position(|set| set.sharp.size == size) {
-            Some(at) => at,
-            None if self.sets.len() < TARGET_SETS => {
-                // SAFETY: called on the painting thread with its context current.
-                let set = unsafe {
-                    Targets {
-                        sharp: Target::new(gl)?,
-                        small: [Target::new(gl)?, Target::new(gl)?, Target::new(gl)?],
-                        used: 0,
-                    }
-                };
-                self.sets.push(set);
-                self.sets.len() - 1
-            }
-            None => (0..self.sets.len()).min_by_key(|&at| self.sets[at].used)?,
-        };
-        let set = &mut self.sets[at];
-        set.used = self.clock;
-        Some(set)
-    }
-
     /// Blurs the region of the bound framebuffer under `info`'s rectangle,
     /// `amount` of the way from sharp to blurred.
     unsafe fn frost(
@@ -608,8 +648,10 @@ impl Glass {
             (h / strength.downscale).max(1),
         );
         let (blur, compose, vao) = (self.blur, self.compose, self.vao);
+        let blur_u = &self.blur_uniforms;
+        let compose_u = &self.compose_uniforms;
         unsafe {
-            let Some(set) = self.targets(gl, (w, h)) else {
+            let Some(set) = self.pool.targets(gl, (w, h)) else {
                 return;
             };
             let screen = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
@@ -640,8 +682,7 @@ impl Glass {
             gl.bind_vertex_array(Some(vao));
             gl.use_program(Some(blur));
             gl.active_texture(glow::TEXTURE0);
-            gl.uniform_1_i32(gl.get_uniform_location(blur, "u_texture").as_ref(), 0);
-            let step = gl.get_uniform_location(blur, "u_step");
+            gl.uniform_1_i32(blur_u.texture.as_ref(), 0);
             gl.viewport(0, 0, small.0, small.1);
             for pass in 0..strength.passes {
                 if pass == 1 && strength.progressive {
@@ -664,7 +705,7 @@ impl Glass {
                     gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(set.small[to].framebuffer));
                     gl.bind_texture(glow::TEXTURE_2D, Some(set.small[from].texture));
                     gl.uniform_2_f32(
-                        step.as_ref(),
+                        blur_u.step.as_ref(),
                         direction.0 / small.0 as f32,
                         direction.1 / small.1 as f32,
                     );
@@ -694,15 +735,14 @@ impl Glass {
             };
             gl.active_texture(glow::TEXTURE2);
             gl.bind_texture(glow::TEXTURE_2D, Some(set.small[light].texture));
-            let uniform = |name| gl.get_uniform_location(compose, name);
-            gl.uniform_1_i32(uniform("u_sharp").as_ref(), 0);
-            gl.uniform_1_i32(uniform("u_blur").as_ref(), 1);
-            gl.uniform_1_i32(uniform("u_light").as_ref(), 2);
-            gl.uniform_1_f32(uniform("u_fade").as_ref(), fade as f32 / h as f32);
-            gl.uniform_1_f32(uniform("u_saturation").as_ref(), SATURATION);
-            gl.uniform_2_f32(uniform("u_size").as_ref(), w as f32, h as f32);
-            gl.uniform_1_f32(uniform("u_radius").as_ref(), radius);
-            gl.uniform_1_f32(uniform("u_amount").as_ref(), amount);
+            gl.uniform_1_i32(compose_u.sharp.as_ref(), 0);
+            gl.uniform_1_i32(compose_u.blur.as_ref(), 1);
+            gl.uniform_1_i32(compose_u.light.as_ref(), 2);
+            gl.uniform_1_f32(compose_u.fade.as_ref(), fade as f32 / h as f32);
+            gl.uniform_1_f32(compose_u.saturation.as_ref(), SATURATION);
+            gl.uniform_2_f32(compose_u.size.as_ref(), w as f32, h as f32);
+            gl.uniform_1_f32(compose_u.radius.as_ref(), radius);
+            gl.uniform_1_f32(compose_u.amount.as_ref(), amount);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.active_texture(glow::TEXTURE1);
@@ -714,12 +754,63 @@ impl Glass {
     }
 }
 
+impl TargetPool {
+    /// The targets already `size` pixels, else the ones used least lately,
+    /// or new ones while there are fewer than [`TARGET_SETS`].
+    unsafe fn targets(&mut self, gl: &glow::Context, size: (i32, i32)) -> Option<&mut Targets> {
+        self.clock += 1;
+        let at = match self.sets.iter().position(|set| set.sharp.size == size) {
+            Some(at) => at,
+            None if self.sets.len() < TARGET_SETS => {
+                // SAFETY: called on the painting thread with its context current.
+                let set = unsafe {
+                    Targets {
+                        sharp: Target::new(gl)?,
+                        small: [Target::new(gl)?, Target::new(gl)?, Target::new(gl)?],
+                        used: 0,
+                    }
+                };
+                self.sets.push(set);
+                self.sets.len() - 1
+            }
+            None => (0..self.sets.len()).min_by_key(|&at| self.sets[at].used)?,
+        };
+        let set = &mut self.sets[at];
+        set.used = self.clock;
+        Some(set)
+    }
+}
+
 impl SheetObjects {
     unsafe fn new(gl: &glow::Context, header: &str) -> Option<Self> {
         unsafe {
+            let blur = program(gl, header, SHEET_BLUR)?;
+            let lay = program(gl, header, SHEET_LAY)?;
+            let blur_uniforms = SheetBlurUniforms {
+                texture: gl.get_uniform_location(blur, "u_texture"),
+                step: gl.get_uniform_location(blur, "u_step"),
+                origin: gl.get_uniform_location(blur, "u_origin"),
+                extent: gl.get_uniform_location(blur, "u_extent"),
+                low: gl.get_uniform_location(blur, "u_low"),
+                high: gl.get_uniform_location(blur, "u_high"),
+            };
+            let lay_uniforms = SheetLayUniforms {
+                blur: gl.get_uniform_location(lay, "u_blur"),
+                light: gl.get_uniform_location(lay, "u_light"),
+                origin: gl.get_uniform_location(lay, "u_origin"),
+                extent: gl.get_uniform_location(lay, "u_extent"),
+                low: gl.get_uniform_location(lay, "u_low"),
+                high: gl.get_uniform_location(lay, "u_high"),
+                fade: gl.get_uniform_location(lay, "u_fade"),
+                saturation: gl.get_uniform_location(lay, "u_saturation"),
+                size: gl.get_uniform_location(lay, "u_size"),
+                radius: gl.get_uniform_location(lay, "u_radius"),
+            };
             Some(Self {
-                blur: program(gl, header, SHEET_BLUR)?,
-                lay: program(gl, header, SHEET_LAY)?,
+                blur,
+                blur_uniforms,
+                lay,
+                lay_uniforms,
                 atlas: [Target::new(gl)?, Target::new(gl)?, Target::new(gl)?],
             })
         }
@@ -794,15 +885,8 @@ impl SheetObjects {
             gl.bind_vertex_array(Some(vao));
             gl.use_program(Some(self.blur));
             gl.active_texture(glow::TEXTURE0);
-            let uniform = |name| gl.get_uniform_location(self.blur, name);
-            gl.uniform_1_i32(uniform("u_texture").as_ref(), 0);
-            let (step, origin, extent, low, high) = (
-                uniform("u_step"),
-                uniform("u_origin"),
-                uniform("u_extent"),
-                uniform("u_low"),
-                uniform("u_high"),
-            );
+            let u = &self.blur_uniforms;
+            gl.uniform_1_i32(u.texture.as_ref(), 0);
             let atlas = (size.0 as f32, size.1 as f32);
             for pass in 0..passes {
                 if pass == 1 {
@@ -828,10 +912,14 @@ impl SheetObjects {
                 for (from, to, direction) in [(0, 1, (1.0, 0.0)), (1, 0, (0.0, 1.0))] {
                     gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(self.atlas[to].framebuffer));
                     gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas[from].texture));
-                    gl.uniform_2_f32(step.as_ref(), direction.0 / atlas.0, direction.1 / atlas.1);
+                    gl.uniform_2_f32(
+                        u.step.as_ref(),
+                        direction.0 / atlas.0,
+                        direction.1 / atlas.1,
+                    );
                     for tile in tiles.iter().flatten().filter(|tile| tile.passes > pass) {
                         gl.viewport(tile.at.0, tile.at.1, tile.size.0, tile.size.1);
-                        set_tile(gl, tile, atlas, [&origin, &extent, &low, &high]);
+                        set_tile(gl, tile, atlas, [&u.origin, &u.extent, &u.low, &u.high]);
                         gl.draw_arrays(glow::TRIANGLES, 0, 3);
                     }
                 }
@@ -877,24 +965,14 @@ impl SheetObjects {
             gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas[light].texture));
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(self.atlas[0].texture));
-            let uniform = |name| gl.get_uniform_location(self.lay, name);
-            gl.uniform_1_i32(uniform("u_blur").as_ref(), 0);
-            gl.uniform_1_i32(uniform("u_light").as_ref(), 1);
-            set_tile(
-                gl,
-                &tile,
-                atlas,
-                [
-                    &uniform("u_origin"),
-                    &uniform("u_extent"),
-                    &uniform("u_low"),
-                    &uniform("u_high"),
-                ],
-            );
-            gl.uniform_1_f32(uniform("u_fade").as_ref(), fade as f32 / h as f32);
-            gl.uniform_1_f32(uniform("u_saturation").as_ref(), SATURATION);
-            gl.uniform_2_f32(uniform("u_size").as_ref(), w as f32, h as f32);
-            gl.uniform_1_f32(uniform("u_radius").as_ref(), radius);
+            let u = &self.lay_uniforms;
+            gl.uniform_1_i32(u.blur.as_ref(), 0);
+            gl.uniform_1_i32(u.light.as_ref(), 1);
+            set_tile(gl, &tile, atlas, [&u.origin, &u.extent, &u.low, &u.high]);
+            gl.uniform_1_f32(u.fade.as_ref(), fade as f32 / h as f32);
+            gl.uniform_1_f32(u.saturation.as_ref(), SATURATION);
+            gl.uniform_2_f32(u.size.as_ref(), w as f32, h as f32);
+            gl.uniform_1_f32(u.radius.as_ref(), radius);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_texture(glow::TEXTURE_2D, None);
             gl.active_texture(glow::TEXTURE1);
@@ -997,6 +1075,12 @@ unsafe fn program(gl: &glow::Context, header: &str, fragment: &str) -> Option<gl
             gl.compile_shader(shader);
             if !gl.get_shader_compile_status(shader) {
                 log::warn!("frosted header shader: {}", gl.get_shader_info_log(shader));
+                gl.delete_shader(shader);
+                for prev in shaders {
+                    gl.detach_shader(program, prev);
+                    gl.delete_shader(prev);
+                }
+                gl.delete_program(program);
                 return None;
             }
             gl.attach_shader(program, shader);
@@ -1012,6 +1096,7 @@ unsafe fn program(gl: &glow::Context, header: &str, fragment: &str) -> Option<gl
                 "frosted header program: {}",
                 gl.get_program_info_log(program)
             );
+            gl.delete_program(program);
             return None;
         }
         Some(program)
