@@ -8,11 +8,12 @@
 //! glyphs once (invisible ones too, so a scan's OCR layer is found), and
 //! sends each page's text back as it goes.
 //!
-//! The window says which pages it wants each frame, nearest first, and the
-//! worker takes the head of that list, so pages scrolled past are never
-//! rendered. Finished pages come back as pixels, which the window uploads a
-//! couple per frame and keeps under `BUDGET`, dropping the pages farthest
-//! from the one being read. Everything is let go when the viewer closes.
+//! The window says which pages it wants each frame, nearest first and only
+//! as many as `BUDGET` holds, and the worker takes the head of that list, so
+//! pages scrolled past are never rendered. Finished pages come back as
+//! pixels, which the window uploads a couple per frame and keeps under
+//! `BUDGET`, dropping pages no longer wanted first, farthest from the one
+//! being read. Everything is let go when the viewer closes.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -900,6 +901,10 @@ impl Viewer {
         now: f64,
     ) {
         let zooming = self.zooming(now);
+        let wanted = within_budget(wanted, self.pages(), &visible, |page| {
+            self.textures.get(&page).map(|held| held.bytes)
+        });
+        let wanted = wanted.as_slice();
         let textures = &self.textures;
         let failed = &self.failed;
         let mut arrived = std::mem::take(&mut self.arrived);
@@ -934,7 +939,8 @@ impl Viewer {
         );
         self.arrived = arrived;
         self.apply(ctx);
-        self.evict(visible, center);
+        let keep: Vec<usize> = wanted.iter().map(|(page, _)| *page).collect();
+        self.evict(visible, center, &keep);
     }
 
     fn apply(&mut self, ctx: &egui::Context) {
@@ -991,15 +997,16 @@ impl Viewer {
         }
     }
 
-    /// Lets go of the pages farthest from `center` until the textures fit
-    /// the budget, never one on screen.
-    fn evict(&mut self, visible: std::ops::Range<usize>, center: usize) {
+    /// Lets go of pages until the textures fit the budget, never one on
+    /// screen: first those no longer wanted, then those wanted, each time the
+    /// one farthest from `center`.
+    fn evict(&mut self, visible: std::ops::Range<usize>, center: usize, keep: &[usize]) {
         while self.bytes > BUDGET {
             let Some(&far) = self
                 .textures
                 .keys()
                 .filter(|page| !visible.contains(page))
-                .max_by_key(|page| page.abs_diff(center))
+                .max_by_key(|page| (!keep.contains(page), page.abs_diff(center)))
             else {
                 break;
             };
@@ -1219,6 +1226,44 @@ fn first_page(path: &Path, width: u32) -> Option<egui::ColorImage> {
         &hayro::RenderSettings::default(),
         width,
     )
+}
+
+/// The most bytes a page of `size` (in PDF points) rendered `width` pixels
+/// wide takes as a texture: as tall as its shape makes it, rounded up.
+fn page_bytes(size: Vec2, width: u32) -> usize {
+    let height =
+        (f64::from(width) * f64::from(size.y) / f64::from(size.x.max(f32::EPSILON))).ceil();
+    width as usize * height as usize * 4
+}
+
+/// `wanted` (most wanted first, the pages on screen leading) cut to what
+/// `BUDGET` holds: every page on screen, then the pages around them while
+/// their textures, as held or as asked for if larger, still fit. Asking past
+/// the budget rendered pages only for `Viewer::evict` to drop them and the
+/// next frame to ask again: two pages on a Retina screen and two prefetched
+/// each way came to about 110 MB, and the loop kept the render thread busy
+/// and Metal allocating a texture and a staging buffer for every upload,
+/// over a gigabyte while a document was open.
+fn within_budget(
+    wanted: &[(usize, u32)],
+    sizes: &[Vec2],
+    visible: &std::ops::Range<usize>,
+    held: impl Fn(usize) -> Option<usize>,
+) -> Vec<(usize, u32)> {
+    let mut total = 0;
+    let mut kept = Vec::with_capacity(wanted.len());
+    for &(page, width) in wanted {
+        let Some(&size) = sizes.get(page) else {
+            continue;
+        };
+        let bytes = page_bytes(size, width).max(held(page).unwrap_or(0));
+        if !visible.contains(&page) && total + bytes > BUDGET {
+            break;
+        }
+        total += bytes;
+        kept.push((page, width));
+    }
+    kept
 }
 
 /// The pages to ask for: those on screen nearest the middle first, then
@@ -1548,6 +1593,82 @@ mod tests {
             start.iter().map(|(page, _)| *page).collect::<Vec<_>>(),
             vec![0, 1]
         );
+    }
+
+    #[test]
+    fn prefetch_stops_at_the_budget_so_pages_are_not_rendered_to_be_dropped() {
+        // US Letter at 1878 px, a Retina reading width: about 18 MB a page.
+        let sizes = vec![vec2(612.0, 792.0); 10];
+        let page = page_bytes(sizes[0], 1878);
+        assert!(page > 17 << 20 && page < 18 << 20, "{page}");
+        // Two pages on screen and two prefetched each way would be six.
+        let wanted = wanted_pages(4..6, sizes.len(), 4, |_| 1878);
+        assert_eq!(wanted.len(), 6);
+        let kept = within_budget(&wanted, &sizes, &(4..6), |_| None);
+        let pages: Vec<usize> = kept.iter().map(|(page, _)| *page).collect();
+        assert_eq!(
+            pages,
+            vec![4, 5, 6, 3, 7],
+            "nearest first, up to the budget"
+        );
+        assert!(
+            kept.iter()
+                .map(|&(_, width)| page_bytes(sizes[0], width))
+                .sum::<usize>()
+                <= BUDGET
+        );
+        // A larger texture already held counts at its own size.
+        let held = within_budget(&wanted, &sizes, &(4..6), |page| {
+            (page == 6).then_some(50 << 20)
+        });
+        assert_eq!(
+            held.iter().map(|(page, _)| *page).collect::<Vec<_>>(),
+            vec![4, 5, 6]
+        );
+        // Pages on screen are always asked for, even past the budget.
+        let deep = wanted_pages(4..6, sizes.len(), 4, |_| 5000);
+        let kept = within_budget(&deep, &sizes, &(4..6), |_| None);
+        assert_eq!(
+            kept.iter().map(|(page, _)| *page).collect::<Vec<_>>(),
+            vec![4, 5]
+        );
+    }
+
+    #[test]
+    fn eviction_drops_unwanted_pages_before_wanted_ones() {
+        let ctx = egui::Context::default();
+        let mut viewer = Viewer::from_bytes(
+            Arc::new(sample(&["Synthetic"])),
+            PathBuf::from("sample.pdf"),
+            "sample.pdf".into(),
+            "chat".into(),
+            "message".into(),
+            &ctx,
+        );
+        viewer.stop();
+        let quarter = BUDGET / 4;
+        for page in 0..7 {
+            let texture = ctx.load_texture(
+                format!("test-{page}"),
+                egui::ColorImage::new([1, 1], vec![egui::Color32::WHITE]),
+                egui::TextureOptions::LINEAR,
+            );
+            viewer.textures.insert(
+                page,
+                PageTexture {
+                    texture,
+                    width: 1,
+                    bytes: quarter,
+                },
+            );
+            viewer.bytes += quarter;
+        }
+        // Page 6 is the farthest, but 1 is still wanted and 0, 4 and 5 not.
+        viewer.evict(2..4, 2, &[2, 3, 1, 6]);
+        assert!(viewer.bytes <= BUDGET);
+        let mut held: Vec<usize> = viewer.textures.keys().copied().collect();
+        held.sort_unstable();
+        assert_eq!(held, vec![1, 2, 3, 6]);
     }
 
     #[test]
