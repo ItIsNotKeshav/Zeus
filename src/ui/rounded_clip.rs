@@ -72,17 +72,17 @@ impl egui::plugin::Plugin for RoundedClip {
         if cards.is_empty() {
             return;
         }
+        let cards: Vec<Corners> = cards.iter().map(Corners::new).collect();
         let options = ctx.tessellation_options(|options| *options);
         let font_size = ctx.fonts(|fonts| fonts.font_image_size());
         let mut tessellator = Tessellator::new(output.pixels_per_point, options, font_size, vec![]);
         for clipped in &mut output.shapes {
-            let Some(card) = cards
+            let Some(corners) = cards
                 .iter()
                 .find(|card| inside(card.rect, clipped.clip_rect))
             else {
                 continue;
             };
-            let corners = Corners::new(card);
             if !corners.reaches(clipped) {
                 continue;
             }
