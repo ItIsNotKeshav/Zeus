@@ -1,8 +1,9 @@
 name: Release
 
+# Upstream ZapFast release workflow; disabled on tag push so it does not
+# collide with Zeus's own v* tags (handled by zeus-release.yml).
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
