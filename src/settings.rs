@@ -579,23 +579,33 @@ impl WallpaperColor {
 }
 
 /// How long ZapFast may go without input before the app lock locks it:
-/// WhatsApp Web's three choices.
+/// WhatsApp Web's choices plus five and thirty minutes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutoLock {
     OneMinute,
+    FiveMinutes,
     #[default]
     FifteenMinutes,
+    ThirtyMinutes,
     OneHour,
 }
 
 impl AutoLock {
-    pub const ALL: [AutoLock; 3] = [Self::OneMinute, Self::FifteenMinutes, Self::OneHour];
+    pub const ALL: [AutoLock; 5] = [
+        Self::OneMinute,
+        Self::FiveMinutes,
+        Self::FifteenMinutes,
+        Self::ThirtyMinutes,
+        Self::OneHour,
+    ];
 
     pub fn duration(self) -> std::time::Duration {
         std::time::Duration::from_secs(match self {
             Self::OneMinute => 60,
+            Self::FiveMinutes => 5 * 60,
             Self::FifteenMinutes => 15 * 60,
+            Self::ThirtyMinutes => 30 * 60,
             Self::OneHour => 60 * 60,
         })
     }
@@ -603,7 +613,9 @@ impl AutoLock {
     pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         match self {
             Self::OneMinute => crate::i18n::gettext(locale, "After 1 minute"),
+            Self::FiveMinutes => crate::i18n::gettext(locale, "After 5 minutes"),
             Self::FifteenMinutes => crate::i18n::gettext(locale, "After 15 minutes"),
+            Self::ThirtyMinutes => crate::i18n::gettext(locale, "After 30 minutes"),
             Self::OneHour => crate::i18n::gettext(locale, "After 1 hour"),
         }
     }
@@ -1745,6 +1757,23 @@ impl AccountRoster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_lock_offers_the_new_intervals_at_the_right_length() {
+        let expected = [
+            (AutoLock::OneMinute, 60),
+            (AutoLock::FiveMinutes, 5 * 60),
+            (AutoLock::FifteenMinutes, 15 * 60),
+            (AutoLock::ThirtyMinutes, 30 * 60),
+            (AutoLock::OneHour, 60 * 60),
+        ];
+        assert_eq!(AutoLock::ALL.len(), expected.len());
+        for (choice, seconds) in expected {
+            assert!(AutoLock::ALL.contains(&choice));
+            assert_eq!(choice.duration(), std::time::Duration::from_secs(seconds));
+            assert!(!choice.label(crate::i18n::Locale::English).is_empty());
+        }
+    }
 
     #[test]
     fn tint_wallpaper_moves_toward_the_accent() {
