@@ -28,6 +28,10 @@ On Linux:
 Back up the archive if you need its history. WhatsApp sends only recent
 history to a new device, although Zeus can request some older messages from
 the phone. Clearing the media cache makes Zeus download attachments again.
+A message deleted for everyone, or deleted for you, takes its downloaded file
+out of the media cache, unless another message uses the same file; a deleted
+for everyone message also keeps no copy of its original in the archive. Files
+in a download folder you chose stay.
 Expired attachments may still be available through the phone.
 **Settings > Storage > Storage used** shows how much space the account on
 screen has in its media cache, split into images, videos and GIFs, stickers, and other
