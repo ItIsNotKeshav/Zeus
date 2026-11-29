@@ -5840,9 +5840,19 @@ fn bubble_margin(palette: &Palette, message: &Message, over_picture: bool) -> Ma
     } else if over_picture && compact_picture_message(message) {
         // A photo alone keeps an even rim, as in WhatsApp.
         Margin::same(4)
-    } else {
+    } else if over_picture {
         Margin {
-            bottom: if over_picture { 6 } else { 5 },
+            bottom: 6,
+            ..WHATSAPP_TEXT_MARGIN
+        }
+    } else {
+        // As much room below the text as above it. WhatsApp's point more on
+        // top read as top-heavy: with equal room a capital sits in the middle
+        // of the bubble in Segoe UI and half a point low in Inter, where 6
+        // above and 5 below left it a point low (#947).
+        Margin {
+            top: 5,
+            bottom: 5,
             ..WHATSAPP_TEXT_MARGIN
         }
     }
@@ -13671,6 +13681,32 @@ END:VCARD"
             album_picture("two", Some("album-1"), "bob"),
         ];
         assert!(album_run(&senders, 0).is_none());
+    }
+
+    /// #947: a capital's ink sits in the middle of a one-line bubble, to
+    /// half a point. With 6 above and 5 below it sat a point low.
+    #[test]
+    fn a_capital_is_centred_in_a_text_bubble() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let message = sample_message("1@s.whatsapp.net", "m1", "H", 1);
+        let margin = bubble_margin(&Palette::dark(), &message, false);
+        let mut job = egui::text::LayoutJob::default();
+        job.append(
+            "H",
+            0.0,
+            egui::TextFormat::simple(theme::regular(BODY_SIZE), Color32::WHITE),
+        );
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let galley = ui.painter().layout_job(job.clone());
+            let ink = margin.top as f32 + widgets::cap_middle(&galley).expect("H has ink");
+            let bubble = (margin.top + margin.bottom) as f32 / 2.0 + galley.rect.height() / 2.0;
+            assert!(
+                (ink - bubble).abs() <= 0.5,
+                "the ink centres at {ink}, the bubble at {bubble}"
+            );
+        });
+        output.textures_delta.clear();
     }
 
     #[test]
