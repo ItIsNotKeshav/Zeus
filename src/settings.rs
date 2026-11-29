@@ -944,6 +944,9 @@ pub struct Settings {
     /// Off, the chat list starts with no chat open. Hiding the window leaves
     /// the chat that was already open.
     pub restore_last_chat: bool,
+    /// Hide the call buttons and call entries in chat headers. A call already
+    /// in this chat still shows its hang-up button.
+    pub hide_call_buttons: bool,
     /// The hint bar under the composer, hidden with its × and shown again
     /// from the Keyboard shortcuts dialog.
     pub show_shortcut_hints: bool,
@@ -1128,6 +1131,7 @@ impl Default for Settings {
             wallpaper_image: None,
             last_chat: None,
             restore_last_chat: false,
+            hide_call_buttons: false,
             show_shortcut_hints: true,
             picker_mode: crate::model::PickerTab::default(),
             recent_emoji: Vec::new(),
@@ -2054,6 +2058,26 @@ mod tests {
         assert_eq!(parsed.window_y, None);
         assert!(!parsed.window_maximized);
         assert!(!parsed.restore_last_chat);
+    }
+
+    #[test]
+    fn hiding_call_buttons_defaults_off_and_round_trips() {
+        assert!(!Settings::default().hide_call_buttons);
+        let mut settings = Settings::default();
+        settings.hide_call_buttons = true;
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(
+            serde_json::from_str::<Settings>(&json)
+                .unwrap()
+                .hide_call_buttons
+        );
+        // Files written before the setting existed keep it off.
+        let old = json.replace(",\"hide_call_buttons\":true", "");
+        assert!(
+            !serde_json::from_str::<Settings>(&old)
+                .unwrap()
+                .hide_call_buttons
+        );
     }
 
     #[test]
