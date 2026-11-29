@@ -5,6 +5,27 @@ use egui::{Key, Modifiers};
 use crate::app::App;
 use crate::model::{Action, Chat, Dialog, InfoView, Page, Scroll};
 
+/// Takes the quit shortcut, Ctrl+Q (Command+Q on macOS), and reports whether
+/// it was pressed. `consume_key` ignores extra Alt, but Ctrl+Alt+Q / AltGr+Q
+/// types `@`, so Alt-modified presses stay for text input.
+pub(super) fn take_quit(input: &mut egui::InputState) -> bool {
+    let mut quit = false;
+    input.events.retain(|event| {
+        let matched = matches!(
+            event,
+            egui::Event::Key {
+                key: Key::Q,
+                pressed: true,
+                modifiers,
+                ..
+            } if !modifiers.alt && modifiers.matches_logically(Modifiers::COMMAND)
+        );
+        quit |= matched;
+        !matched
+    });
+    quit
+}
+
 /// Routes keyboard commands to actions, respecting overlays and text focus.
 pub fn handle(app: &mut App, ctx: &egui::Context) {
     if app.push_to_talk.capturing {
@@ -47,6 +68,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         .then(|| app.other_recent_chat())
         .flatten();
     ctx.input_mut(|input| {
+        if take_quit(input) {
+            actions.push(Action::Quit);
+        }
         let mut key = |modifiers: Modifiers, key: Key, action: Action| {
             if input.consume_key(modifiers, key) {
                 actions.push(action);
@@ -103,7 +127,6 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         }
         key(Modifiers::COMMAND, Key::B, Action::ToggleSidebar);
         key(Modifiers::COMMAND, Key::Comma, Action::ToggleSettings);
-        key(Modifiers::COMMAND, Key::Q, Action::Quit);
         key(Modifiers::COMMAND, Key::W, Action::CloseWindow);
         key(
             Modifiers::COMMAND,
@@ -1316,6 +1339,63 @@ mod tests {
         );
         output.textures_delta.clear();
         survived
+    }
+
+    /// Ctrl+Q (Command+Q on macOS) quits, with or without Shift, while Alt
+    /// (Ctrl+Alt+Q, AltGr+Q) leaves the press for the focused text field.
+    #[test]
+    fn alt_q_never_quits_but_the_quit_shortcut_still_does() {
+        let (_root, mut app, _) = app_with_chats(1);
+        let ctx = egui::Context::default();
+        for command in [
+            Modifiers::COMMAND,
+            Modifiers::CTRL | Modifiers::COMMAND,
+            Modifiers::MAC_CMD | Modifiers::COMMAND,
+        ] {
+            for shift in [Modifiers::NONE, Modifiers::SHIFT] {
+                app.actions.clear();
+                assert!(press(
+                    &mut app,
+                    &ctx,
+                    Key::Q,
+                    command | shift | Modifiers::ALT
+                ));
+                assert!(
+                    !app.actions
+                        .iter()
+                        .any(|action| matches!(action, Action::Quit))
+                );
+                app.actions.clear();
+                assert!(!press(&mut app, &ctx, Key::Q, command | shift));
+                assert!(
+                    app.actions
+                        .iter()
+                        .any(|action| matches!(action, Action::Quit))
+                );
+            }
+        }
+    }
+
+    /// Q without the command key, with or without Shift or Alt (Option+Q on
+    /// macOS), is typing and neither quits nor is taken.
+    #[test]
+    fn q_without_the_command_key_is_left_for_typing() {
+        let (_root, mut app, _) = app_with_chats(1);
+        let ctx = egui::Context::default();
+        for modifiers in [
+            Modifiers::NONE,
+            Modifiers::SHIFT,
+            Modifiers::ALT,
+            Modifiers::ALT | Modifiers::SHIFT,
+        ] {
+            app.actions.clear();
+            assert!(press(&mut app, &ctx, Key::Q, modifiers));
+            assert!(
+                !app.actions
+                    .iter()
+                    .any(|action| matches!(action, Action::Quit))
+            );
+        }
     }
 
     /// The modifiers a real Ctrl+Shift press carries on Linux and Windows,

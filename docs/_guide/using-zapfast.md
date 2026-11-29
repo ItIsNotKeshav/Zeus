@@ -908,7 +908,9 @@ when the window opens. To end the process, use **Quit completely** in the tray
 menu or the macOS app menu. On Linux, use **Quit Zeus** in the launcher's right-click
 menu (KDE Plasma's task manager and application menu, GNOME's Dash). Opening
 Zeus again starts on the chat list, with no chat open. **Open the last chat** in
-Settings, under Chats, brings back the chat that was open. On every platform,
+Settings, under Chats, brings back the chat that was open. `Ctrl+Q`
+(`Command+Q` on macOS) quits too. Adding Alt does not quit, so `Ctrl+Alt+Q` /
+`AltGr+Q` stays available for typing `@` on keyboard layouts that use it. On every platform,
 `zeus quit` in a terminal or a script ends the running copy the same way, and
 does nothing when none runs. A copy from before this command is left running,
 and the command says so and fails.
