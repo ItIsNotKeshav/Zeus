@@ -219,7 +219,8 @@ answer to vote, and click it again to take the vote back.
 microphone. Press Enter or the send button to send the recording, or Escape or
 the delete button to discard it. To play a voice message, click it. The
 speed chip cycles 1x, 1.5x and 2x. Right-click a voice message to choose
-another speed, or give one chat its own speed from its menu in the chat list.
+another speed, from 1x up to 2.5x, or give one chat its own speed from its
+menu in the chat list.
 
 **Stickers and GIFs.** The smiley beside the composer opens emoji (searchable),
 GIFs and stickers. Stickers are organised in tabs: **Recent**, **Favorites**,
