@@ -64,12 +64,9 @@ pub fn check(updater: &Updater) -> anyhow::Result<Option<Release>> {
         .filter(|release| release.version != CONFIG.current_version))
 }
 
-/// An updater on the proxy-aware reqwest client, bounded so stalled update
-/// checks or downloads cannot hang indefinitely.
+/// An updater on the proxy-aware reqwest client.
 pub fn updater() -> anyhow::Result<Updater> {
-    let mut builder = reqwest::blocking::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .read_timeout(Duration::from_secs(30));
+    let mut builder = reqwest::blocking::Client::builder();
     if let Some(proxy) = crate::proxy::reqwest_proxy() {
         builder = builder.proxy(proxy);
     }
