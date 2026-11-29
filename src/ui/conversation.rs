@@ -1974,6 +1974,11 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
             let view_once_width =
                 (COMPOSER_CONTROL + ui.spacing().item_spacing.x) * view_once_shown;
             let field_margin = ((line - line_height) / 2.0).round().max(0.0);
+            // The text edit is at least one unrounded font row tall, a
+            // fraction above the galley's rounded line. Measured in those rows,
+            // the scroll area shows its bar only past six lines.
+            let min_text_height =
+                ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(BODY_SIZE))).max(line_height);
             // Measure this frame's draft at the text column's width, so the
             // field and the panel holding it grow on the keystroke that wraps
             // a line rather than a frame later, which made them jump.
@@ -1991,7 +1996,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                 })
                 .or_else(|| ui.ctx().read_response(id).map(|previous| previous.rect.height()))
                 .unwrap_or(line_height)
-                .clamp(line_height, line_height * 6.0);
+                .clamp(min_text_height, min_text_height * 6.0);
             // The field eases to its new height as lines wrap or go, as the
             // strips over it do, and the messages follow it. Emptied (sent or
             // cleared) it is one line again at once.
@@ -2253,7 +2258,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                 .0
                                 .size()
                                 .y
-                                .clamp(line_height, line_height * 6.0);
+                                .clamp(min_text_height, min_text_height * 6.0);
                                 ui.ctx().data_mut(|data| {
                                     data.insert_temp(composer_text_id(), painted);
                                 });
