@@ -516,6 +516,8 @@ Starting a reply before recording includes the quoted message.
 
 The phone and camera buttons in a one-to-one chat's header start a voice or a
 video call; while that chat has a call, a hang-up button takes their place.
+Turn off those buttons with **Hide call buttons** in **Settings > Chats**; a
+call already in that chat still shows its hang-up button.
 On macOS, a call waits until the microphone is allowed, and a video call also
 waits for the camera; if either needed permission is refused, the call does not
 start. The call screen opens as soon as you press the button and says

@@ -946,6 +946,9 @@ fn sections(app: &App) -> Vec<Section> {
     chats.toggle(translated(locale, "Open the last chat"), "", |settings| {
         &mut settings.restore_last_chat
     });
+    chats.toggle(translated(locale, "Hide call buttons"), "", |settings| {
+        &mut settings.hide_call_buttons
+    });
     {
         let send = Row {
             title: translated(locale, "Shortcut to send message"),

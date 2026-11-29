@@ -638,10 +638,12 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                 // buttons in a person's or a group's chat, each on its own
                 // glass with room around it on a vibrant window.
                 let can_call = callable(chat, app.me.as_deref());
+                // Hiding calls leaves an ongoing call's hang-up button in place.
+                let hide_calls = app.settings.hide_call_buttons && !call_here;
                 // A pane of a split is narrower: the call buttons move into
                 // its menu, and the pane's own close button takes their room.
                 let compact = pane != Pane::Solo && ui.available_width() < SPLIT_COMPACT;
-                let call_buttons = if can_call && !compact {
+                let call_buttons = if can_call && !hide_calls && !compact {
                     if call_here { 1.0 } else { 2.0 }
                 } else {
                     0.0
@@ -964,7 +966,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                                 app.actions
                                     .push(Action::SetArchived(chat.id.clone(), !chat.archived));
                             }
-                            if compact && can_call {
+                            if compact && can_call && !hide_calls {
                                 if widgets::menu_item(
                                     ui,
                                     &palette,
