@@ -405,6 +405,12 @@ pub struct Presence {
     pub last_seen: Option<i64>,
 }
 
+/// A contact known to have been offline now coming online. A first sighting
+/// is not a transition: connecting can report a whole address book at once.
+fn came_online(previous: Option<&Presence>, online: bool) -> bool {
+    online && previous.is_some_and(|presence| !presence.online)
+}
+
 /// Messages swept by dragging over them (#246): everything from the row
 /// the drag began on to the row under the pointer joins what was selected
 /// before, by the chat's order, so rows the list skipped count too.
@@ -2408,6 +2414,49 @@ impl App {
         self.notifications.reset_throttle(&account, chat);
     }
 
+    /// Announces a direct contact coming online. Archived, muted and locked
+    /// chats stay quiet, and so does a window whose content notifications are
+    /// off: the banner would name someone the lock or the setting hides.
+    fn maybe_notify_online(&mut self, id: &str) {
+        if !self.settings.contact_online_alerts
+            || !self.settings.notification_content
+            || !self.account().settings.notifications
+            || self.app_lock.is_locked()
+            || self.power.conditions().display_off
+        {
+            return;
+        }
+        let Some(chat) = self.chat(id) else {
+            return;
+        };
+        if chat.kind != crate::model::ChatKind::Direct
+            || chat.archived
+            || chat.muted_until.is_some()
+        {
+            return;
+        }
+        let title = self.display_name_or(id, Some(&chat.name));
+        let body = crate::i18n::gettext(self.locale, "is online").into_owned();
+        let sound = notification_sound(&self.settings, None, false, false);
+        let waker = self.waker.clone();
+        self.notifications.show(
+            title,
+            body,
+            None,
+            sound,
+            crate::notify::NotificationTarget {
+                account: self.account().id.clone(),
+                chat: id.to_owned(),
+                // A message id keeps this out of the call notification's key.
+                message: Some(format!("online:{id}")),
+            },
+            std::sync::Arc::clone(&self.notification_opens),
+            move || waker.wake(),
+            false,
+        );
+        self.wants_attention = true;
+    }
+
     /// Sends a desktop notification for an unseen incoming message.
     fn maybe_notify(&mut self, chat_id: &str, message: &Message) {
         if !self.account().settings.notifications || self.power.conditions().display_off {
@@ -4305,7 +4354,12 @@ impl App {
                 online,
                 last_seen,
             } => {
-                self.presence.insert(id, Presence { online, last_seen });
+                let previous = self.presence.get(&id).copied();
+                self.presence
+                    .insert(id.clone(), Presence { online, last_seen });
+                if came_online(previous.as_ref(), online) {
+                    self.maybe_notify_online(&id);
+                }
             }
             Event::Avatar { id, full, path } => {
                 // A changed picture arrives under the file name of the one it
@@ -23140,6 +23194,44 @@ mod tests {
                 .is_some_and(|presence| presence.online),
             "the event after the stale listing was applied"
         );
+    }
+
+    #[test]
+    fn an_online_alert_needs_a_transition() {
+        assert!(!came_online(None, true));
+        assert!(came_online(Some(&Presence::default()), true));
+        assert!(!came_online(
+            Some(&Presence {
+                online: true,
+                ..Presence::default()
+            }),
+            true
+        ));
+        assert!(!came_online(Some(&Presence::default()), false));
+    }
+
+    #[test]
+    fn a_contact_coming_online_shows_one_alert() {
+        let mut app = app();
+        let (backend, _commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        app.settings.contact_online_alerts = true;
+        let ada = "1@s.whatsapp.net";
+        app.chats.push(Chat::new(ada.into(), "Ada".into()));
+        let presence = |online| Event::Presence {
+            id: ada.into(),
+            online,
+            last_seen: None,
+        };
+        events.send(presence(true)).unwrap();
+        app.handle_events();
+        assert!(app.notifications.shown.is_empty());
+        events.send(presence(false)).unwrap();
+        app.handle_events();
+        events.send(presence(true)).unwrap();
+        app.handle_events();
+        assert_eq!(app.notifications.shown.len(), 1);
+        assert!(app.notifications.shown[0].title.ends_with("Ada"));
     }
 
     /// A listing the worker could not make is reported, not waited for, and

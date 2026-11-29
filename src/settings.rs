@@ -944,6 +944,8 @@ pub struct Settings {
     /// Off, the chat list starts with no chat open. Hiding the window leaves
     /// the chat that was already open.
     pub restore_last_chat: bool,
+    /// Notify when a direct contact comes online. Off by default.
+    pub contact_online_alerts: bool,
     /// The hint bar under the composer, hidden with its × and shown again
     /// from the Keyboard shortcuts dialog.
     pub show_shortcut_hints: bool,
@@ -1128,6 +1130,7 @@ impl Default for Settings {
             wallpaper_image: None,
             last_chat: None,
             restore_last_chat: false,
+            contact_online_alerts: false,
             show_shortcut_hints: true,
             picker_mode: crate::model::PickerTab::default(),
             recent_emoji: Vec::new(),
@@ -2054,6 +2057,25 @@ mod tests {
         assert_eq!(parsed.window_y, None);
         assert!(!parsed.window_maximized);
         assert!(!parsed.restore_last_chat);
+    }
+
+    #[test]
+    fn online_contact_alerts_default_off_and_round_trip() {
+        assert!(!Settings::default().contact_online_alerts);
+        let mut settings = Settings::default();
+        settings.contact_online_alerts = true;
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(
+            serde_json::from_str::<Settings>(&json)
+                .unwrap()
+                .contact_online_alerts
+        );
+        let old = json.replace(",\"contact_online_alerts\":true", "");
+        assert!(
+            !serde_json::from_str::<Settings>(&old)
+                .unwrap()
+                .contact_online_alerts
+        );
     }
 
     #[test]

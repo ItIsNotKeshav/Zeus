@@ -885,6 +885,11 @@ Tab and Shift+Tab bring the focused button into view, too.
 
 ## Notifications and the tray
 
+With **Alert when a contact comes online** under Settings > Notifications,
+Zeus shows a desktop banner when a direct contact changes from offline to
+online. Muted and archived chats stay quiet, and no banner names someone
+while the app is locked or notification content is hidden.
+
 Closing the window keeps Zeus linked in the tray. On macOS, click the menu
 bar icon to open its menu, then choose **Show or hide Zeus** to reopen the
 window. On Linux and Windows, click the tray icon to reopen it. Launching the
