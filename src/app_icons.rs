@@ -166,15 +166,14 @@ pub fn window_icon(icon: AppIcon) -> egui::IconData {
     }
 }
 
-/// `icon` as a PNG for the Dock: the tile at 80% of a 512 square, the
-/// margin macOS leaves around its own icons. 512 pixels is the Dock's
-/// largest magnified tile on a 2x display; a 1024 square would only make
-/// AppKit keep a four times larger decoded bitmap for as long as the app
-/// runs, and take longer to rasterize on the interface thread.
+/// `icon` as a PNG for the Dock. The Dock scales the whole image, clear
+/// margin included, into the slot other apps' icons fill. Full bleed reads
+/// larger than those; the old 80% grid read smaller. 90% of the canvas
+/// matches. 512 pixels is the Dock's largest magnified tile on a 2x display.
 #[cfg(target_os = "macos")]
 fn dock_png(icon: AppIcon) -> Option<Vec<u8>> {
     const CANVAS: usize = 512;
-    const TILE: usize = 412;
+    const TILE: usize = CANVAS * 9 / 10;
     let tile = rgba(icon, TILE)?;
     let mut canvas = vec![0u8; CANVAS * CANVAS * 4];
     let offset = (CANVAS - TILE) / 2;
@@ -235,6 +234,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_dock_tile_matches_neighbouring_icons() {
+        let png = dock_png(AppIcon::Mint).unwrap();
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        let side = image.width() as i32;
+        let opaque = |x: i32, y: i32| image.get_pixel(x as u32, y as u32)[3] > 16;
+        // Clear at 4% (full bleed is already painted there) and painted at
+        // 10% (the old 80% grid is still clear there).
+        let margin = side / 25;
+        let body = side / 10;
+        assert!(!opaque(margin, side / 2));
+        assert!(opaque(body, side / 2));
+        assert!(!opaque(side - 1 - margin, side / 2));
+        assert!(opaque(side - 1 - body, side / 2));
+        assert!(!opaque(side / 2, margin));
+        assert!(opaque(side / 2, body));
+        assert!(!opaque(side / 2, side - 1 - margin));
+        assert!(opaque(side / 2, side - 1 - body));
     }
 
     #[test]
