@@ -8228,6 +8228,10 @@ impl App {
             Action::CopyImage(path) => {
                 self.backend.send(Command::PrepareClipboardImage(path));
             }
+            Action::CopyFile(path) => match crate::drag_out::copy_file(&path) {
+                Ok(()) => self.toast("Copied"),
+                Err(error) => self.toast_error(format!("Could not copy file: {error}")),
+            },
             Action::DismissToast(index) => {
                 if index < self.toasts.len() {
                     self.toasts.remove(index);
