@@ -658,6 +658,22 @@ msgstr "Mengunduh…"
 msgid "Download"
 msgstr "Unduh"
 
+#: src/ui/conversation.rs
+msgid "Copy file"
+msgstr "Salin berkas"
+
+#: src/ui/conversation.rs
+msgid "Download selected"
+msgstr "Unduh pilihan"
+
+#: src/ui/conversation.rs
+msgid "Save selected…"
+msgstr "Simpan pilihan…"
+
+#: src/ui/conversation.rs
+msgid "Save…"
+msgstr "Simpan…"
+
 #: src/ui/conversation.rs:5662 src/ui/conversation.rs:6236
 msgid "Reload earlier messages"
 msgstr "Muat ulang pesan sebelumnya"

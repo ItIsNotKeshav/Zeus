@@ -54,7 +54,9 @@ mod platform {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::System::Com::IDataObject;
-    use windows::Win32::System::Ole::{DROPEFFECT_COPY, IDropSource, OleFlushClipboard, OleSetClipboard};
+    use windows::Win32::System::Ole::{
+        DROPEFFECT_COPY, IDropSource, OleFlushClipboard, OleSetClipboard,
+    };
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
         BHID_DataObject, ILCreateFromPathW, ILFree, IShellItemArray,
@@ -224,7 +226,8 @@ mod platform {
         )
         .or_else(|xclip_err| {
             if !wayland {
-                pipe_clipboard("wl-copy", &["--type", "text/uri-list"], bytes).map_err(|_| xclip_err)
+                pipe_clipboard("wl-copy", &["--type", "text/uri-list"], bytes)
+                    .map_err(|_| xclip_err)
             } else {
                 Err(xclip_err)
             }

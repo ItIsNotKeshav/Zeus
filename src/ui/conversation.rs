@@ -12542,7 +12542,8 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
                         });
                     }
                 } else if !downloaded.is_empty() {
-                    app.actions.push(Action::SaveAttachments { files: downloaded });
+                    app.actions
+                        .push(Action::SaveAttachments { files: downloaded });
                     app.actions.push(Action::CancelSelection);
                 }
             }
@@ -12552,7 +12553,10 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
 
 /// Splits the attachments among `selected` into already-downloaded `(path, name)`
 /// pairs ready to save and message ids that still need to be downloaded.
-fn selected_media(messages: &[Message], selected: &[String]) -> (Vec<(PathBuf, String)>, Vec<String>) {
+fn selected_media(
+    messages: &[Message],
+    selected: &[String],
+) -> (Vec<(PathBuf, String)>, Vec<String>) {
     let wanted: HashSet<&str> = selected.iter().map(String::as_str).collect();
     let mut downloaded = Vec::new();
     let mut missing = Vec::new();
@@ -15441,14 +15445,18 @@ mod reaction_tests {
             assert!(measured.contains(label), "menu width leaves out {label}");
         }
         // The fixtures reach every entry a list row's menu can show. A private
-        // reply starts from the group on screen, so only the chat offers it.
+        // reply starts from the group on screen, so only the chat offers it,
+        // and the bulk download and save only show while selecting.
         // Delete's choices are its submenu's, which sizes itself.
         let undrawn: Vec<&str> = measured
             .iter()
             .map(String::as_str)
             .filter(|label| !labels.iter().any(|drawn| drawn == label))
             .collect();
-        assert_eq!(undrawn, ["Reply privately"]);
+        assert_eq!(
+            undrawn,
+            ["Reply privately", "Download selected", "Save selected…"]
+        );
         // Hover texts are not in the accessibility tree.
         labels.extend(["React with any emoji".into(), "Remove your reaction".into()]);
         labels.sort();
