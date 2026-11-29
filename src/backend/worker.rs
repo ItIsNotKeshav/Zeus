@@ -6436,11 +6436,10 @@ impl Worker {
                 Some(name) if !name.is_empty() => {
                     // Prefer the phone's address-book name for direct chats.
                     let named = self.contacts.edit(&id, |contact| {
-                        if contact.full_name.is_none()
-                            && !name
-                                .chars()
-                                .all(|c| c.is_ascii_digit() || c == '+' || c == ' ')
-                        {
+                        // A channel may be titled `24-7`; only a direct chat's is a number.
+                        let number_only = ChatKind::from_id(&id) == ChatKind::Direct
+                            && crate::model::is_number_only(&name);
+                        if contact.full_name.is_none() && !number_only {
                             Arc::make_mut(contact).full_name = Some(name.clone());
                             Some(Arc::clone(contact))
                         } else {
