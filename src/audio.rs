@@ -60,8 +60,8 @@ impl Status {
     };
 }
 
-/// Playback speeds, in ascending order, matching the phone.
-pub const SPEEDS: [f32; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
+/// Playback speeds, in ascending order: the phone's four with 2.5x added.
+pub const SPEEDS: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 
 /// Speeds the speed chip cycles through, as on the phone. The others are
 /// chosen from the message menu.
@@ -1407,6 +1407,7 @@ mod tests {
         assert_eq!(speed_label(SPEEDS[2]), "1.5x");
         assert_eq!(speed_label(SPEEDS[3]), "1.75x");
         assert_eq!(speed_label(SPEEDS[4]), "2x");
+        assert_eq!(speed_label(SPEEDS[5]), "2.5x");
     }
 
     #[test]
@@ -1414,6 +1415,7 @@ mod tests {
         assert_eq!(next_cycled_speed(1.0), 1.5);
         assert_eq!(next_cycled_speed(1.5), 2.0);
         assert_eq!(next_cycled_speed(2.0), 1.0);
+        assert_eq!(next_cycled_speed(2.5), 1.0);
         // A speed chosen from the menu moves on to the next faster one.
         assert_eq!(next_cycled_speed(1.25), 1.5);
         assert_eq!(next_cycled_speed(1.75), 2.0);
@@ -1425,7 +1427,7 @@ mod tests {
         assert_eq!(supported_speed(1.4), 1.5);
         assert_eq!(supported_speed(1.8), 1.75);
         assert_eq!(supported_speed(0.5), 1.0);
-        assert_eq!(supported_speed(4.0), 2.0);
+        assert_eq!(supported_speed(4.0), 2.5);
         assert_eq!(supported_speed(f32::INFINITY), 1.0);
         for speed in SPEEDS {
             assert_eq!(supported_speed(speed), speed);
