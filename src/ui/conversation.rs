@@ -2647,6 +2647,8 @@ fn composer_tools_menu(app: &mut App, chat: &Chat, plus: &egui::Response) {
                     app.actions
                         .push(Action::ShowDialog(Dialog::CreatePoll(chat.id.clone())));
                 }
+                // Scheduled messages (beta): nothing unless turned on.
+                super::scheduled::menu_items(app, ui, &chat.id);
             });
     }
     if draw_open != app.composer_tools_open {

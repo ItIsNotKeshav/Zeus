@@ -59,6 +59,7 @@ mod new_group;
 mod poll_history;
 mod polls;
 mod prefetch;
+mod scheduled;
 mod star_recovery;
 mod sticker_pace;
 mod stickers;
@@ -890,6 +891,8 @@ pub async fn run(
         download_folder: None,
         cleaned_download_folders: HashSet::new(),
         keep_chats_archived: true,
+        scheduled_enabled: false,
+        scheduled_next: None,
         phone_unarchive_chats,
         phone_unarchive_unread,
         online_wanted: false,
@@ -977,6 +980,7 @@ pub async fn run(
     let mut tick = tokio::time::interval(link_watch::CHECK_INTERVAL);
     loop {
         let deadline = worker.sync_deadline;
+        let scheduled_wait = worker.scheduled_wait();
         // Cloned before the select so its branches never borrow the worker: a live call is the only
         // thing that gives either of these a receiver.
         let mut call_events = worker.call.as_ref().map(|runtime| runtime.events.clone());
@@ -1015,6 +1019,14 @@ pub async fn run(
                 worker.set_syncing(false);
                 worker.emit_chats();
             }
+            // Scheduled messages: sleep to the next one's second (a minute at
+            // most, see `scheduled::MAX_SLEEP`), then fire what is due.
+            _ = async {
+                match scheduled_wait {
+                    Some(wait) => tokio::time::sleep(wait).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => worker.fire_due_scheduled(),
             _ = tick.tick() => {
                 ticked = true;
                 worker.watch_link();
@@ -1461,6 +1473,12 @@ struct Worker {
     /// sent its own. Off, a new message unarchives its chat here, as the
     /// phone does; WhatsApp sends no mutation for it.
     keep_chats_archived: bool,
+    /// Settings' scheduled messages beta (`Command::SetScheduledMessages`).
+    /// Off, reminders stay stored and none fires.
+    scheduled_enabled: bool,
+    /// The earliest scheduled message's `due_at`, cached from the archive
+    /// so the main loop's timer costs no query per pass.
+    scheduled_next: Option<i64>,
     /// The phone's own "Keep chats archived", inverted as WhatsApp sends it
     /// (`Some(true)`: a new message unarchives). It wins over Settings'.
     phone_unarchive_chats: Option<bool>,
@@ -1878,6 +1896,8 @@ impl Worker {
                 event,
                 Event::Chats(_)
                     | Event::Drafts(_)
+                    | Event::Scheduled(_)
+                    | Event::ScheduledDue { .. }
                     | Event::ChatHits { .. }
                     | Event::ChatUpdated(_)
                     | Event::Messages { .. }
@@ -2214,6 +2234,7 @@ impl Worker {
                 self.emit(Event::Chats(chats));
                 self.emit_labels();
                 self.emit(Event::Drafts(self.archive.drafts().unwrap_or_default()));
+                self.emit_scheduled();
             }
             Err(error) => log::warn!("could not list chats: {error}"),
         }
@@ -4736,6 +4757,8 @@ impl Worker {
         self.emit(Event::Chats(Vec::new()));
         self.emit_labels();
         self.emit(Event::Drafts(Vec::new()));
+        self.emit(Event::Scheduled(Vec::new()));
+        self.scheduled_next = None;
         self.privacy_ready = false;
         self.privacy_confirmed = false;
         self.privacy_snapshot = false;
@@ -7318,6 +7341,10 @@ impl Worker {
                     limit,
                 });
             }
+            command @ (Command::ScheduleMessage { .. }
+            | Command::EditScheduled { .. }
+            | Command::CancelScheduled(_)
+            | Command::SetScheduledMessages(_)) => self.scheduled_command(command),
             // Stores the open chat's unsent text, or clears it when empty.
             Command::SaveDraft { chat, text } => {
                 let at = std::time::SystemTime::now()
@@ -20319,6 +20346,8 @@ mod receipt_tests {
             download_folder: None,
             cleaned_download_folders: HashSet::new(),
             keep_chats_archived: true,
+            scheduled_enabled: false,
+            scheduled_next: None,
             phone_unarchive_chats: None,
             phone_unarchive_unread: false,
             online_wanted: false,

@@ -699,6 +699,15 @@ reading files blindly:
   above the composer when it would cover it. Beside the floating chat list, the chat header and the right-hand
   panes' headers sit `chats::HEADER_DROP` lower, so their rows share the
   list title's line.
+- Scheduled messages (beta, `Settings::scheduled_messages`) are reminders,
+  never sends: the product boundary rules out scheduled sending. `scheduled.rs`
+  is the pure timing logic (fake-clock tests), `archive/scheduled.rs` the
+  encrypted table, whose `take_due_scheduled` moves due text into the chat's
+  draft and deletes the row in one savepoint, so each fires once. The worker
+  sleeps to the next due second, a minute at most (the monotonic clock stops
+  in system sleep), and fires nothing while off or while private content is
+  withheld; missed ones fire late on the next start. `app/scheduled.rs` puts
+  the text in the composer or parked draft and notifies; a click opens the chat.
 - Group delivery uses `archive::receipts`: save the recipients when filing an
   outgoing message, record each person's receipt, then take the least advanced
   recipient. Never promote a group from one reader, apply a receipt to earlier

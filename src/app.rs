@@ -1477,6 +1477,7 @@ impl App {
                 app.settings.keep_chats_archived,
             ));
         }
+        app.send_scheduled_setting();
         let login_waker = waker.clone();
         app.login_item.read(move || login_waker.wake());
         let _ = app.roster.save_to(&app.files, &app.dirs.accounts_file());
@@ -2084,6 +2085,9 @@ impl App {
         account.backend.send(Command::SetKeepChatsArchived(
             self.settings.keep_chats_archived,
         ));
+        account.backend.send(Command::SetScheduledMessages(
+            self.settings.scheduled_messages,
+        ));
         self.account_before_adding = Some(self.account().id.clone());
         self.park_composer();
         self.clear_account_ui();
@@ -2382,10 +2386,9 @@ impl App {
             }
             self.switch_account(&target.account);
             match target.message {
-                Some(message) => self.actions.push(Action::OpenMessage {
-                    chat: target.chat,
-                    message,
-                }),
+                Some(message) => self
+                    .actions
+                    .push(scheduled::notification_open(target.chat, message)),
                 // A call's notification brings the window up, where the call
                 // is waiting.
                 None => self.actions.push(Action::ReturnToCall),
@@ -2766,6 +2769,8 @@ impl App {
             &self.dialog,
             Some(
                 Dialog::CreatePoll(chat)
+                    | Dialog::ScheduleMessage(chat)
+                    | Dialog::ScheduledMessages(chat)
                     | Dialog::SendLocation(chat)
                     | Dialog::ConfirmDeleteChat(chat)
                     | Dialog::ConfirmClearChat(chat)
@@ -3793,6 +3798,8 @@ impl App {
                 self.labels = labels;
                 self.prune_labels();
             }
+            Event::Scheduled(list) => self.scheduled_list(list),
+            Event::ScheduledDue { message, late } => self.scheduled_due(message, late),
             Event::Drafts(drafts) => {
                 // Unsent text stored by an earlier session. Text typed in
                 // this session wins over the stored copy.
@@ -7441,6 +7448,9 @@ impl App {
         let Some(action) = self.apply_call_action(action, ctx) else {
             return;
         };
+        let Some(action) = self.apply_scheduled(action) else {
+            return;
+        };
         // The picker opened over the picture editor lays what is picked on
         // the picture; nothing is inserted or sent.
         let action = match self.pick_for_picture(action) {
@@ -7835,6 +7845,11 @@ impl App {
                     self.follow_outgoing(Some(&quoted));
                 }
             }
+            // Taken by `apply_scheduled` before this match.
+            Action::ComposeScheduled(_)
+            | Action::EditScheduled(_)
+            | Action::SaveScheduled { .. }
+            | Action::CancelScheduled(_) => {}
             Action::CreatePoll { chat, draft } => {
                 if !self.poll_creating {
                     match draft.validated() {
@@ -9907,6 +9922,7 @@ impl App {
             Action::SettingsChanged => {
                 self.mark_settings_dirty();
                 self.drop_disabled_experiments();
+                self.send_scheduled_setting();
             }
             Action::SetAccountPrivacy { kind, choice } => {
                 // The value lives on the phone: nothing is written without a
@@ -10697,6 +10713,7 @@ impl App {
         self.wallpaper_image.sync(wallpaper.as_deref(), &self.waker);
         self.handle_notification_opens();
         self.handle_events();
+        self.release_held_reminders();
         self.poll_call_access();
         for uri in std::mem::take(&mut self.stale_images) {
             crate::image_cache::forget(ctx, &uri);
@@ -11073,10 +11090,8 @@ impl App {
                 // A call's notification has no message: switching to its
                 // account is all it asked for.
                 if let Some(message) = target.message {
-                    self.actions.push(Action::OpenMessage {
-                        chat: target.chat,
-                        message,
-                    });
+                    self.actions
+                        .push(scheduled::notification_open(target.chat, message));
                 }
             }
             Deferred::Chat(request) => {
@@ -12564,6 +12579,7 @@ pub(crate) mod bubbles;
 pub use bubbles::{Bubble, Bubbles, MAX_BUBBLES};
 mod conversations;
 pub(crate) use conversations::PhoneHistory;
+mod scheduled;
 mod voice_input;
 #[cfg(any(test, feature = "demo"))]
 pub(crate) use voice_input::{demo_cameras, demo_microphones};
@@ -12908,7 +12924,7 @@ mod tests {
         assert_eq!(app.announcer.spoken(), ["", ""]);
     }
 
-    fn app() -> App {
+    pub(super) fn app() -> App {
         let root = std::env::temp_dir().join(format!("zapfast-app-{}", std::process::id()));
         App::headless(AppDirs::under(&root), Settings::default()).0
     }

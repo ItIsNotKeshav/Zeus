@@ -349,6 +349,10 @@ Two features are in **Settings > Experimental**, and both are **off** by default
   other windows. Click one to open a small chat card where you can reply, and
   attach, paste or drop pictures and files. Start one with **Open as bubble** in
   a chat's menu.
+- **Scheduled messages (beta).** Write a message now and pick when it should
+  come back: **+** in the composer, then **Schedule message**. At that time Zeus
+  puts it back in the text box and reminds you. You press Send; Zeus never sends
+  it on its own. **Scheduled** in the same menu lists, edits and cancels them.
 
 ## 13. Settings
 
