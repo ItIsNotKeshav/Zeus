@@ -10,7 +10,7 @@
 //! (which also draws their thumbnails under the pointer); elsewhere
 //! [`supported`] is false and a carried message stays in the window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 static PENDING: Mutex<Option<Vec<PathBuf>>> = Mutex::new(None);
@@ -38,6 +38,15 @@ pub fn perform(frame: &eframe::Frame) {
     platform::start(frame, &files);
 }
 
+/// Copies a downloaded file onto the system clipboard as a file reference, so
+/// it can be pasted into a file manager or another app.
+pub fn copy_file(path: &Path) -> Result<(), String> {
+    if !path.is_file() {
+        return Err("the file is no longer on disk".to_owned());
+    }
+    platform::copy_file(path)
+}
+
 #[cfg(windows)]
 mod platform {
     use std::path::PathBuf;
@@ -45,7 +54,7 @@ mod platform {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows::Win32::System::Com::IDataObject;
-    use windows::Win32::System::Ole::{DROPEFFECT_COPY, IDropSource};
+    use windows::Win32::System::Ole::{DROPEFFECT_COPY, IDropSource, OleFlushClipboard, OleSetClipboard};
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{
         BHID_DataObject, ILCreateFromPathW, ILFree, IShellItemArray,
@@ -96,9 +105,129 @@ mod platform {
             let _ = PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), LPARAM(0));
         }
     }
+
+    pub fn copy_file(path: &std::path::Path) -> Result<(), String> {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        // SAFETY: shell and OLE calls run on the window's STA thread; the id
+        // list is freed once the shell item array has copied it.
+        unsafe {
+            let list = ILCreateFromPathW(&HSTRING::from(canonical.as_path()));
+            if list.is_null() {
+                return Err("could not resolve the file path".to_owned());
+            }
+            let constant = [list.cast_const()];
+            let data =
+                SHCreateShellItemArrayFromIDLists(&constant).and_then(|items: IShellItemArray| {
+                    items.BindToHandler::<_, IDataObject>(None, &BHID_DataObject)
+                });
+            ILFree(Some(list.cast_const()));
+            let data = data.map_err(|error| error.to_string())?;
+            OleSetClipboard(&data).map_err(|error| error.to_string())?;
+            let _ = OleFlushClipboard();
+            Ok(())
+        }
+    }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 mod platform {
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
     pub fn start(_frame: &eframe::Frame, _files: &[std::path::PathBuf]) {}
+
+    pub fn copy_file(path: &Path) -> Result<(), String> {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let status = Command::new("osascript")
+            .args([
+                "-e",
+                "on run argv",
+                "-e",
+                "set the clipboard to (POSIX file (item 1 of argv))",
+                "-e",
+                "end run",
+                "--",
+            ])
+            .arg(&canonical)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map_err(|error| error.to_string())?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("osascript exited with {status}"))
+        }
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+mod platform {
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    pub fn start(_frame: &eframe::Frame, _files: &[std::path::PathBuf]) {}
+
+    fn file_uri(path: &Path) -> String {
+        use std::fmt::Write as _;
+        let mut uri = String::from("file://");
+        for &byte in path.as_os_str().as_encoded_bytes() {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                    uri.push(char::from(byte));
+                }
+                _ => {
+                    let _ = write!(uri, "%{byte:02X}");
+                }
+            }
+        }
+        uri
+    }
+
+    fn pipe_clipboard(program: &str, args: &[&str], payload: &[u8]) -> Result<(), String> {
+        let mut child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("{program}: {error}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(payload)
+                .map_err(|error| format!("{program}: {error}"))?;
+        }
+        let status = child
+            .wait()
+            .map_err(|error| format!("{program}: {error}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(format!("{program} exited with {status}"))
+        }
+    }
+
+    pub fn copy_file(path: &Path) -> Result<(), String> {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let payload = format!("{}\r\n", file_uri(&canonical));
+        let bytes = payload.as_bytes();
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
+        if wayland && pipe_clipboard("wl-copy", &["--type", "text/uri-list"], bytes).is_ok() {
+            return Ok(());
+        }
+        pipe_clipboard(
+            "xclip",
+            &["-selection", "clipboard", "-t", "text/uri-list"],
+            bytes,
+        )
+        .or_else(|xclip_err| {
+            if !wayland {
+                pipe_clipboard("wl-copy", &["--type", "text/uri-list"], bytes).map_err(|_| xclip_err)
+            } else {
+                Err(xclip_err)
+            }
+        })
+    }
 }
