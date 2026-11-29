@@ -10846,9 +10846,12 @@ impl App {
     }
 
     /// What the shell asks eframe for after this pass's logic: the device
-    /// goes once the window has been unfocused for `ATLAS_IDLE` (the font
-    /// atlas's rebuild runs in the same pass) with nothing busy; it comes
-    /// back for what `handle_events` noted, or a change of the app lock.
+    /// goes once nothing of the window is on screen — minimized or covered —
+    /// it has been unfocused for `ATLAS_IDLE` (the font atlas's rebuild runs
+    /// in the same pass) with nothing busy; a visible window keeps its
+    /// device, since the last frame before a release is drawn at half
+    /// resolution. It comes back for what `handle_events` noted, or a change
+    /// of the app lock.
     /// The pictures and animations a minimized window lets go are let go in
     /// the first pass without the device, not before: the last frame keeps
     /// them, and eframe does not keep a copy of what is freed while it is
@@ -10860,9 +10863,13 @@ impl App {
         let locked = self.app_lock.is_locked();
         if self.gpu_idle.state() == State::Active {
             let busy = self.gpu_busy();
-            let left = self
-                .gpu_idle
-                .release_after(now, self.atlas_watch.away, ATLAS_IDLE, busy)?;
+            let left = self.gpu_idle.release_after(
+                now,
+                self.atlas_watch.away,
+                self.window_unseen,
+                ATLAS_IDLE,
+                busy,
+            )?;
             if !left.is_zero() {
                 ctx.request_repaint_after(left);
                 return None;

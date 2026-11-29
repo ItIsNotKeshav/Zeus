@@ -601,12 +601,14 @@ reading files blindly:
   glass are solid, while Settings' Blur still decides the window's material.
   Frost on macOS needs egui-wgpu to split the pass at a callback that reads
   the backdrop, a change for the crmne/egui fork.
-  A window unfocused for `ATLAS_IDLE` with nothing playing, recording,
-  calling, previewing or sending lets its wgpu device go (`src/gpu_idle.rs`,
-  eframe's `Frame::release_gpu`), leaving its last frame at half resolution;
-  visible events of the account on screen ask for it back at most once per
-  2 s (a ringing call or the app lock at once), and the font atlas is not
-  rebuilt while it is away.
+  A window that is minimized or covered, and unfocused for `ATLAS_IDLE` with
+  nothing playing, recording, calling, previewing or sending, lets its wgpu
+  device go (`src/gpu_idle.rs`, eframe's `Frame::release_gpu`), leaving its
+  last frame at half resolution; a visible window keeps its device even while
+  unfocused, so one left open on a second display stays sharp. Visible events
+  of the account on screen ask for the device back at most once per 2 s (a
+  ringing call or the app lock at once), and the font atlas is not rebuilt
+  while it is away.
 - `src/voice.rs` is the codec for voice messages: OGG/Opus in and out
   (the `ogg` crate for the container, `opus` with libopus bundled and
   built by cmake for the codec, so cmake is a build dependency), plus
