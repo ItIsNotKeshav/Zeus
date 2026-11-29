@@ -7620,6 +7620,8 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Show in folder"),
         gettext(locale, "Downloading…"),
         gettext(locale, "Download"),
+        gettext(locale, "Download selected"),
+        gettext(locale, "Save selected…"),
     ]
     .into_iter()
     .map(|label| label.into_owned())
@@ -8381,6 +8383,31 @@ fn context_menu(
                         chat: chat.clone(),
                         message: message.id.clone(),
                     });
+                }
+            }
+        }
+    }
+    if view.selecting && view.selected.len() > 1 {
+        let (downloaded, missing) = selected_media(view.messages, view.selected);
+        if !downloaded.is_empty() || !missing.is_empty() {
+            let label = if !missing.is_empty() {
+                crate::i18n::gettext(view.locale, "Download selected")
+            } else {
+                crate::i18n::gettext(view.locale, "Save selected…")
+            };
+            if widgets::menu_item(ui, &palette, Some(Icon::Download), &label) {
+                if !missing.is_empty() {
+                    for id in missing {
+                        actions.push(Action::Download {
+                            manual: true,
+                            card: None,
+                            chat: chat.clone(),
+                            message: id,
+                        });
+                    }
+                } else {
+                    actions.push(Action::SaveAttachments { files: downloaded });
+                    actions.push(Action::CancelSelection);
                 }
             }
         }
@@ -12488,8 +12515,63 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
                     );
                 });
             app.actions.extend(actions);
+            let (downloaded, missing) = app
+                .conversations
+                .get(chat)
+                .map(|conversation| selected_media(&conversation.messages, selected))
+                .unwrap_or_default();
+            let has_media = !downloaded.is_empty() || !missing.is_empty();
+            let save_label = if !missing.is_empty() {
+                crate::i18n::gettext(locale, "Download")
+            } else {
+                crate::i18n::gettext(locale, "Save…")
+            };
+            let save = ui
+                .add_enabled_ui(has_media, |ui| {
+                    theme::pill_button(ui, &palette, &save_label, false)
+                })
+                .inner;
+            if save.clicked() {
+                if !missing.is_empty() {
+                    for id in missing {
+                        app.actions.push(Action::Download {
+                            manual: true,
+                            card: None,
+                            chat: chat.to_owned(),
+                            message: id,
+                        });
+                    }
+                } else if !downloaded.is_empty() {
+                    app.actions.push(Action::SaveAttachments { files: downloaded });
+                    app.actions.push(Action::CancelSelection);
+                }
+            }
         });
     });
+}
+
+/// Splits the attachments among `selected` into already-downloaded `(path, name)`
+/// pairs ready to save and message ids that still need to be downloaded.
+fn selected_media(messages: &[Message], selected: &[String]) -> (Vec<(PathBuf, String)>, Vec<String>) {
+    let wanted: HashSet<&str> = selected.iter().map(String::as_str).collect();
+    let mut downloaded = Vec::new();
+    let mut missing = Vec::new();
+    for message in messages {
+        if !wanted.contains(message.id.as_str()) {
+            continue;
+        }
+        let Some(media) = message.content.media() else {
+            continue;
+        };
+        match &media.path {
+            Some(path) => downloaded.push((path.clone(), attachment_name(&message.content, path))),
+            None if !matches!(media.state, MediaState::Downloading) => {
+                missing.push(message.id.clone());
+            }
+            None => {}
+        }
+    }
+    (downloaded, missing)
 }
 
 /// The file name to suggest when saving an attachment: the sender's name for
