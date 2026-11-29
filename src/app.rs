@@ -9009,6 +9009,18 @@ impl App {
                 self.backend.send(Command::SaveSticker { path });
                 self.toast(crate::i18n::gettext(self.locale, "Added to favorites"));
             }
+            Action::SaveStickerAs { path, png } => {
+                let stem = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "sticker".to_owned());
+                let extension = if png { "png" } else { "webp" };
+                self.backend.send(Command::SaveStickerAs {
+                    source: path,
+                    name: format!("{stem}.{extension}"),
+                    png,
+                });
+            }
             Action::RemoveRecentSticker(path) => {
                 self.stickers.retain(|recent| *recent != path);
                 self.backend.send(Command::RemoveRecentSticker { path });

@@ -180,6 +180,9 @@ Right-click a sticker in a chat or the picker to add it to your
 **Favorites**. Favorites stay in sync with your phone: a sticker you favorite
 or unfavorite on either side follows on the other.
 
+A downloaded WebP sticker in a chat can also be saved from that menu as the
+original WebP or as a PNG. An animated sticker's PNG copy is its first frame.
+
 Click a downloaded sticker in a chat to see it on its own, larger and playing
 if it is animated, with **Add to favorites** or **Remove from favorites** below
 it. Click the sticker or outside it, or press Escape, to close it.
