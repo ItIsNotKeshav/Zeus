@@ -657,6 +657,22 @@ msgstr "Descargando…"
 msgid "Download"
 msgstr "Descargar"
 
+#: src/ui/conversation.rs
+msgid "Copy file"
+msgstr "Copiar archivo"
+
+#: src/ui/conversation.rs
+msgid "Download selected"
+msgstr "Descargar selección"
+
+#: src/ui/conversation.rs
+msgid "Save selected…"
+msgstr "Guardar selección…"
+
+#: src/ui/conversation.rs
+msgid "Save…"
+msgstr "Guardar…"
+
 #: src/ui/conversation.rs:5662 src/ui/conversation.rs:6236
 msgid "Reload earlier messages"
 msgstr "Volver a cargar mensajes anteriores"
