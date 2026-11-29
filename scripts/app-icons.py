@@ -14,8 +14,8 @@ Writes:
   the same tile with a bigger, heavier mark and no fine detail, for the
   tray and the taskbar (16 to 32 pixels), where shading and stars only blur.
 - With `--png`: `packaging/icons/zeus-1024.png` (the full tile),
-  `packaging/macos/zeus-1024.png` (the tile on Apple's 1024 grid, for the
-  .icns), `packaging/macos/icon-dock.png` (the Dock tile Cargo runs show) and
+  `packaging/macos/zeus-1024.png` and `packaging/macos/icon-dock.png` (that
+  tile at 90% of the canvas, so the Dock matches neighbouring icons) and
   `packaging/windows/zeus.ico` (16 to 256, the small mark below 40).
 
 Every icon shares one mark, one tile shape and one lighting: a light from
@@ -405,29 +405,24 @@ def render(svg, size):
 
 
 def write_pngs():
-    from PIL import Image, ImageFilter
-
     full = icon_svg("zeus", ICONS["zeus"], small=False)
     small = icon_svg("zeus", ICONS["zeus"], small=True)
     render(full, 1024).save(ROOT / "packaging/icons/zeus-1024.png", optimize=True)
 
-    # Apple's grid: an 824 tile centred on 1024, over a soft drop shadow.
-    def on_grid(canvas, tile):
+    # The Dock scales the whole image, clear margin included, into the slot
+    # other apps fill. Full bleed reads large; the old 824-on-1024 grid reads
+    # small. 90% matches.
+    def on_canvas(canvas):
+        from PIL import Image
+
+        tile = canvas * 9 // 10
         art = render(full, tile)
         out = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
-        shadow = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
-        offset = (canvas - tile) // 2
-        alpha = art.split()[3].point(lambda value: int(value * 0.45))
-        black = Image.new("RGBA", art.size, (0, 0, 0, 255))
-        black.putalpha(alpha)
-        shadow.paste(black, (offset, offset + canvas // 80), black)
-        shadow = shadow.filter(ImageFilter.GaussianBlur(canvas / 70))
-        out.alpha_composite(shadow)
-        out.alpha_composite(art, (offset, offset))
+        out.alpha_composite(art, ((canvas - tile) // 2, (canvas - tile) // 2))
         return out
 
-    on_grid(1024, 824).save(ROOT / "packaging/macos/zeus-1024.png", optimize=True)
-    on_grid(512, 412).save(ROOT / "packaging/macos/icon-dock.png", optimize=True)
+    on_canvas(1024).save(ROOT / "packaging/macos/zeus-1024.png", optimize=True)
+    on_canvas(512).save(ROOT / "packaging/macos/icon-dock.png", optimize=True)
 
     sizes = [16, 24, 32, 48, 64, 128, 256]
     images = [render(small if size < 40 else full, size) for size in sizes]
