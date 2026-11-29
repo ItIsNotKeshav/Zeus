@@ -292,7 +292,10 @@ impl Shared {
     }
 }
 
+/// Where a document's bytes come from: a file read on the render thread,
+/// or bytes already in memory (only the tests open documents that way).
 enum Source {
+    #[cfg_attr(not(test), allow(dead_code))]
     Bytes(Arc<Vec<u8>>),
     File(PathBuf),
 }
