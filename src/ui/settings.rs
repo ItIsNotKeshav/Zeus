@@ -1048,6 +1048,11 @@ fn sections(app: &App) -> Vec<Section> {
             "",
             |settings| &mut settings.notification_content,
         );
+        notifications.toggle(
+            translated(locale, "Alert when a contact comes online"),
+            "",
+            |settings| &mut settings.contact_online_alerts,
+        );
         notifications.separator();
         // Sounds.
         let (title, _) = sound_text(locale, false);
