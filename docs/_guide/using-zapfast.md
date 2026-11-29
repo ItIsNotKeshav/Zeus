@@ -138,7 +138,7 @@ by sender, time, and a short summary.
 time. Stars made on your phone or another linked device show up here too, and
 the other way round. The title at the top of the chat list is a menu: choose **Starred** in it to open
 **Starred**, which lists every starred message, newest star first, with its
-chat's name and when it was starred. Text shows as written; a photo, video,
+chat's name and when it was sent. Text shows as written; a photo, video,
 document, or voice message shows the same label the chat list uses. Clicking a
 row opens the chat at that message, and right-clicking it offers the chat's own
 menu, including **Unstar**. Messages from locked chats stay out of the list.
