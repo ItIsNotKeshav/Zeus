@@ -1376,9 +1376,7 @@ impl Viewer {
     pub fn close_search(&mut self) {
         self.search.open = false;
         self.worker.stop_text();
-        for slot in &mut self.text {
-            *slot = None;
-        }
+        self.text.fill(None);
         self.search.hits = Vec::new();
         self.search.current = 0;
         self.search.counted = None;
