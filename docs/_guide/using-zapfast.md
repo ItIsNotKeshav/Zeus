@@ -758,7 +758,8 @@ which lies over the right of the chat as a rounded card of its own. The chat
 underneath keeps its width, and the window does not grow. A narrow window
 shows it as a page over the chat. The card shows the picture, the number or
 the members (ten, with **Show
-all** and a search for a large group), and the chat's actions. When WhatsApp
+all** and a search for a large group), and the chat's actions. Links in a
+group's description open when clicked, as they do in messages. When WhatsApp
 lets you edit a group's info, rename it with the pencil beside its name and
 click its photo to change it. Clicking a `chat.whatsapp.com` invite link shows
 the group and joins it without leaving Zeus.
