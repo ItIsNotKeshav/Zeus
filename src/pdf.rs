@@ -1100,7 +1100,7 @@ pub struct Viewer {
 impl Viewer {
     /// Maps (or reads) `path` and starts rendering it. That is the only work
     /// on this thread: a chat's PDF is already on disk. Files larger than
-    /// [`MAX_FILE_BYTES`] return an error so the caller can hand them to the
+    /// `MAX_FILE_BYTES` return an error so the caller can hand them to the
     /// system viewer.
     pub fn open(
         path: PathBuf,
