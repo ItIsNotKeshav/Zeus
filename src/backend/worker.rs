@@ -7973,7 +7973,7 @@ impl Worker {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
                 tokio::task::spawn_blocking(move || {
-                    let mut dialog = rfd::FileDialog::new().set_title("Save album");
+                    let mut dialog = rfd::FileDialog::new().set_title("Save attachments");
                     if let Some(downloads) = directories::UserDirs::new()
                         .and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
                     {
@@ -7991,10 +7991,10 @@ impl Worker {
                         }
                     }
                     let event = if failed.is_empty() {
-                        Event::Info(format!("Saved {saved} album attachments"))
+                        Event::Info(format!("Saved {saved} attachments"))
                     } else {
                         Event::Error(format!(
-                            "Saved {saved} album attachments; {} could not be saved: {}",
+                            "Saved {saved} attachments; {} could not be saved: {}",
                             failed.len(),
                             failed.join("; ")
                         ))
