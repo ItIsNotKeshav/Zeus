@@ -8,8 +8,8 @@ body:
         Please include the log from Zeus's last run:
 
         - Linux: `~/.local/state/zeus/zeus.log`
-        - macOS: `~/Library/Application Support/app.zeus.Zeus/zeus.log`
-        - Windows: `%LOCALAPPDATA%\zeus\data\zeus.log`
+        - macOS: `~/Library/Application Support/me.paolino.zeus/zeus.log`
+        - Windows: `%LOCALAPPDATA%\paolino\zeus\data\zeus.log`
 
         If the app crashed or vanished, include `panic.log` from the same folder.
         The log leaves out message contents and phone numbers. Do not attach
