@@ -4937,10 +4937,10 @@ fn typing_dots(ui: &mut egui::Ui, palette: &Palette) {
     if !ui.is_rect_visible(rect) {
         return;
     }
-    // Every frame, paced by vsync like egui's own animations; drawn only
-    // while visible, and a hidden window gets no frames at all. Stepped
-    // while a screen reader is attached: see `motion`.
-    crate::motion::request_frame(ui.ctx());
+    // About 30 frames a second whatever the display's rate (#1149); drawn
+    // only while visible, and a hidden window gets no frames at all.
+    // Stepped while a screen reader is attached: see `motion`.
+    crate::motion::request_loop_frame(ui.ctx());
     let time = ui.input(|input| input.time);
     for index in 0..3 {
         let phase = (time * std::f64::consts::TAU / 1.05 - f64::from(index) * 0.9).sin() as f32;
@@ -14585,15 +14585,25 @@ mod tests {
         assert!(!auto_download_allowed(&sticker, true, false));
     }
 
-    /// The typing dots animate at the display's rate, not a fixed timer.
+    /// The typing dots animate at a fixed rate, not every frame of a
+    /// high-refresh display (#1149).
     #[test]
-    fn typing_dots_repaint_every_frame() {
-        let ctx = egui::Context::default();
+    fn typing_dots_repaint_at_a_fixed_rate() {
+        let ctx = crate::motion::tests::reading(false);
         let palette = crate::theme::Palette::dark();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| typing_dots(ui, &palette));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                predicted_dt: 1.0 / 144.0,
+                ..Default::default()
+            },
+            |ui| typing_dots(ui, &palette),
+        );
         output.textures_delta.clear();
         let delay = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
-        assert_eq!(delay, std::time::Duration::ZERO);
+        assert!(
+            delay.abs_diff(crate::motion::LOOP_FRAME) < std::time::Duration::from_millis(1),
+            "{delay:?}"
+        );
     }
 
     /// With a screen reader attached the dots ask for a frame a step later,
@@ -14628,7 +14638,11 @@ mod tests {
             let time = 5.0 + f64::from(step) * 0.1;
             let (plain_delay, plain) = draw(false, time);
             let (stepped_delay, stepped) = draw(true, time);
-            assert_eq!(plain_delay, std::time::Duration::ZERO);
+            assert!(
+                plain_delay.abs_diff(crate::motion::LOOP_FRAME)
+                    < std::time::Duration::from_millis(1),
+                "{plain_delay:?}"
+            );
             assert!(
                 stepped_delay > std::time::Duration::from_millis(75)
                     && stepped_delay <= crate::motion::STEP,
