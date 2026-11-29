@@ -7622,8 +7622,6 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Show in folder"),
         gettext(locale, "Downloading…"),
         gettext(locale, "Download"),
-        gettext(locale, "Download selected"),
-        gettext(locale, "Save selected…"),
     ]
     .into_iter()
     .map(|label| label.into_owned())
@@ -8305,12 +8303,14 @@ fn context_menu(
                     ) {
                         actions.push(Action::CopyImage(path.clone()));
                     }
-                } else if widgets::menu_item(
-                    ui,
-                    &palette,
-                    Some(Icon::Copy),
-                    &crate::i18n::gettext(view.locale, "Copy file"),
-                ) {
+                } else if !(view.selecting && view.selected.len() > 1)
+                    && widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::Copy),
+                        &crate::i18n::gettext(view.locale, "Copy file"),
+                    )
+                {
                     actions.push(Action::CopyFile(path.clone()));
                 }
                 // In an album the same menu saves the one under the pointer or
@@ -8385,31 +8385,6 @@ fn context_menu(
                         chat: chat.clone(),
                         message: message.id.clone(),
                     });
-                }
-            }
-        }
-    }
-    if view.selecting && view.selected.len() > 1 {
-        let (downloaded, missing) = selected_media(view.messages, view.selected);
-        if !downloaded.is_empty() || !missing.is_empty() {
-            let label = if !missing.is_empty() {
-                crate::i18n::gettext(view.locale, "Download selected")
-            } else {
-                crate::i18n::gettext(view.locale, "Save selected…")
-            };
-            if widgets::menu_item(ui, &palette, Some(Icon::Download), &label) {
-                if !missing.is_empty() {
-                    for id in missing {
-                        actions.push(Action::Download {
-                            manual: true,
-                            card: None,
-                            chat: chat.clone(),
-                            message: id,
-                        });
-                    }
-                } else {
-                    actions.push(Action::SaveAttachments { files: downloaded });
-                    actions.push(Action::CancelSelection);
                 }
             }
         }
@@ -15447,18 +15422,14 @@ mod reaction_tests {
             assert!(measured.contains(label), "menu width leaves out {label}");
         }
         // The fixtures reach every entry a list row's menu can show. A private
-        // reply starts from the group on screen, so only the chat offers it,
-        // and the bulk download and save only show while selecting.
+        // reply starts from the group on screen, so only the chat offers it.
         // Delete's choices are its submenu's, which sizes itself.
         let undrawn: Vec<&str> = measured
             .iter()
             .map(String::as_str)
             .filter(|label| !labels.iter().any(|drawn| drawn == label))
             .collect();
-        assert_eq!(
-            undrawn,
-            ["Reply privately", "Download selected", "Save selected…"]
-        );
+        assert_eq!(undrawn, ["Reply privately"]);
         // Hover texts are not in the accessibility tree.
         labels.extend(["React with any emoji".into(), "Remove your reaction".into()]);
         labels.sort();

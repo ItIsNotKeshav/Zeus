@@ -663,14 +663,6 @@ msgid "Copy file"
 msgstr "Salin berkas"
 
 #: src/ui/conversation.rs
-msgid "Download selected"
-msgstr "Unduh pilihan"
-
-#: src/ui/conversation.rs
-msgid "Save selected…"
-msgstr "Simpan pilihan…"
-
-#: src/ui/conversation.rs
 msgid "Save…"
 msgstr "Simpan…"
 
