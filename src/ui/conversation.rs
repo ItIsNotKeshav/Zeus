@@ -7615,6 +7615,7 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Message info"),
         gettext(locale, "Add to favorites"),
         gettext(locale, "Copy image"),
+        gettext(locale, "Copy file"),
         gettext(locale, "Save as…"),
         gettext(locale, "Show in folder"),
         gettext(locale, "Downloading…"),
@@ -8291,15 +8292,22 @@ fn context_menu(
     if let Some(media) = message.content.media() {
         match &media.path {
             Some(path) => {
-                if matches!(message.content, Content::Image { .. })
-                    && widgets::menu_item(
+                if matches!(message.content, Content::Image { .. }) {
+                    if widgets::menu_item(
                         ui,
                         &palette,
                         Some(Icon::Copy),
                         &crate::i18n::gettext(view.locale, "Copy image"),
-                    )
-                {
-                    actions.push(Action::CopyImage(path.clone()));
+                    ) {
+                        actions.push(Action::CopyImage(path.clone()));
+                    }
+                } else if widgets::menu_item(
+                    ui,
+                    &palette,
+                    Some(Icon::Copy),
+                    &crate::i18n::gettext(view.locale, "Copy file"),
+                ) {
+                    actions.push(Action::CopyFile(path.clone()));
                 }
                 // In an album the same menu saves the one under the pointer or
                 // every member fetched so far.

@@ -3207,6 +3207,9 @@ pub enum Action {
     OpenUrl(String),
     CopyText(String),
     CopyImage(PathBuf),
+    /// Copies a downloaded attachment (PDF, document, media) as a file reference
+    /// onto the system clipboard.
+    CopyFile(PathBuf),
     /// Closes the toast at this index. Only errors wait to be dismissed.
     DismissToast(usize),
     /// Starts a reply to a message in the open chat.
