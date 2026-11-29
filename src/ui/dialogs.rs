@@ -72,6 +72,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         .min((width - 48.0).max(1.0))
                 }
                 Dialog::CreatePoll(_) => 420.0,
+                Dialog::ScheduleMessage(_) | Dialog::ScheduledMessages(_) => 420.0,
                 Dialog::SendLocation(_) => 420.0,
                 Dialog::PollResults { .. }
                 | Dialog::InteractiveList { .. }
@@ -86,6 +87,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.spacing_mut().item_spacing.y = 8.0;
             match dialog {
                 Dialog::CreatePoll(chat) => super::polls::create(app, ui, &chat),
+                Dialog::ScheduleMessage(chat) => super::scheduled::compose(app, ui, &chat),
+                Dialog::ScheduledMessages(chat) => super::scheduled::list(app, ui, &chat),
                 Dialog::SendLocation(chat) => super::locations::send(app, ui, &chat),
                 Dialog::PollResults { chat, message } => {
                     super::polls::results(app, ui, &chat, &message)

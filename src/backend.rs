@@ -285,6 +285,26 @@ pub enum Command {
         chat: ChatId,
         text: String,
     },
+    /// Scheduled messages (beta): keeps `text` for `chat` and puts it back
+    /// in the chat's draft at `due_at` (Unix seconds). Nothing is sent: see
+    /// `crate::scheduled`.
+    ScheduleMessage {
+        chat: ChatId,
+        text: String,
+        due_at: i64,
+    },
+    /// Changes a scheduled message's text and time.
+    EditScheduled {
+        id: i64,
+        text: String,
+        due_at: i64,
+    },
+    /// Cancels a scheduled message.
+    CancelScheduled(i64),
+    /// Whether scheduled messages come due (Settings > Experimental). While
+    /// off they stay stored and none fires; turned on again, the ones whose
+    /// time passed fire at once, marked late.
+    SetScheduledMessages(bool),
     /// Marks a visible chat read and optionally sends receipts.
     MarkRead {
         chat: ChatId,
@@ -1260,6 +1280,16 @@ pub enum Event {
     Labels(Vec<crate::model::Label>),
     /// Unsent text stored for each chat, sent once at startup.
     Drafts(Vec<(ChatId, String, i64)>),
+    /// Every scheduled message of the account, soonest first: at startup and
+    /// after each change.
+    Scheduled(Vec<crate::scheduled::Scheduled>),
+    /// A scheduled message came due. Its text is in the chat's stored draft
+    /// already; `late` says it fired more than
+    /// [`crate::scheduled::LATE_AFTER`] past its time.
+    ScheduledDue {
+        message: crate::scheduled::Scheduled,
+        late: bool,
+    },
     /// The starred messages of one chat, for the mark in the conversation.
     Stars {
         chat: ChatId,

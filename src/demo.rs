@@ -3002,6 +3002,41 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     multiple: false,
                 };
             }
+            // Scheduled messages (beta): the schedule dialog with a message
+            // for tomorrow morning, and the open chat's list of reminders.
+            "schedule" | "scheduled" => {
+                app.settings.scheduled_messages = true;
+                let chat = app
+                    .open_chat
+                    .clone()
+                    .unwrap_or_else(|| SAMPLES[0].id.into());
+                let now = crate::util::now();
+                let tomorrow = (now / 86_400 + 1) * 86_400 + 9 * 3600;
+                app.scheduled = vec![
+                    crate::scheduled::Scheduled {
+                        id: 1,
+                        chat: chat.clone(),
+                        text: "Happy birthday! 🎂 Have a wonderful day.".into(),
+                        due_at: tomorrow,
+                    },
+                    crate::scheduled::Scheduled {
+                        id: 2,
+                        chat: chat.clone(),
+                        text: "Don’t forget the slides for Monday".into(),
+                        due_at: tomorrow + 3 * 86_400,
+                    },
+                ];
+                if part == "schedule" {
+                    app.schedule_draft = crate::scheduled::Draft::new(
+                        "See you at the station at 8 🚉".into(),
+                        now,
+                        &crate::util::zone(),
+                    );
+                    app.dialog = Some(Dialog::ScheduleMessage(chat));
+                } else {
+                    app.dialog = Some(Dialog::ScheduledMessages(chat));
+                }
+            }
             // The location dialog, with a spot pasted in.
             "location" => {
                 app.dialog = app.open_chat.clone().map(Dialog::SendLocation);
@@ -6702,6 +6737,9 @@ mod tests {
             "settings,omarchy-light",
             "poll",
             "poll-create",
+            "schedule",
+            "schedule,light",
+            "scheduled",
             "theme=Catppuccin.json",
             "theme=Catppuccin Latte.json",
             "theme=Nord.json",
@@ -18292,6 +18330,8 @@ mod tests {
         for page in [
             "locked-setup",
             "poll-create",
+            "schedule",
+            "scheduled",
             "new-chat",
             "new-group",
             "new-group-name",

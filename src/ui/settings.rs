@@ -1412,6 +1412,14 @@ fn sections(app: &App) -> Vec<Section> {
         |settings| &mut settings.chat_bubbles,
     );
     experimental.toggle(
+        translated(locale, "Scheduled messages (beta)"),
+        translated(
+            locale,
+            "Pick a time for a message from the composer's + menu. At that time it comes back in the text box with a reminder, and you press Send.",
+        ),
+        |settings| &mut settings.scheduled_messages,
+    );
+    experimental.toggle(
         translated(locale, "Your messages on the left in groups"),
         translated(
             locale,

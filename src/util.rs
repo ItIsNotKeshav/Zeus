@@ -36,7 +36,7 @@ fn image_uri_for_platform(path: &str, windows: bool) -> String {
 }
 
 /// The local time zone.
-fn zone() -> jiff::tz::TimeZone {
+pub fn zone() -> jiff::tz::TimeZone {
     #[cfg(test)]
     if let Some(clock) = fixed_clock::get() {
         return clock.zone;
@@ -287,6 +287,32 @@ pub fn moment_stamp(locale: Locale, unix_seconds: i64) -> String {
         _ => crate::i18n::gettext(locale, "{date} at {time}")
             .replace("{date}", &short_date(locale, when.date()))
             .replace("{time}", &time),
+    }
+}
+
+/// When something still to come happens, such as a scheduled message:
+/// "Today at 14:05", "Tomorrow at 09:00", or "{date} at {time}" further out.
+/// A time already past reads like [`moment_stamp`].
+pub fn due_stamp(locale: Locale, unix_seconds: i64) -> String {
+    let Some(when) = zoned(unix_seconds) else {
+        return String::new();
+    };
+    let time = hour_minute(&when);
+    // Counted from `now()`, the clock the due time was set against (frozen
+    // in demos and tests), rather than the machine's date.
+    let today = zoned(now()).map_or_else(today, |now| now.date());
+    let ahead = when
+        .date()
+        .since(today)
+        .map(|span| span.get_days())
+        .unwrap_or(i32::MAX);
+    match ahead {
+        0 => crate::i18n::gettext(locale, "Today at {time}").replace("{time}", &time),
+        1 => crate::i18n::gettext(locale, "Tomorrow at {time}").replace("{time}", &time),
+        2.. => crate::i18n::gettext(locale, "{date} at {time}")
+            .replace("{date}", &short_date(locale, when.date()))
+            .replace("{time}", &time),
+        _ => moment_stamp(locale, unix_seconds),
     }
 }
 

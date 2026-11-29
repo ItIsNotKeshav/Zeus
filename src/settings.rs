@@ -1003,6 +1003,10 @@ pub struct Settings {
     /// Experimental: up to [`crate::app::MAX_BUBBLES`] chats as bubbles
     /// floating over other windows, each opening into a small chat.
     pub chat_bubbles: bool,
+    /// Experimental: write a message now and have it put back in the
+    /// composer, with a reminder, at a time picked (`crate::scheduled`).
+    /// Nothing is sent without the person pressing Send.
+    pub scheduled_messages: bool,
     /// Experimental: our own messages on the left in group chats, with
     /// everyone else's, instead of on the right.
     pub own_messages_left_in_groups: bool,
@@ -1145,6 +1149,7 @@ impl Default for Settings {
             update_channel: crate::updates::Channel::Stable,
             split_view: false,
             chat_bubbles: false,
+            scheduled_messages: false,
             own_messages_left_in_groups: false,
             auto_bubble_chats: Vec::new(),
             download_updates_automatically: true,
@@ -2011,7 +2016,7 @@ mod tests {
         assert_eq!(beta.version, SETTINGS_VERSION);
         let (fresh, _) = load_from("{}");
         assert!(
-            !fresh.split_view && !fresh.chat_bubbles,
+            !fresh.split_view && !fresh.chat_bubbles && !fresh.scheduled_messages,
             "experiments start off"
         );
     }
