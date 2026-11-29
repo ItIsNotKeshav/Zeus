@@ -654,14 +654,6 @@ msgid "Copy file"
 msgstr "複製檔案"
 
 #: src/ui/conversation.rs
-msgid "Download selected"
-msgstr "下載所選"
-
-#: src/ui/conversation.rs
-msgid "Save selected…"
-msgstr "儲存所選…"
-
-#: src/ui/conversation.rs
 msgid "Save…"
 msgstr "儲存…"
 

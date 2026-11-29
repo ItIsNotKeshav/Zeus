@@ -766,14 +766,6 @@ msgid "Copy file"
 msgstr ""
 
 #: src/ui/conversation.rs
-msgid "Download selected"
-msgstr ""
-
-#: src/ui/conversation.rs
-msgid "Save selected…"
-msgstr ""
-
-#: src/ui/conversation.rs
 msgid "Save…"
 msgstr ""
 

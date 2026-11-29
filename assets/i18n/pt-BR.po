@@ -664,14 +664,6 @@ msgid "Copy file"
 msgstr "Copiar arquivo"
 
 #: src/ui/conversation.rs
-msgid "Download selected"
-msgstr "Baixar selecionados"
-
-#: src/ui/conversation.rs
-msgid "Save selected…"
-msgstr "Salvar selecionados…"
-
-#: src/ui/conversation.rs
 msgid "Save…"
 msgstr "Salvar…"
 
