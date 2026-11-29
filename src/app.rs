@@ -8157,6 +8157,10 @@ impl App {
                                 (crate::util::REVEAL, Action::OpenFolder(folder.to_owned()))
                             }),
                         );
+                    } else {
+                        // The program that took the file plays it alone: a
+                        // clip of it playing here pauses, keeping its place.
+                        self.video.hand_over(&path);
                     }
                 } else {
                     self.toast("For safety, open this file yourself from its folder");
