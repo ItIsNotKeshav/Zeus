@@ -40,6 +40,8 @@ pub struct Draft {
     pub adding: Option<ChatId>,
     /// Who is already in that group, and so not offered.
     pub existing: Vec<ChatId>,
+    /// Whether to share recent group messages with the newly added members.
+    pub share_history: bool,
 }
 
 /// What a step of the dialog leads to.

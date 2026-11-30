@@ -3549,3 +3549,38 @@ msgstr ""
 #: src/ui/settings/appearance.rs
 msgid "Done"
 msgstr ""
+
+#: src/ui/new_group.rs
+msgid "Share recent message history"
+msgstr ""
+
+#: src/group_admin.rs
+#, rust-format
+msgid "Shared {count} recent message with the new members"
+msgid_plural "Shared {count} recent messages with the new members"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/group_admin.rs
+msgid "Recent messages are not shared while disappearing messages are on."
+msgstr ""
+
+#: src/group_admin.rs
+msgid "WhatsApp has not turned on sharing recent messages for this group yet."
+msgstr ""
+
+#: src/group_admin.rs
+msgid "WhatsApp did not let you share this group's recent messages."
+msgstr ""
+
+#: src/group_admin.rs
+msgid "This group cannot share its recent messages with new members."
+msgstr ""
+
+#: src/group_admin.rs
+msgid "There were no recent text messages to share with the new members."
+msgstr ""
+
+#: src/group_admin.rs
+msgid "The new members were added, but the recent messages could not be shared."
+msgstr ""

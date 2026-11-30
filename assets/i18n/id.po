@@ -3061,6 +3061,41 @@ msgstr ""
 msgid "{name} was removed from the group."
 msgstr ""
 
+#: src/ui/new_group.rs
+msgid "Share recent message history"
+msgstr "Bagikan riwayat pesan terbaru"
+
+#: src/group_admin.rs
+#, rust-format
+msgid "Shared {count} recent message with the new members"
+msgid_plural "Shared {count} recent messages with the new members"
+msgstr[0] "{count} pesan terbaru dibagikan ke anggota baru"
+msgstr[1] "{count} pesan terbaru dibagikan ke anggota baru"
+
+#: src/group_admin.rs
+msgid "Recent messages are not shared while disappearing messages are on."
+msgstr "Pesan terbaru tidak dibagikan selama pesan sementara aktif."
+
+#: src/group_admin.rs
+msgid "WhatsApp has not turned on sharing recent messages for this group yet."
+msgstr "WhatsApp belum mengaktifkan berbagi pesan terbaru untuk grup ini."
+
+#: src/group_admin.rs
+msgid "WhatsApp did not let you share this group's recent messages."
+msgstr "WhatsApp tidak mengizinkan Anda membagikan pesan terbaru grup ini."
+
+#: src/group_admin.rs
+msgid "This group cannot share its recent messages with new members."
+msgstr "Grup ini tidak dapat membagikan pesan terbarunya ke anggota baru."
+
+#: src/group_admin.rs
+msgid "There were no recent text messages to share with the new members."
+msgstr "Tidak ada pesan teks terbaru untuk dibagikan ke anggota baru."
+
+#: src/group_admin.rs
+msgid "The new members were added, but the recent messages could not be shared."
+msgstr "Anggota baru telah ditambahkan, tetapi pesan terbaru tidak dapat dibagikan."
+
 #~ msgid "Back to the chats"
 #~ msgstr "Kembali ke chat"
 
