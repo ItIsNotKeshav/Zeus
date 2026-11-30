@@ -3066,8 +3066,21 @@ msgid "{name} was removed from the group."
 msgstr ""
 
 #: src/ui/new_group.rs
-msgid "Share recent message history"
-msgstr "Son mesaj geçmişini paylaş"
+msgid "Share recent messages with them?"
+msgstr "Son mesajlar onlarla paylaşılsın mı?"
+
+#: src/ui/new_group.rs
+msgid "The people you add can read the group's recent text messages."
+msgstr "Eklediğiniz kişiler grubun son metin mesajlarını okuyabilir."
+
+#: src/ui/new_group.rs
+msgctxt "group history"
+msgid "Share"
+msgstr "Paylaş"
+
+#: src/ui/new_group.rs
+msgid "Don't share"
+msgstr "Paylaşma"
 
 #: src/group_admin.rs
 #, rust-format

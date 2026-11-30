@@ -40,6 +40,9 @@ pub struct Draft {
     pub adding: Option<ChatId>,
     /// Who is already in that group, and so not offered.
     pub existing: Vec<ChatId>,
+    /// Whether Add members is asking if the people join with the group's
+    /// recent messages.
+    pub asking_history: bool,
     /// Whether to share recent group messages with the newly added members.
     pub share_history: bool,
 }
@@ -76,6 +79,8 @@ impl Draft {
         if self.creating || !self.offers(id) {
             return Step::Stay;
         }
+        // A changed pick asks about history again on Add.
+        self.asking_history = false;
         if let Some(index) = self.members.iter().position(|member| member == id) {
             self.members.remove(index);
             if self.members.is_empty() && self.adding.is_none() {
@@ -341,6 +346,10 @@ mod tests {
         assert_eq!(draft.toggle("2@s.whatsapp.net"), Step::Stay);
         assert!(draft.can_add());
         assert!(!draft.can_advance(), "there is no naming step");
+        draft.asking_history = true;
+        assert_eq!(draft.toggle("3@s.whatsapp.net"), Step::Stay);
+        assert!(!draft.asking_history, "a new pick asks about history again");
+        assert_eq!(draft.toggle("3@s.whatsapp.net"), Step::Stay);
         draft.advance();
         assert_eq!(draft.stage, Stage::Choosing);
         assert_eq!(
