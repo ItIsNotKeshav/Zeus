@@ -932,6 +932,8 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
 enum HeaderButton {
     NewChat,
     NewCall,
+    /// Locks Zeus at once; there only while the app lock is on.
+    Lock,
     /// A release is waiting: the accent arrow the rail carried.
     Update,
 }
@@ -960,7 +962,8 @@ fn header_buttons(calls: bool) -> Vec<HeaderButton> {
 /// the new-call list, whose Back leads out of it, or the starred messages,
 /// whose title's menu does. On the Chats tab a waiting release adds the
 /// update arrow, leftmost, which the rail carried before the list stood
-/// alone in its column.
+/// alone in its column. With the app lock on, Lock now sits left of New
+/// chat.
 fn list_header_buttons(app: &App) -> Vec<HeaderButton> {
     let calls = app.page == Page::Calls;
     let mut buttons = if (calls && app.new_call) || (!calls && app.show_starred) {
@@ -968,6 +971,9 @@ fn list_header_buttons(app: &App) -> Vec<HeaderButton> {
     } else {
         header_buttons(calls)
     };
+    if !calls && !app.show_starred && app.settings.app_lock_hash.is_some() {
+        buttons.push(HeaderButton::Lock);
+    }
     if !calls && app.update.is_some() {
         buttons.push(HeaderButton::Update);
     }
@@ -1010,8 +1016,45 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                     app.actions.push(Action::ShowNewCall(true));
                 }
             }
+            HeaderButton::Lock => lock_button(app, ui, macos),
             HeaderButton::Update => update_button(app, ui),
         }
+    }
+}
+
+/// Lock now: the padlock left of New chat while the app lock is on. It
+/// fades and settles in when the lock is turned on, with the header's
+/// panel motion, and the lock screen then rises over the window.
+fn lock_button(app: &mut App, ui: &mut egui::Ui, macos: bool) {
+    let palette = app.palette;
+    let label = crate::i18n::gettext(app.locale, "Lock Zeus");
+    let shortcut = if macos { "⌘⇧L" } else { "Ctrl+Shift+L" };
+    let tooltip = format!("{label} ({shortcut})");
+    let start = super::arrive::painted(ui);
+    let response = theme::icon_button(
+        ui,
+        Icon::Lock,
+        HEADER_ICON,
+        palette.secondary,
+        palette.text,
+        &tooltip,
+    )
+    .tab_stop(Stop::LockApp);
+    // Eases in from the frame it first shows; at rest it costs nothing.
+    let shown = super::arrive::shown_for(ui.ctx(), response.id.with("lock-arrive"));
+    let progress = (shown / theme::MOTION_PANEL).clamp(0.0, 1.0);
+    if progress < 1.0 {
+        ui.ctx().request_repaint();
+        let eased = theme::ease_out(progress);
+        super::arrive::transform(
+            ui,
+            start,
+            super::arrive::about(response.rect.center(), 0.85 + 0.15 * eased, Vec2::ZERO),
+        );
+        super::arrive::fade_since(ui, start, eased);
+    }
+    if response.clicked() {
+        app.actions.push(Action::LockApp);
     }
 }
 
