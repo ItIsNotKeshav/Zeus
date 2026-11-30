@@ -960,8 +960,8 @@ impl Shell {
         });
         app.background_frame(ctx);
         app.window_logic(ctx);
-        // An idle window lets its graphics device go, and gets it back for
-        // what changes on screen (`zeus::gpu_idle`).
+        // An idle window nobody can see lets its graphics device go, and gets
+        // it back for what changes on screen (`zeus::gpu_idle`).
         #[cfg(target_os = "macos")]
         match app.gpu_change(ctx) {
             Some(zeus::gpu_idle::Change::Release) => frame.release_gpu(),

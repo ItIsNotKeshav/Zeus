@@ -2,12 +2,16 @@
 //!
 //! eframe (crmne/egui) can drop its wgpu device after a pass, leaving the
 //! last frame on screen at half resolution, and bring it back for the next
-//! pass that asks. [`GpuIdle`] decides when: the window has been unfocused for
-//! the font atlas's own wait, nothing on screen moves or plays, and nothing
-//! visible changed lately. While the device is gone, an event that changes
-//! what the window shows asks for it back, at most once per [`WAKE_GAP`],
-//! and a ringing call or the app lock at once. eframe brings it back on its
-//! own for input, focus, a resize, a change of scale, or an uncovered window.
+//! pass that asks. [`GpuIdle`] decides when: nothing of the window is on
+//! screen (it is minimized or covered), it has been unfocused for the font
+//! atlas's own wait, nothing on screen moves or plays, and nothing visible
+//! changed lately. A visible window keeps its device even while unfocused:
+//! the frame left behind by a release is drawn at half resolution, and that
+//! is what a reader working beside it on a second display would see. While
+//! the device is gone, an event that changes what the window shows asks for
+//! it back, at most once per [`WAKE_GAP`], and a ringing call or the app
+//! lock at once. eframe brings it back on its own for input, focus, a resize,
+//! a change of scale, or an uncovered window.
 //!
 //! Nothing here touches eframe: the shell reads its state into
 //! [`GpuIdle::observe`] and hands [`Change`] to `Frame::release_gpu` or
@@ -145,15 +149,18 @@ impl GpuIdle {
     /// When the device may go, while it is here: `Some(ZERO)` now,
     /// `Some(wait)` to look again after `wait`, `None` while the window is
     /// in use (`away` is when it lost focus) or `busy` (something moves,
-    /// plays or is being sent).
+    /// plays or is being sent), and `None` while anything of the window is on
+    /// screen (`unseen` false): the frame a release leaves behind is half
+    /// resolution, so only a window nobody can see may go.
     pub fn release_after(
         &self,
         now: Instant,
         away: Option<Instant>,
+        unseen: bool,
         idle: Duration,
         busy: bool,
     ) -> Option<Duration> {
-        if self.state != State::Active || self.asked || busy {
+        if self.state != State::Active || self.asked || busy || !unseen {
             return None;
         }
         let left = |since: Option<Instant>, wait: Duration| {
@@ -261,26 +268,32 @@ mod tests {
     }
 
     #[test]
-    fn releases_only_after_the_idle_wait_with_nothing_busy() {
+    fn releases_only_after_the_idle_wait_unseen_with_nothing_busy() {
         let start = Instant::now();
         let idle = GpuIdle::default();
         // Focused: never.
         assert_eq!(
-            idle.release_after(start + secs(600), None, IDLE, false),
+            idle.release_after(start + secs(600), None, true, IDLE, false),
             None
         );
-        // Unfocused, not long enough: look again when the wait is over.
+        // Unfocused and visible, however long: never, since the last frame
+        // before a release is drawn at half resolution.
         assert_eq!(
-            idle.release_after(start + secs(20), Some(start), IDLE, false),
+            idle.release_after(start + secs(600), Some(start), false, IDLE, false),
+            None
+        );
+        // Unseen, not long enough: look again when the wait is over.
+        assert_eq!(
+            idle.release_after(start + secs(20), Some(start), true, IDLE, false),
             Some(secs(40))
         );
         assert_eq!(
-            idle.release_after(start + secs(60), Some(start), IDLE, false),
+            idle.release_after(start + secs(60), Some(start), true, IDLE, false),
             Some(Duration::ZERO)
         );
         // Something plays or is sent: not while it lasts.
         assert_eq!(
-            idle.release_after(start + secs(600), Some(start), IDLE, true),
+            idle.release_after(start + secs(600), Some(start), true, IDLE, true),
             None
         );
     }
@@ -291,18 +304,18 @@ mod tests {
         let mut idle = GpuIdle::default();
         idle.note(Wake::Soon, start + secs(50));
         assert_eq!(
-            idle.release_after(start + secs(60), Some(start), IDLE, false),
+            idle.release_after(start + secs(60), Some(start), true, IDLE, false),
             Some(secs(20))
         );
         assert_eq!(
-            idle.release_after(start + secs(80), Some(start), IDLE, false),
+            idle.release_after(start + secs(80), Some(start), true, IDLE, false),
             Some(Duration::ZERO)
         );
         // Back for a hover, it stays a while rather than going at once.
         idle.observe(State::Released, start + secs(90));
         idle.observe(State::Active, start + secs(100));
         assert_eq!(
-            idle.release_after(start + secs(110), Some(start), IDLE, false),
+            idle.release_after(start + secs(110), Some(start), true, IDLE, false),
             Some(secs(20))
         );
     }
@@ -313,15 +326,24 @@ mod tests {
         let mut idle = GpuIdle::default();
         let later = start + secs(61);
         assert_eq!(
-            idle.release_after(later, Some(start), IDLE, false),
+            idle.release_after(later, Some(start), true, IDLE, false),
             Some(Duration::ZERO)
         );
         idle.released(false);
-        assert_eq!(idle.release_after(later, Some(start), IDLE, false), None);
+        assert_eq!(
+            idle.release_after(later, Some(start), true, IDLE, false),
+            None
+        );
         idle.observe(State::LowRes, later);
-        assert_eq!(idle.release_after(later, Some(start), IDLE, false), None);
+        assert_eq!(
+            idle.release_after(later, Some(start), true, IDLE, false),
+            None
+        );
         idle.observe(State::Released, later);
-        assert_eq!(idle.release_after(later, Some(start), IDLE, false), None);
+        assert_eq!(
+            idle.release_after(later, Some(start), true, IDLE, false),
+            None
+        );
     }
 
     #[test]
