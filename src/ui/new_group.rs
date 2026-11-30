@@ -120,25 +120,16 @@ fn choosing(app: &mut App, ui: &mut egui::Ui) {
             palette.secondary,
         );
     }
-    if adding && let Some(draft) = app.new_group.as_mut() {
-        // Off unless asked: the people added would read what was said
-        // before they joined.
-        let label = crate::i18n::gettext(app.locale, "Share recent message history");
-        ui.add_space(crate::theme::SPACE_XS);
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.horizontal(|ui| {
-                let response = super::widgets::switch(ui, &palette, &mut draft.share_history);
-                theme::reveal_focus(&response);
-                let on = draft.share_history;
-                let enabled = ui.is_enabled();
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, &*label)
-                });
-                theme::text(ui, &*label, theme::regular(theme::TEXT_BODY), palette.text);
-            });
-        });
-    }
     ui.add_space(crate::theme::SPACE_S);
+    let asking = adding
+        && app
+            .new_group
+            .as_ref()
+            .is_some_and(|draft| draft.asking_history);
+    if asking {
+        return history_prompt(app, ui, busy);
+    }
+    theme::forget_motion(ui.ctx(), HISTORY_PROMPT.into());
     let ready = app.new_group.as_ref().is_some_and(|draft| {
         if adding {
             draft.can_add()
@@ -176,14 +167,102 @@ fn choosing(app: &mut App, ui: &mut egui::Ui) {
                 .inner
                 .clicked();
             if clicked && ready {
-                app.actions.push(if adding {
-                    Action::AddGroupMembers
+                // Ask whether the people join with the group's recent
+                // messages, unless they would disappear, where none go.
+                let disappearing = app
+                    .new_group
+                    .as_ref()
+                    .and_then(|draft| draft.adding.as_deref())
+                    .and_then(|chat| app.chat(chat))
+                    .is_some_and(|chat| chat.disappearing_timer().is_some());
+                if adding && let Some(draft) = app.new_group.as_mut() {
+                    if disappearing {
+                        draft.share_history = false;
+                        app.actions.push(Action::AddGroupMembers);
+                    } else {
+                        draft.asking_history = true;
+                    }
                 } else {
-                    Action::NewGroupNext
-                });
+                    app.actions.push(if adding {
+                        Action::AddGroupMembers
+                    } else {
+                        Action::NewGroupNext
+                    });
+                }
             }
         });
     });
+}
+
+/// Motion id of the question Add members asks before adding.
+const HISTORY_PROMPT: &str = "add-members-history-prompt";
+
+/// What Add asks before adding: whether the people join with the group's
+/// recent messages. Either answer adds them; Back returns to the list.
+fn history_prompt(app: &mut App, ui: &mut egui::Ui, busy: bool) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let shown = theme::appear(ui.ctx(), HISTORY_PROMPT.into(), theme::MOTION_PANEL);
+    let mut answer = None;
+    let mut back = false;
+    ui.scope(|ui| {
+        ui.multiply_opacity(shown);
+        // Rises into place as it fades in, as the dialogs' cards do.
+        ui.add_space((1.0 - shown) * 8.0);
+        theme::text(
+            ui,
+            crate::i18n::gettext(locale, "Share recent messages with them?"),
+            theme::medium(theme::TEXT_BODY),
+            palette.text,
+        );
+        ui.add_space(2.0);
+        theme::paragraph(
+            ui,
+            crate::i18n::gettext(
+                locale,
+                "The people you add can read the group's recent text messages.",
+            ),
+            theme::regular(theme::TEXT_CAPTION),
+            palette.secondary,
+        );
+        ui.add_space(crate::theme::SPACE_S);
+        ui.horizontal(|ui| {
+            if busy {
+                theme::spinner(ui, 16.0, palette.accent);
+            } else if theme::soft_button(
+                ui,
+                &palette,
+                None,
+                &crate::i18n::gettext(locale, "Back"),
+                false,
+            )
+            .clicked()
+            {
+                back = true;
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    let share = crate::i18n::pgettext(locale, "group history", "Share");
+                    if theme::pill_button(ui, &palette, &share, true).clicked() {
+                        answer = Some(true);
+                    }
+                    let skip = crate::i18n::gettext(locale, "Don't share");
+                    if theme::soft_button(ui, &palette, None, &skip, false).clicked() {
+                        answer = Some(false);
+                    }
+                });
+            });
+        });
+    });
+    let Some(draft) = app.new_group.as_mut() else {
+        return;
+    };
+    if back {
+        draft.asking_history = false;
+    } else if let Some(share) = answer {
+        draft.share_history = share;
+        app.actions.push(Action::AddGroupMembers);
+    }
 }
 
 /// The people picked so far, each a chip that lets them go when clicked.

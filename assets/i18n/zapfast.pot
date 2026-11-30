@@ -3551,7 +3551,20 @@ msgid "Done"
 msgstr ""
 
 #: src/ui/new_group.rs
-msgid "Share recent message history"
+msgid "Share recent messages with them?"
+msgstr ""
+
+#: src/ui/new_group.rs
+msgid "The people you add can read the group's recent text messages."
+msgstr ""
+
+#: src/ui/new_group.rs
+msgctxt "group history"
+msgid "Share"
+msgstr ""
+
+#: src/ui/new_group.rs
+msgid "Don't share"
 msgstr ""
 
 #: src/group_admin.rs
