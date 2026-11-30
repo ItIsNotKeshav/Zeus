@@ -3067,6 +3067,41 @@ msgstr ""
 msgid "{name} was removed from the group."
 msgstr ""
 
+#: src/ui/new_group.rs
+msgid "Share recent message history"
+msgstr "Condividi la cronologia dei messaggi recenti"
+
+#: src/group_admin.rs
+#, rust-format
+msgid "Shared {count} recent message with the new members"
+msgid_plural "Shared {count} recent messages with the new members"
+msgstr[0] "Condiviso {count} messaggio recente con i nuovi membri"
+msgstr[1] "Condivisi {count} messaggi recenti con i nuovi membri"
+
+#: src/group_admin.rs
+msgid "Recent messages are not shared while disappearing messages are on."
+msgstr "I messaggi recenti non vengono condivisi mentre i messaggi effimeri sono attivi."
+
+#: src/group_admin.rs
+msgid "WhatsApp has not turned on sharing recent messages for this group yet."
+msgstr "WhatsApp non ha ancora attivato la condivisione dei messaggi recenti per questo gruppo."
+
+#: src/group_admin.rs
+msgid "WhatsApp did not let you share this group's recent messages."
+msgstr "WhatsApp non ti ha permesso di condividere i messaggi recenti di questo gruppo."
+
+#: src/group_admin.rs
+msgid "This group cannot share its recent messages with new members."
+msgstr "Questo gruppo non può condividere i suoi messaggi recenti con i nuovi membri."
+
+#: src/group_admin.rs
+msgid "There were no recent text messages to share with the new members."
+msgstr "Non c'erano messaggi di testo recenti da condividere con i nuovi membri."
+
+#: src/group_admin.rs
+msgid "The new members were added, but the recent messages could not be shared."
+msgstr "I nuovi membri sono stati aggiunti, ma non è stato possibile condividere i messaggi recenti."
+
 #~ msgid "Back to the chats"
 #~ msgstr "Torna alle chat"
 

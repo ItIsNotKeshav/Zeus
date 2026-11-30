@@ -265,6 +265,78 @@ pub struct Added {
     pub added: Vec<ChatId>,
     /// The people WhatsApp would not add, with why.
     pub refused: Vec<(ChatId, Refusal)>,
+    /// What became of sharing the group's recent messages with them, when
+    /// that was asked for.
+    pub history: Option<HistoryShare>,
+}
+
+/// What became of sharing a group's recent messages with people just added.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryShare {
+    /// This many messages went to the new members.
+    Shared(usize),
+    /// The group has disappearing messages on, so nothing was shared.
+    Disappearing,
+    /// WhatsApp has not turned history sharing on for this group or account.
+    TurnedOff,
+    /// WhatsApp would not let us share this group's history.
+    NotAllowed,
+    /// A community or other group that cannot take shared history.
+    Unsupported,
+    /// No recent text message could be shared.
+    NothingToShare,
+    /// Sharing was tried and did not go through.
+    Failed,
+}
+
+impl HistoryShare {
+    /// Whether the toast reports a failure rather than news.
+    pub fn failed(self) -> bool {
+        matches!(self, Self::Failed)
+    }
+
+    /// The toast. Literal calls, so xgettext extracts each.
+    pub fn message(self, locale: Locale) -> String {
+        match self {
+            Self::Shared(count) => crate::i18n::ngettext(
+                locale,
+                "Shared {count} recent message with the new members",
+                "Shared {count} recent messages with the new members",
+                u32::try_from(count).unwrap_or(u32::MAX),
+            )
+            .replace("{count}", &count.to_string()),
+            Self::Disappearing => gettext(
+                locale,
+                "Recent messages are not shared while disappearing messages are on.",
+            )
+            .into_owned(),
+            Self::TurnedOff => gettext(
+                locale,
+                "WhatsApp has not turned on sharing recent messages for this group yet.",
+            )
+            .into_owned(),
+            Self::NotAllowed => gettext(
+                locale,
+                "WhatsApp did not let you share this group's recent messages.",
+            )
+            .into_owned(),
+            Self::Unsupported => gettext(
+                locale,
+                "This group cannot share its recent messages with new members.",
+            )
+            .into_owned(),
+            Self::NothingToShare => gettext(
+                locale,
+                "There were no recent text messages to share with the new members.",
+            )
+            .into_owned(),
+            Self::Failed => gettext(
+                locale,
+                "The new members were added, but the recent messages could not be shared.",
+            )
+            .into_owned(),
+        }
+    }
 }
 
 /// The toasts that tell who could not be added, one per reason, given each

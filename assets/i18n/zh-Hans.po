@@ -2963,6 +2963,40 @@ msgstr ""
 msgid "{name} was removed from the group."
 msgstr ""
 
+#: src/ui/new_group.rs
+msgid "Share recent message history"
+msgstr "分享最近的消息记录"
+
+#: src/group_admin.rs
+#, rust-format
+msgid "Shared {count} recent message with the new members"
+msgid_plural "Shared {count} recent messages with the new members"
+msgstr[0] "已与新成员分享 {count} 条最近的消息"
+
+#: src/group_admin.rs
+msgid "Recent messages are not shared while disappearing messages are on."
+msgstr "开启限时消息时不会分享最近的消息。"
+
+#: src/group_admin.rs
+msgid "WhatsApp has not turned on sharing recent messages for this group yet."
+msgstr "WhatsApp 尚未为此群组开启分享最近消息的功能。"
+
+#: src/group_admin.rs
+msgid "WhatsApp did not let you share this group's recent messages."
+msgstr "WhatsApp 不允许你分享此群组最近的消息。"
+
+#: src/group_admin.rs
+msgid "This group cannot share its recent messages with new members."
+msgstr "此群组无法与新成员分享最近的消息。"
+
+#: src/group_admin.rs
+msgid "There were no recent text messages to share with the new members."
+msgstr "没有可与新成员分享的最近文字消息。"
+
+#: src/group_admin.rs
+msgid "The new members were added, but the recent messages could not be shared."
+msgstr "已添加新成员，但无法分享最近的消息。"
+
 #~ msgid "Back to the chats"
 #~ msgstr "返回聊天"
 

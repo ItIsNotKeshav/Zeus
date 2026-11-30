@@ -739,6 +739,8 @@ pub enum Command {
     AddGroupMembers {
         chat: ChatId,
         members: Vec<ChatId>,
+        /// Share recent group messages with the newly added members.
+        share_history: bool,
     },
     /// Changes one of a group's permissions, for its admins: `members`
     /// true lets every member (for approval, turns it on).
@@ -1641,7 +1643,11 @@ pub enum GroupAnswer {
         reset: bool,
         result: Result<crate::group_admin::InviteLink, crate::group_admin::Failure>,
     },
-    Added(Result<Vec<MemberAnswer>, crate::group_admin::Failure>),
+    Added {
+        result: Result<Vec<MemberAnswer>, crate::group_admin::Failure>,
+        /// What became of sharing the group's recent messages, when asked.
+        history: Option<crate::group_admin::HistoryShare>,
+    },
     Permission {
         permission: crate::group_admin::Permission,
         members: bool,

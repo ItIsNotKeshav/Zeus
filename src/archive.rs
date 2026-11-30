@@ -489,6 +489,18 @@ fn kind_from_name(name: &str) -> ChatKind {
 /// rather than every photo it ever held.
 pub const GALLERY_PAGE: usize = 200;
 
+/// One archived message with its raw protobuf, offered when sharing recent
+/// group history with newly added members.
+#[derive(Debug)]
+pub struct RawHistoryRow {
+    pub id: String,
+    pub sender: String,
+    pub from_me: bool,
+    pub timestamp: i64,
+    pub status: Delivery,
+    pub raw: Vec<u8>,
+}
+
 /// How many raw protobufs one startup backfill holds at a time.
 ///
 /// `messages` is not `WITHOUT ROWID`, and its primary key is `(chat, id)`
@@ -2536,6 +2548,31 @@ impl Archive {
             )
             .optional()
             .map(Option::flatten)
+    }
+
+    /// Recent messages in `chat` that have a stored raw protobuf payload,
+    /// newest first, up to `limit`, for sharing group history with new members.
+    pub fn recent_raw_messages(&self, chat: &str, limit: usize) -> Result<Vec<RawHistoryRow>> {
+        let mut statement = self.connection.prepare(
+            "SELECT id, sender, from_me, timestamp, status, raw
+             FROM messages
+             WHERE chat = ?1 AND raw IS NOT NULL
+             ORDER BY timestamp DESC
+             LIMIT ?2",
+        )?;
+        let rows = statement
+            .query_map(params![chat, limit as i64], |row| {
+                Ok(RawHistoryRow {
+                    id: row.get(0)?,
+                    sender: row.get(1)?,
+                    from_me: row.get::<_, i64>(2)? != 0,
+                    timestamp: row.get(3)?,
+                    status: status_from_rank(row.get(4)?),
+                    raw: row.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// Advances delivery state, except that `Failed` may replace it. Stores the

@@ -10,12 +10,18 @@
 
 use super::*;
 use crate::backend::{GroupAnswer, MemberAnswer};
-use crate::group_admin::{Added, Failure, InviteLink, MemberChange, Permission, Refusal};
+use crate::group_admin::{
+    Added, Failure, HistoryShare, InviteLink, MemberChange, Permission, Refusal,
+};
 use crate::model::GroupSettings;
 use whatsapp_rust::{
-    GroupError, GroupMetadata, MemberAddMode, MemberLinkMode, MembershipApprovalMode,
-    ParticipantChangeResponse,
+    GroupError, GroupHistoryShareOutcome, GroupHistorySkipReason, GroupMetadata, MemberAddMode,
+    MemberLinkMode, MembershipApprovalMode, ParticipantChangeResponse,
 };
+
+/// How many of the group's newest archived messages are offered when sharing
+/// its history; whatsapp-rust keeps the newest that WhatsApp's limits allow.
+const MAX_SHARE_HISTORY_CANDIDATES: usize = 100;
 
 impl Worker {
     /// The archived group, when it is one we are in.
@@ -77,11 +83,23 @@ impl Worker {
         });
     }
 
-    /// Adds `members` to the group. Ourselves and anyone already in it are
-    /// left out.
-    pub(super) fn add_group_members(&mut self, chat: ChatId, members: Vec<ChatId>) {
+    /// Adds `members` to the group, optionally sharing recent archived group
+    /// messages with them via WhatsApp's group-history protocol. Ourselves and
+    /// anyone already in it are left out.
+    pub(super) fn add_group_members(
+        &mut self,
+        chat: ChatId,
+        members: Vec<ChatId>,
+        share_history: bool,
+    ) {
         let Some(row) = self.managed_group(&chat).filter(Chat::can_add_members) else {
-            return self.group_managed(chat, GroupAnswer::Added(Err(Failure::Refused)));
+            return self.group_managed(
+                chat,
+                GroupAnswer::Added {
+                    result: Err(Failure::Refused),
+                    history: None,
+                },
+            );
         };
         let mut picked: Vec<ChatId> = Vec::new();
         for member in members {
@@ -95,13 +113,40 @@ impl Worker {
         }
         let jids: Vec<Jid> = picked.iter().filter_map(|id| Self::jid_of(id)).collect();
         if jids.is_empty() {
-            return self.group_managed(chat, GroupAnswer::Added(Ok(Vec::new())));
+            return self.group_managed(
+                chat,
+                GroupAnswer::Added {
+                    result: Ok(Vec::new()),
+                    history: None,
+                },
+            );
         }
         let (client, jid) = match self.group_link(&chat) {
             Ok(link) => link,
-            Err(failure) => return self.group_managed(chat, GroupAnswer::Added(Err(failure))),
+            Err(failure) => {
+                return self.group_managed(
+                    chat,
+                    GroupAnswer::Added {
+                        result: Err(failure),
+                        history: None,
+                    },
+                );
+            }
         };
-        log::info!("adding {} people to a group", jids.len());
+        // A disappearing message must not outlive its timer in someone
+        // else's copy, so such groups add people without their history.
+        let disappearing = share_history && row.disappearing_timer().is_some();
+        let share_history = share_history && !disappearing;
+        let history_messages = if share_history {
+            self.recent_group_history(&chat, &jid.to_string())
+        } else {
+            Vec::new()
+        };
+        log::info!(
+            "adding {} people to a group (sharing history: {share_history}, {} candidates)",
+            jids.len(),
+            history_messages.len()
+        );
         self.emit(Event::GroupSaving {
             chat: chat.clone(),
             saving: true,
@@ -110,18 +155,53 @@ impl Worker {
         let commands = self.commands.clone();
         let waker = self.waker.clone();
         tokio::spawn(async move {
-            let result = client
-                .groups()
-                .add_participants(jid, &jids)
-                .await
-                .map(|answers| member_answers(&answers, &lids))
-                .map_err(|error| failure_of(&error));
+            let (result, history) = if share_history {
+                match client
+                    .groups()
+                    .add_participants_with_history(jid, &jids, &jids, &history_messages)
+                    .await
+                {
+                    Ok(added) => (
+                        Ok(member_answers(&added.participants, &lids)),
+                        history_share(&added.history_share),
+                    ),
+                    Err(error) => (Err(failure_of(&error)), None),
+                }
+            } else {
+                let result = client
+                    .groups()
+                    .add_participants(jid, &jids)
+                    .await
+                    .map(|answers| member_answers(&answers, &lids))
+                    .map_err(|error| failure_of(&error));
+                (result, disappearing.then_some(HistoryShare::Disappearing))
+            };
             let _ = commands.send(Command::GroupManaged {
                 chat,
-                answer: GroupAnswer::Added(result),
+                answer: GroupAnswer::Added { result, history },
             });
             waker.wake();
         });
+    }
+
+    /// The group's newest archived text messages as WhatsApp history records,
+    /// for whatsapp-rust to pick from when sharing them with new members.
+    /// Only plain text that reached the server is offered: everything else
+    /// is left out, as WhatsApp does.
+    fn recent_group_history(&self, chat: &str, group: &str) -> Vec<wa::WebMessageInfo> {
+        let rows = match self
+            .archive
+            .recent_raw_messages(chat, MAX_SHARE_HISTORY_CANDIDATES)
+        {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("could not read a group's recent messages: {error:#}");
+                return Vec::new();
+            }
+        };
+        rows.into_iter()
+            .filter_map(|row| history_record(group, row))
+            .collect()
     }
 
     /// Changes one of the group's permissions, for its admins.
@@ -260,7 +340,7 @@ impl Worker {
         }
         let refused = match &answer {
             GroupAnswer::Link { result, .. } => result.as_ref().err().copied(),
-            GroupAnswer::Added(result) => result.as_ref().err().copied(),
+            GroupAnswer::Added { result, .. } => result.as_ref().err().copied(),
             GroupAnswer::Permission { result, .. } => result.as_ref().err().copied(),
             GroupAnswer::Member { result, .. } => result.as_ref().err().copied(),
         };
@@ -280,8 +360,11 @@ impl Worker {
                     result,
                 });
             }
-            GroupAnswer::Added(result) => {
-                let result = result.map(|answers| self.members_added(&chat, answers));
+            GroupAnswer::Added { result, history } => {
+                let result = result.map(|answers| Added {
+                    history,
+                    ..self.members_added(&chat, answers)
+                });
                 self.emit(Event::GroupMembersAdded { chat, result });
             }
             GroupAnswer::Permission {
@@ -368,6 +451,7 @@ impl Worker {
             chat: chat.to_owned(),
             added,
             refused,
+            history: None,
         }
     }
 
@@ -522,6 +606,102 @@ fn failure_of(error: &GroupError) -> Failure {
     }
 }
 
+/// One archived message as a history record, when it is plain text that
+/// reached WhatsApp's server. Only the text and the message secret are kept;
+/// whatsapp-rust refuses records that carry anything more.
+fn history_record(group: &str, row: crate::archive::RawHistoryRow) -> Option<wa::WebMessageInfo> {
+    use wa::web_message_info::Status;
+    let status = match (row.from_me, row.status) {
+        (false, _) => Status::DELIVERY_ACK,
+        (true, Delivery::Sent) => Status::SERVER_ACK,
+        (true, Delivery::Delivered) => Status::DELIVERY_ACK,
+        (true, Delivery::Read) => Status::READ,
+        (true, Delivery::Played) => Status::PLAYED,
+        (true, Delivery::None | Delivery::Pending | Delivery::Failed) => return None,
+    };
+    let message = wa::Message::decode_from_slice(&row.raw).ok()?;
+    let text = message
+        .conversation
+        .clone()
+        .or_else(|| {
+            message
+                .extended_text_message
+                .as_option()
+                .and_then(|extended| extended.text.clone())
+        })
+        .filter(|text| !text.is_empty())?;
+    let secret = message
+        .message_context_info
+        .as_option()
+        .and_then(|context| context.message_secret.clone());
+    let mut content = wa::Message::default();
+    content.conversation = Some(text);
+    if let Some(secret) = secret {
+        let mut context = wa::MessageContextInfo::default();
+        context.message_secret = Some(secret);
+        content.message_context_info = MessageField::some(context);
+    }
+    let mut key = wa::MessageKey::default();
+    key.remote_jid = Some(group.to_owned());
+    key.from_me = Some(row.from_me);
+    key.id = Some(row.id);
+    key.participant = Some(row.sender.clone());
+    let mut record = wa::WebMessageInfo::default();
+    record.key = MessageField::some(key);
+    record.message = MessageField::some(content);
+    record.message_timestamp = u64::try_from(row.timestamp).ok();
+    record.status = Some(status);
+    record.participant = Some(row.sender);
+    Some(record)
+}
+
+/// What to tell the user about sharing the group's history, if anything.
+fn history_share(outcome: &GroupHistoryShareOutcome) -> Option<HistoryShare> {
+    match outcome {
+        GroupHistoryShareOutcome::NotRequested => None,
+        GroupHistoryShareOutcome::Shared { message_count, .. } => {
+            Some(HistoryShare::Shared(*message_count))
+        }
+        GroupHistoryShareOutcome::Skipped(reason) => match reason {
+            // Nobody new to share with: the add said why already.
+            GroupHistorySkipReason::NoOptedInSuccessfulRecipients => None,
+            GroupHistorySkipReason::SharingDisabled => Some(HistoryShare::TurnedOff),
+            GroupHistorySkipReason::SenderNotAuthorized => Some(HistoryShare::NotAllowed),
+            GroupHistorySkipReason::UnsupportedGroup => Some(HistoryShare::Unsupported),
+            GroupHistorySkipReason::NoEligibleMessages => Some(HistoryShare::NothingToShare),
+            other => {
+                log::warn!("group history was not shared: {other:?}");
+                Some(HistoryShare::Failed)
+            }
+        },
+        other => {
+            log::warn!(
+                "group history could not be shared: {}",
+                history_failure(other)
+            );
+            Some(HistoryShare::Failed)
+        }
+    }
+}
+
+/// The failure's kind for the log, without its retry token or message ids.
+fn history_failure(outcome: &GroupHistoryShareOutcome) -> &'static str {
+    match outcome {
+        GroupHistoryShareOutcome::PreparationFailed { .. } => "preparation failed",
+        GroupHistoryShareOutcome::UploadFailed { .. } => "upload failed",
+        GroupHistoryShareOutcome::BundleNotSent { .. } => "bundle not sent",
+        GroupHistoryShareOutcome::BundleRejected { .. } => "bundle rejected",
+        GroupHistoryShareOutcome::BundleRetryableRejection { .. } => "bundle rejected, retryable",
+        GroupHistoryShareOutcome::BundleIndeterminate { .. } => "no acknowledgement",
+        GroupHistoryShareOutcome::BundlePartialFanout { .. } => "some devices missed",
+        GroupHistoryShareOutcome::NoticeNotSent { .. } => "notice not sent",
+        GroupHistoryShareOutcome::NoticeRejected { .. } => "notice rejected",
+        GroupHistoryShareOutcome::NoticeRetryableRejection { .. } => "notice rejected, retryable",
+        GroupHistoryShareOutcome::NoticeIndeterminate { .. } => "no notice acknowledgement",
+        _ => "other",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -646,6 +826,7 @@ mod tests {
             .handle_command(Command::AddGroupMembers {
                 chat: GROUP.into(),
                 members: vec![GRACE.into()],
+                share_history: false,
             })
             .await;
         worker
@@ -715,11 +896,14 @@ mod tests {
         worker
             .handle_command(Command::GroupManaged {
                 chat: GROUP.into(),
-                answer: GroupAnswer::Added(Ok(vec![
-                    answer(GRACE, None),
-                    answer(tom, Some("403")),
-                    answer(ADA, Some("409")),
-                ])),
+                answer: GroupAnswer::Added {
+                    result: Ok(vec![
+                        answer(GRACE, None),
+                        answer(tom, Some("403")),
+                        answer(ADA, Some("409")),
+                    ]),
+                    history: Some(HistoryShare::Shared(3)),
+                },
             })
             .await;
         assert_eq!(row(&worker).participants, [ME, ADA, GRACE]);
@@ -733,7 +917,72 @@ mod tests {
                 chat: GROUP.into(),
                 added: vec![GRACE.into(), ADA.into()],
                 refused: vec![(tom.into(), Refusal::Privacy)],
+                history: Some(HistoryShare::Shared(3)),
             }))
+        );
+    }
+
+    /// Only plain text that reached the server is offered as group history,
+    /// stripped to its text, and a link preview's text counts as plain text.
+    #[test]
+    fn group_history_offers_only_sent_text() {
+        use crate::archive::RawHistoryRow;
+        use wa::web_message_info::Status;
+        let group = "120363000000000000@g.us";
+        let text = |text: &str| {
+            let mut message = wa::Message::default();
+            message.conversation = Some(text.into());
+            message.encode_to_vec()
+        };
+        let row = |id: &str, from_me: bool, status: Delivery, raw: Vec<u8>| RawHistoryRow {
+            id: id.into(),
+            sender: GRACE.into(),
+            from_me,
+            timestamp: 1_700_000_000,
+            status,
+            raw,
+        };
+        let record = history_record(group, row("in", false, Delivery::None, text("hi"))).unwrap();
+        assert_eq!(record.status, Some(Status::DELIVERY_ACK));
+        assert_eq!(record.participant.as_deref(), Some(GRACE));
+        let key = record.key.as_option().unwrap();
+        assert_eq!(key.remote_jid.as_deref(), Some(group));
+        assert_eq!(key.id.as_deref(), Some("in"));
+        assert_eq!(
+            record.message.as_option().unwrap().conversation.as_deref(),
+            Some("hi")
+        );
+        let read = history_record(group, row("read", true, Delivery::Read, text("yo"))).unwrap();
+        assert_eq!(read.status, Some(Status::READ));
+        for unsent in [Delivery::Pending, Delivery::Failed] {
+            assert!(history_record(group, row("x", true, unsent, text("no"))).is_none());
+        }
+        let mut linked = wa::Message::default();
+        linked.extended_text_message = MessageField::some({
+            let mut extended = wa::message::ExtendedTextMessage::default();
+            extended.text = Some("see https://example.com".into());
+            extended.matched_text = Some("https://example.com".into());
+            extended
+        });
+        let shared = history_record(
+            group,
+            row("link", false, Delivery::None, linked.encode_to_vec()),
+        )
+        .unwrap();
+        let content = shared.message.as_option().unwrap();
+        assert_eq!(
+            content.conversation.as_deref(),
+            Some("see https://example.com")
+        );
+        assert!(!content.extended_text_message.is_set());
+        let mut photo = wa::Message::default();
+        photo.image_message = MessageField::some(Default::default());
+        assert!(
+            history_record(
+                group,
+                row("pic", false, Delivery::None, photo.encode_to_vec())
+            )
+            .is_none()
         );
     }
 

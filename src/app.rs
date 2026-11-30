@@ -10057,8 +10057,12 @@ impl App {
                 };
                 draft.creating = true;
                 let members = draft.members.clone();
-                self.backend
-                    .send(Command::AddGroupMembers { chat, members });
+                let share_history = draft.share_history;
+                self.backend.send(Command::AddGroupMembers {
+                    chat,
+                    members,
+                    share_history,
+                });
             }
             Action::SetGroupPermission {
                 chat,
@@ -10528,6 +10532,14 @@ impl App {
                     .collect();
                 for said in crate::group_admin::refused_messages(self.locale, &refused) {
                     self.toast(said);
+                }
+                if let Some(history) = added.history {
+                    let said = history.message(self.locale);
+                    if history.failed() {
+                        self.toast_error(said);
+                    } else {
+                        self.toast(said);
+                    }
                 }
             }
             Err(failure) => {

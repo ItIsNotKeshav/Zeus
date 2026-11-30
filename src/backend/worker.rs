@@ -7862,7 +7862,11 @@ impl Worker {
                 self.set_group_description(chat, description)
             }
             Command::GroupInviteLink { chat, reset } => self.group_invite_link(chat, reset),
-            Command::AddGroupMembers { chat, members } => self.add_group_members(chat, members),
+            Command::AddGroupMembers {
+                chat,
+                members,
+                share_history,
+            } => self.add_group_members(chat, members, share_history),
             Command::SetGroupPermission {
                 chat,
                 permission,

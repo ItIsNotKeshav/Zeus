@@ -120,6 +120,24 @@ fn choosing(app: &mut App, ui: &mut egui::Ui) {
             palette.secondary,
         );
     }
+    if adding && let Some(draft) = app.new_group.as_mut() {
+        // Off unless asked: the people added would read what was said
+        // before they joined.
+        let label = crate::i18n::gettext(app.locale, "Share recent message history");
+        ui.add_space(crate::theme::SPACE_XS);
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                let response = super::widgets::switch(ui, &palette, &mut draft.share_history);
+                theme::reveal_focus(&response);
+                let on = draft.share_history;
+                let enabled = ui.is_enabled();
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, &*label)
+                });
+                theme::text(ui, &*label, theme::regular(theme::TEXT_BODY), palette.text);
+            });
+        });
+    }
     ui.add_space(crate::theme::SPACE_S);
     let ready = app.new_group.as_ref().is_some_and(|draft| {
         if adding {
