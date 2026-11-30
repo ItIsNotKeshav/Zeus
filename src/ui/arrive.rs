@@ -21,13 +21,24 @@ const GONE: f64 = 0.25;
 /// Seconds since the surface `id` names appeared, counting from the first
 /// frame it was drawn after an absence. Always long past with a screen
 /// reader, which wants the surface still.
+///
+/// A surface drawn in the pass before this one is still there however long
+/// ago that pass was: an idle window paints only when something asks, such
+/// as a caret's blink every half second, and a surface must not arrive
+/// afresh on each of those paints.
 pub fn shown_for(ctx: &egui::Context, id: Id) -> f32 {
     let now = ctx.input(|input| input.time);
-    let (since, last) = ctx
-        .data(|data| data.get_temp::<(f64, f64)>(id))
-        .unwrap_or((now, f64::NEG_INFINITY));
-    let since = if now - last > GONE { now } else { since };
-    ctx.data_mut(|data| data.insert_temp(id, (since, now)));
+    let pass = ctx.cumulative_pass_nr();
+    let (since, last, last_pass) = ctx
+        .data(|data| data.get_temp::<(f64, f64, u64)>(id))
+        .unwrap_or((now, f64::NEG_INFINITY, 0));
+    let drawn_last_pass = last.is_finite() && pass <= last_pass + 1;
+    let since = if now - last > GONE && !drawn_last_pass {
+        now
+    } else {
+        since
+    };
+    ctx.data_mut(|data| data.insert_temp(id, (since, now, pass)));
     if crate::motion::reduced(ctx) {
         return f32::INFINITY;
     }

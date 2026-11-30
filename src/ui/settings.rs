@@ -1892,11 +1892,21 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
         ));
     }
     let focus_first = ui.memory(|memory| memory.focused().is_none());
-    for (index, (text, hint, id)) in fields.into_iter().enumerate() {
-        let id = egui::Id::new(id);
+    let ids: Vec<egui::Id> = fields.iter().map(|(_, _, id)| egui::Id::new(*id)).collect();
+    let mut focus_next = None;
+    for (index, (text, hint, _)) in fields.into_iter().enumerate() {
+        let id = ids[index];
         // TextEdit surrenders focus on Enter; take the key before drawing it.
-        submit |= ui.memory(|memory| memory.has_focus(id))
-            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        // Enter goes on to the next field, as Tab does, and only the last
+        // one sends the form, so a password is never checked half typed.
+        if ui.memory(|memory| memory.has_focus(id))
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+        {
+            match ids.get(index + 1) {
+                Some(next) => focus_next = Some(*next),
+                None => submit = true,
+            }
+        }
         let response = ui
             .add_enabled_ui(!busy, |ui| {
                 controls::Field::new(text)
@@ -1910,6 +1920,9 @@ fn app_lock_form(ui: &mut egui::Ui, app: &mut App) {
         if index == 0 && focus_first && !busy {
             response.request_focus();
         }
+    }
+    if let Some(next) = focus_next {
+        ui.memory_mut(|memory| memory.request_focus(next));
     }
     let error = form.error.map(|error| match error {
         FormError::TooShort => gettext(locale, "The password needs at least {count} characters.")

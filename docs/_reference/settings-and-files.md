@@ -365,10 +365,10 @@ the one above: it stays on only if both were on.
 
 Like WhatsApp Web's screen lock, **Settings > Account > Privacy > App
 lock** hides Zeus behind a password of at least six characters. Zeus then starts
-locked and locks again after 1 minute, 5 minutes, 15 minutes (the default),
-30 minutes, or 1 hour without input, a choice under **Lock after**; time
-hidden in the tray counts.
-**Lock Zeus** in the tray menu and `Ctrl+Shift+L` lock it at once.
+locked and locks again after 1, 5, 10, 15 (the default) or 30 minutes, or
+1 hour without input, a choice under **Lock after**; time hidden in the tray
+counts. The padlock left of New chat in the chat list's header, **Lock Zeus**
+in the tray menu and `Ctrl+Shift+L` lock it at once.
 
 While locked, the window shows only the lock screen. Messages keep arriving
 but stay unread, and notifications say only "New message", without the chat,
