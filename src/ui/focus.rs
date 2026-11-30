@@ -34,6 +34,8 @@ pub enum Stop {
     Settings,
     Profile,
     Back,
+    /// Lock now, left of New chat while the app lock is on.
+    LockApp,
     NewChat,
     Sidebar,
     Search,
