@@ -785,6 +785,12 @@ pub enum Command {
         source: std::path::PathBuf,
         name: String,
     },
+    /// Asks where to save a sticker, copying its WebP or writing a PNG.
+    SaveStickerAs {
+        source: std::path::PathBuf,
+        name: String,
+        png: bool,
+    },
     /// Opens the log, or shows it in its folder, off the interface thread;
     /// only a failure reports back.
     OpenLog(PathBuf),

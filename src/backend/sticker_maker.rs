@@ -18,6 +18,26 @@ pub fn inspect(bytes: &[u8]) -> Result<(u32, u32, bool), String> {
     Ok((picture.width(), picture.height(), transparent))
 }
 
+/// Converts a downloaded sticker's first frame to PNG for saving outside
+/// WhatsApp. The WebP's own metadata stays in the original file; a PNG copy
+/// carries only pixels.
+pub fn to_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder as _;
+    let picture = image::load_from_memory(bytes)
+        .map_err(|error| format!("This picture could not be read: {error}"))?
+        .to_rgba8();
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(
+            picture.as_raw(),
+            picture.width(),
+            picture.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|error| format!("Could not write the sticker as PNG: {error}"))?;
+    Ok(png)
+}
+
 /// Makes the sticker. Without `transparent`, see-through areas become white.
 pub fn make(
     bytes: &[u8],
@@ -145,5 +165,15 @@ mod tests {
         assert_eq!(corner[3], 255);
         assert!(corner[0] > 240 && corner[1] > 240 && corner[2] > 240);
         assert!(!inspect(&png(8, 8, false)).expect("reads").2);
+    }
+
+    #[test]
+    fn a_saved_sticker_can_be_a_png_copy() {
+        let source = png(64, 64, true);
+        let sticker = make(&source, StickerCrop::centered(64, 64), true, &[]).expect("makes");
+        let png = to_png(&sticker).expect("converts");
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let picture = image::load_from_memory(&png).expect("decodes").to_rgba8();
+        assert_eq!(picture.dimensions(), (SIDE, SIDE));
     }
 }

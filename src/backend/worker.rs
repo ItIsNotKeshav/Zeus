@@ -7990,6 +7990,48 @@ impl Worker {
                     waker.wake();
                 });
             }
+            Command::SaveStickerAs { source, name, png } => {
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                tokio::task::spawn_blocking(move || {
+                    let mut dialog = rfd::FileDialog::new()
+                        .set_title("Save sticker")
+                        .set_file_name(&name);
+                    if let Some(downloads) = directories::UserDirs::new()
+                        .and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
+                    {
+                        dialog = dialog.set_directory(downloads);
+                    }
+                    // Cancelling the dialog saves nothing and says nothing.
+                    let Some(target) = dialog.save_file() else {
+                        return;
+                    };
+                    let saved = if png {
+                        std::fs::read(&source)
+                            .map_err(|error| error.to_string())
+                            .and_then(|bytes| super::sticker_maker::to_png(&bytes))
+                            .and_then(|bytes| {
+                                std::fs::write(&target, bytes).map_err(|error| error.to_string())
+                            })
+                    } else {
+                        std::fs::copy(&source, &target)
+                            .map(|_| ())
+                            .map_err(|error| error.to_string())
+                    };
+                    let event = match saved {
+                        Ok(()) => Event::Info(format!(
+                            "Saved {}",
+                            target.file_name().map_or_else(
+                                || name.clone(),
+                                |name| name.to_string_lossy().into_owned()
+                            )
+                        )),
+                        Err(error) => Event::Error(format!("Could not save the sticker: {error}")),
+                    };
+                    let _ = events.send(event);
+                    waker.wake();
+                });
+            }
             Command::OpenLog(path) => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();

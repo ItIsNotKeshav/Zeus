@@ -7616,6 +7616,8 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Delete"),
         gettext(locale, "Message info"),
         gettext(locale, "Add to favorites"),
+        gettext(locale, "Save sticker as WebP"),
+        gettext(locale, "Save sticker as PNG"),
         gettext(locale, "Copy image"),
         gettext(locale, "Copy file"),
         gettext(locale, "Save as…"),
@@ -8396,14 +8398,39 @@ fn context_menu(
     }
     if let Content::Sticker { media, .. } = &message.content
         && let Some(path) = &media.path
-        && widgets::menu_item(
+    {
+        if widgets::menu_item(
             ui,
             &palette,
             Some(Icon::Heart),
             &crate::i18n::gettext(view.locale, "Add to favorites"),
-        )
-    {
-        actions.push(Action::SaveSticker(path.clone()));
+        ) {
+            actions.push(Action::SaveSticker(path.clone()));
+        }
+        if media.mime == "image/webp" {
+            if widgets::menu_item(
+                ui,
+                &palette,
+                Some(Icon::Download),
+                &crate::i18n::gettext(view.locale, "Save sticker as WebP"),
+            ) {
+                actions.push(Action::SaveStickerAs {
+                    path: path.clone(),
+                    png: false,
+                });
+            }
+            if widgets::menu_item(
+                ui,
+                &palette,
+                Some(Icon::Download),
+                &crate::i18n::gettext(view.locale, "Save sticker as PNG"),
+            ) {
+                actions.push(Action::SaveStickerAs {
+                    path: path.clone(),
+                    png: true,
+                });
+            }
+        }
     }
     // A message with nothing above, such as a deleted one, keeps a single
     // line between its reactions and Delete.

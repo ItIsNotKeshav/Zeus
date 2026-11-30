@@ -415,6 +415,14 @@ msgstr "取消收藏"
 msgid "Add to favorites"
 msgstr "添加到收藏"
 
+#: src/ui/conversation.rs:8417 src/ui/conversation.rs:8428
+msgid "Save sticker as WebP"
+msgstr "将贴纸保存为 WebP"
+
+#: src/ui/conversation.rs:8417 src/ui/conversation.rs:8428
+msgid "Save sticker as PNG"
+msgstr "将贴纸保存为 PNG"
+
 #: src/ui/chats.rs:1688 src/ui/chats.rs:2081 src/ui/conversation.rs:604
 #: src/ui/dialogs.rs:1579 src/ui/info.rs:583
 msgid "Leave group"

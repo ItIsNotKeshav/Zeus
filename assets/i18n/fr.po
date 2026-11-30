@@ -420,6 +420,14 @@ msgstr "Retirer des favoris"
 msgid "Add to favorites"
 msgstr "Ajouter aux favoris"
 
+#: src/ui/conversation.rs:8417 src/ui/conversation.rs:8428
+msgid "Save sticker as WebP"
+msgstr "Enregistrer l'autocollant en WebP"
+
+#: src/ui/conversation.rs:8417 src/ui/conversation.rs:8428
+msgid "Save sticker as PNG"
+msgstr "Enregistrer l'autocollant en PNG"
+
 #: src/ui/chats.rs:1688 src/ui/chats.rs:2081 src/ui/conversation.rs:604
 #: src/ui/dialogs.rs:1579 src/ui/info.rs:583
 msgid "Leave group"
