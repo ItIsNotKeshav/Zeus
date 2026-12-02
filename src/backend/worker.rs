@@ -2711,6 +2711,7 @@ impl Worker {
             "lottie_stickers",
             "lottie_stickers_cursor",
             "Lottie",
+            Archive::unsupported_with_raw,
             |base| base.lottie_sticker_message.is_set(),
         );
     }
@@ -2722,17 +2723,29 @@ impl Worker {
             "sound_stickers",
             "sound_stickers_cursor",
             "sound",
+            Archive::unsupported_with_raw,
             |base| base.audio_sticker_message.is_set(),
+        );
+        // Others arrived as plain stickers carrying their sound, and were
+        // archived as stickers without it.
+        self.backfill_wrapped_stickers(
+            "sticker_sounds",
+            "sticker_sounds_cursor",
+            "sound",
+            Archive::stickers_with_raw,
+            |base| sticker_audio_of(base).is_some(),
         );
     }
 
-    /// Reclassifies the archived unsupported messages `wrapped` picks as
-    /// stickers, once, resuming from a cursor between launches.
+    /// Reclassifies the archived messages `rows` lists and `wrapped` picks
+    /// as stickers, once, resuming from a cursor between launches. A sticker
+    /// that was already downloaded keeps its file.
     fn backfill_wrapped_stickers(
         &mut self,
         key: &str,
         cursor: &str,
         what: &str,
+        rows: fn(&Archive, i64) -> rusqlite::Result<Vec<crate::archive::RawRow>>,
         wrapped: fn(&wa::Message) -> bool,
     ) {
         if self.archive.meta(key).ok().flatten().as_deref() == Some("1") {
@@ -2741,7 +2754,7 @@ impl Worker {
         let mut updated = 0;
         let mut after = backfill_cursor(&self.archive, cursor);
         loop {
-            let rows = match self.archive.unsupported_with_raw(after) {
+            let rows = match rows(&self.archive, after) {
                 Ok(rows) => rows,
                 Err(error) => {
                     log::warn!("could not read archived {what} stickers: {error}");
@@ -2760,13 +2773,17 @@ impl Worker {
                 if !wrapped(message.base_message()) {
                     continue;
                 }
-                let Some(content @ Content::Sticker { .. }) = classify(&message) else {
+                let Some(mut content @ Content::Sticker { .. }) = classify(&message) else {
                     continue;
                 };
                 let Some(old) = self.archive.message(&chat, &id).ok().flatten() else {
                     continue;
                 };
                 if old.edited {
+                    continue;
+                }
+                content.keep_local_paths(&old.content);
+                if content == old.content {
                     continue;
                 }
                 match self.archive.set_content(&chat, &id, &content, false) {
@@ -26948,6 +26965,49 @@ mod lottie_sticker_tests {
                 "kept".to_owned(),
                 cache.join("kept-sound.ogg")
             )]
+        );
+    }
+
+    /// Some sound stickers come as a plain `sticker_message` with the sound
+    /// inside, and were archived as stickers without it before Zeus read it.
+    #[test]
+    fn archived_stickers_with_a_sound_gain_it_and_keep_their_file() {
+        let (mut worker, _events, _inbox, _wa) = super::receipt_tests::worker();
+        let chat = "sound-fixture@s.whatsapp.net";
+        worker.archive.ensure_chat(chat, "Fixture").unwrap();
+        let plain = sound_sticker()
+            .audio_sticker_message
+            .into_option()
+            .and_then(|wrapper| wrapper.message.into_option())
+            .unwrap();
+        let picture = PathBuf::from("synthetic-sticker.webp");
+        let mut row = crate::archive::tests::message(chat, "plain", 100, false);
+        let mut media = media(Some(&"image/webp".to_owned()), Some(20_000), None, None);
+        media.path = Some(picture.clone());
+        row.content = Content::Sticker {
+            media,
+            animated: false,
+            audio: None,
+        };
+        worker
+            .archive
+            .insert_message(&row, Some(&plain.encode_to_vec()))
+            .unwrap();
+        worker.backfill_sound_stickers();
+        let stored = worker.archive.message(chat, "plain").unwrap().unwrap();
+        let Content::Sticker {
+            media,
+            audio: Some(audio),
+            ..
+        } = &stored.content
+        else {
+            panic!("the archived sticker gains its sound: {:?}", stored.content);
+        };
+        assert_eq!(media.path.as_ref(), Some(&picture), "its picture stays");
+        assert_eq!(audio.size, 4_096);
+        assert_eq!(
+            worker.archive.meta("sticker_sounds").unwrap().as_deref(),
+            Some("1")
         );
     }
 
