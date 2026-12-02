@@ -9430,7 +9430,7 @@ dependencies = [
 
 [[package]]
 name = "zeus"
-version = "0.44.1"
+version = "0.45.0"
 dependencies = [
  "aes 0.9.3",
  "anyhow",
