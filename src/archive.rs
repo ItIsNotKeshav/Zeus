@@ -1961,6 +1961,18 @@ impl Archive {
         )
     }
 
+    /// Sticker messages with their raw protobuf, in `rowid` order, after `after_rowid`.
+    pub fn stickers_with_raw(&self, after_rowid: i64) -> Result<Vec<RawRow>> {
+        self.raw_page(
+            "SELECT rowid, chat, id, raw FROM messages
+             WHERE raw IS NOT NULL AND json_valid(content)
+             AND json_extract(content, '$.kind') = 'sticker'
+             AND rowid > ?1
+             ORDER BY rowid LIMIT ?2",
+            after_rowid,
+        )
+    }
+
     /// Video messages with their raw protobuf, in `rowid` order, after `after_rowid`.
     pub fn videos_with_raw(&self, after_rowid: i64) -> Result<Vec<RawRow>> {
         self.raw_page(
