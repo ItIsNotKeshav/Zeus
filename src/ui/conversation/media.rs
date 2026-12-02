@@ -78,5 +78,24 @@ pub(super) fn attachment_radius(palette: &Palette) -> f32 {
     }
 }
 
+/// The room a file bubble's text (the sender's name over the card and the
+/// caption under it) takes beyond the bubble's own. A Nothing bubble keeps
+/// only the thin rim round its card, so without this the words sat against
+/// the bubble's edge, left of the card's icon and of every text bubble's
+/// words. With it they start where the card's contents start.
+pub(super) fn attachment_text_margin(palette: &Palette, message: &Message) -> Margin {
+    if palette.bubbles != theme::BubbleStyle::Nothing || !compact_attachment_message(message) {
+        return Margin::ZERO;
+    }
+    let side = NOTHING_TEXT_MARGIN.left - NOTHING_ATTACHMENT_RIM;
+    let end = NOTHING_TEXT_MARGIN.bottom - NOTHING_ATTACHMENT_RIM;
+    Margin {
+        left: side,
+        right: side,
+        top: end,
+        bottom: end,
+    }
+}
+
 /// The even rim of a Nothing bubble around a file card, as around a photo.
 pub(super) const NOTHING_ATTACHMENT_RIM: i8 = 6;
