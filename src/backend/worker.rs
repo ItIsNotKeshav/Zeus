@@ -90,6 +90,11 @@ const HISTORY_STREAM_ABOVE: usize = 2 * 1024 * 1024;
 const ARCHIVE_IDLE_RELEASE: Duration = Duration::from_secs(60);
 /// Messages added to the search index on each tick.
 const SEARCH_INDEX_BATCH: i64 = 5_000;
+/// History chunks holding at least this many messages file without
+/// indexing each one for search; the tick's batches index them afterwards.
+/// A smaller chunk, such as older messages asked for on scrolling, is
+/// indexed as it files so a search finds it at once.
+const BULK_HISTORY_MESSAGES: usize = 200;
 /// Profile-picture cache lifetime.
 const AVATAR_FRESH: Duration = Duration::from_secs(24 * 60 * 60);
 /// Profile pictures downloading at once.
@@ -6183,6 +6188,8 @@ impl Worker {
             }
         };
         self.apply_history_prelude(&prelude, &pairs);
+        // Only a chunk this large is streamed, so it always counts as bulk.
+        let paused = self.pause_search_index();
         // One parsed chat waits while the worker files the one before it.
         let (sender, mut chats) = mpsc::channel(1);
         let reader =
@@ -6213,6 +6220,7 @@ impl Worker {
             }
             filed.extend(self.apply_history_chat(chat, !on_demand, &mut media_changed_in));
         }
+        self.resume_search_index(paused);
         // The first pass read the same bytes through, so the second does not
         // fail in practice. If it does, the chats filed stay filed: history
         // is filed idempotently, as when the phone repeats a chunk.
@@ -6248,7 +6256,46 @@ impl Worker {
         parsed: ParsedHistory,
         metadata: bool,
     ) -> Vec<(ChatId, usize, Option<bool>)> {
-        self.in_one_commit(|worker| worker.file_history(parsed, metadata))
+        let bulk = parsed
+            .chats
+            .iter()
+            .map(|chat| chat.messages.len())
+            .sum::<usize>()
+            >= BULK_HISTORY_MESSAGES;
+        self.in_one_commit(|worker| {
+            let paused = bulk && worker.pause_search_index();
+            let filed = worker.file_history(parsed, metadata);
+            worker.resume_search_index(paused);
+            filed
+        })
+    }
+
+    /// Stops indexing each message filed for search, for a bulk history
+    /// chunk. Says whether it paused; if not, the chunk indexes as it files.
+    fn pause_search_index(&self) -> bool {
+        match self.archive.pause_search_index() {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("search index not paused for history: {error}");
+                false
+            }
+        }
+    }
+
+    /// Ends a pause from `pause_search_index` and has the tick index what
+    /// the chunk filed.
+    fn resume_search_index(&mut self, paused: bool) {
+        if !paused {
+            return;
+        }
+        match self.archive.resume_search_index() {
+            Ok(true) => self.search_index_filled = false,
+            Ok(false) => {}
+            Err(error) => {
+                // The next open resumes it; until then a search scans.
+                log::warn!("could not resume the search index: {error}");
+            }
+        }
     }
 
     /// Runs `work` with its archive writes committed together at the end.
@@ -25025,6 +25072,49 @@ mod chat_removal_tests {
                     .any(|event| matches!(event, Event::ChatRemoved { chat } if chat == CHAT))
             );
         }
+    }
+
+    /// A bulk history chunk files without indexing each message for search;
+    /// the tick's batches index it afterwards, and the index then finds what
+    /// a scan of the archive found. A small chunk indexes as it files.
+    #[test]
+    fn bulk_history_is_indexed_for_search_after_it_files() {
+        let (mut worker, _, _, _) = receipt_tests::worker();
+        while !worker.search_index_filled {
+            worker.fill_search_index();
+        }
+        let ids = |worker: &Worker, needle: &str| -> Vec<String> {
+            worker
+                .archive
+                .search_messages(needle, 50)
+                .unwrap()
+                .into_iter()
+                .map(|hit| hit.id)
+                .collect()
+        };
+        let bulk: Vec<i64> = (1..=BULK_HISTORY_MESSAGES as i64).collect();
+        worker.apply_history(history(CHAT, &bulk), true);
+        assert!(!worker.search_index_filled, "the tick has rows to index");
+        assert!(!worker.archive.search_index_ready().unwrap());
+        let scanned = ids(&worker, "sent at 12");
+        assert_eq!(scanned.len(), 11, "12 and 120 to 129");
+
+        let mut ticks = 0;
+        while !worker.search_index_filled {
+            worker.fill_search_index();
+            ticks += 1;
+            assert!(ticks < 10, "the batches end");
+        }
+        assert!(worker.archive.search_index_ready().unwrap());
+        assert_eq!(
+            ids(&worker, "sent at 12"),
+            scanned,
+            "the index finds the same"
+        );
+
+        worker.apply_history(history(CHAT, &[1_000]), true);
+        assert!(worker.search_index_filled, "a small chunk needs no batch");
+        assert_eq!(ids(&worker, "sent at 1000"), ["m1000"]);
     }
 
     /// A history chunk holding one chat with a message at each timestamp.
