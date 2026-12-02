@@ -18364,6 +18364,7 @@ mod tests {
         let release = crate::updates::Release {
             version: "99.0.0".into(),
             url: "https://github.com/ItIsNotKeshav/Zeus/releases/tag/v99.0.0".into(),
+            published_at: None,
         };
         app.apply_backend_event(Event::UpdateChecked(Ok(Some(release.clone()))), true);
         assert!(!app.show_update, "a new release waits on the rail");
@@ -18405,6 +18406,7 @@ mod tests {
         let release = crate::updates::Release {
             version: "99.0.0".into(),
             url: "https://github.com/ItIsNotKeshav/Zeus/releases/tag/v99.0.0".into(),
+            published_at: None,
         };
         app.update = Some(release.clone());
         app.apply_backend_event(Event::UpdateChecked(Ok(Some(release))), true);
@@ -18420,6 +18422,7 @@ mod tests {
         app.update = Some(crate::updates::Release {
             version: "99.0.0".into(),
             url: "https://github.com/crmne/zapfast/releases/latest".into(),
+            published_at: None,
         });
         app.update_support = Some(Err("Use your package manager".into()));
         app.settings.download_updates_automatically = true;

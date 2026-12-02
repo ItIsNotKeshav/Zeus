@@ -27,6 +27,10 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
         legacy_bundle_names: &[],
     },
     publisher_key: Some(include_str!("../assets/zeus-update-public-key.hex")),
+    // Zeus's AppImages are listed only in packaging-checksums.txt, not the
+    // signed checksums.txt (zeus-release.yml), so they keep being sent to
+    // the download page as before fastframe 0.16 turned this on by default.
+    appimage: false,
     ..UpdateConfig::new(
         "ItIsNotKeshav/Zeus",
         crate::brand::NAME,
