@@ -2270,8 +2270,10 @@ mod tests {
     #[test]
     fn hiding_call_buttons_defaults_off_and_round_trips() {
         assert!(!Settings::default().hide_call_buttons);
-        let mut settings = Settings::default();
-        settings.hide_call_buttons = true;
+        let settings = Settings {
+            hide_call_buttons: true,
+            ..Settings::default()
+        };
         let json = serde_json::to_string(&settings).unwrap();
         assert!(
             serde_json::from_str::<Settings>(&json)
