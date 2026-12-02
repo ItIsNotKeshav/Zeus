@@ -149,11 +149,22 @@ impl Stream {
 
 /// An OGG/Opus file from mono samples at `RATE`.
 pub fn encode(samples: &[f32]) -> Result<Vec<u8>, String> {
+    encode_with(samples, BITRATE, opus::Application::Voip)
+}
+
+/// An OGG/Opus file from mono samples at `RATE`, at `bitrate` bits per
+/// second, tuned for speech (`Voip`) or for any sound (`Audio`), as a
+/// sound sticker's music or effects want.
+pub fn encode_with(
+    samples: &[f32],
+    bitrate: i32,
+    application: opus::Application,
+) -> Result<Vec<u8>, String> {
     use ogg::PacketWriteEndInfo::{EndPage, EndStream, NormalPacket};
-    let mut encoder = opus::Encoder::new(RATE, opus::Channels::Mono, opus::Application::Voip)
+    let mut encoder = opus::Encoder::new(RATE, opus::Channels::Mono, application)
         .map_err(|error| error.to_string())?;
     encoder
-        .set_bitrate(opus::Bitrate::Bits(BITRATE))
+        .set_bitrate(opus::Bitrate::Bits(bitrate))
         .map_err(|error| error.to_string())?;
     let pre_skip = encoder
         .get_lookahead()

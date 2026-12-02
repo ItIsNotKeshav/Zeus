@@ -856,20 +856,54 @@ pub enum Command {
         chat: ChatId,
         dir: PathBuf,
     },
-    /// Chooses a picture to make a sticker from.
+    /// Chooses a picture, animation or video to make a sticker from.
     PickStickerPicture,
-    /// Internal: the chosen picture, its size, and whether it has see-through
-    /// pixels; or an empty error when the choice was cancelled.
-    StickerPicturePicked {
-        result: Result<(PathBuf, u32, u32, bool), String>,
+    /// Opens a file dropped on the sticker creator as its source.
+    OpenStickerSource {
+        path: PathBuf,
     },
-    /// Makes a sticker from a picture, then adds it to favorites or, with a
-    /// chat, sends it there.
+    /// Internal: the chosen source, read for the creator; or an empty error
+    /// when the choice was cancelled.
+    StickerPicturePicked {
+        result: Result<(PathBuf, crate::model::StickerSource), String>,
+    },
+    /// Chooses a sound file for the sticker being made.
+    PickStickerSound {
+        video: PathBuf,
+    },
+    /// Reads a sound for the sticker being made: a file, or with `None` the
+    /// video's own track, for its length.
+    LoadStickerSound {
+        file: Option<PathBuf>,
+        video: PathBuf,
+    },
+    /// Internal: a sound read for the creator; an empty error when the
+    /// choice was cancelled.
+    StickerSoundLoaded {
+        file: Option<PathBuf>,
+        result: Result<u32, String>,
+    },
+    /// Encodes the trimmed sound to a scratch file so the creator can play
+    /// it as it will sound.
+    PreviewStickerSound {
+        file: Option<PathBuf>,
+        video: PathBuf,
+        start_ms: u32,
+        end_ms: u32,
+    },
+    /// Makes a sticker from a picture, animation or video, with an optional
+    /// sound, then adds it to favorites or, with a chat, sends it there.
     MakeSticker {
         source: PathBuf,
         crop: crate::model::StickerCrop,
         transparent: bool,
         emojis: Vec<String>,
+        kind: crate::model::StickerSourceKind,
+        /// The stretch of an animation or video to keep, in milliseconds.
+        trim: (u32, u32),
+        /// The sound: a file, or `None` for the video's own track, and the
+        /// stretch of it to keep.
+        sound: Option<(Option<PathBuf>, u32, u32)>,
         chat: Option<ChatId>,
         quoting: Option<crate::model::ReplyTarget>,
     },
@@ -1464,13 +1498,22 @@ pub enum Event {
         query: String,
         results: Result<Vec<Gif>, GifError>,
     },
-    /// A picture chosen for the sticker maker: its file, size, and whether it
-    /// has see-through pixels.
+    /// A picture, animation or video chosen for the sticker creator, read.
     StickerPicture {
         path: PathBuf,
-        width: u32,
-        height: u32,
-        transparent: bool,
+        source: crate::model::StickerSource,
+    },
+    /// A sound read for the sticker creator: its file, or `None` for the
+    /// video's track, and its length in milliseconds.
+    StickerSoundLoaded {
+        file: Option<PathBuf>,
+        result: Result<u32, String>,
+    },
+    /// The creator's trimmed sound, encoded to play as it will sound.
+    StickerSoundPreview(Result<PathBuf, String>),
+    /// The creator's sticker was made, and sent or saved, or why not.
+    StickerMade {
+        error: Option<String>,
     },
     /// A staged picture's size, so the cropper can open on it.
     PictureInspected {
