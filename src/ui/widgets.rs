@@ -2814,12 +2814,39 @@ fn ear_clip(points: &[egui::Pos2], winding: f32) -> Vec<[u32; 3]> {
 
 /// Small pill label used for date separators and pinned markers.
 pub fn chip(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(
-        label.to_owned(),
+    chip_in(
+        ui,
+        palette,
+        label,
         theme::medium(theme::TEXT_CAPTION),
-        palette.secondary,
-    );
-    let size = galley.size() + vec2(20.0, 10.0);
+        false,
+    )
+}
+
+/// The pill over the first message of a day, saying the day and the time on
+/// one line ("Today 9:11 AM"): a little bolder than [`chip`], with a faint
+/// edge so it reads as an outlined pill on the wallpaper.
+pub fn date_chip(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
+    chip_in(
+        ui,
+        palette,
+        label,
+        theme::semibold(theme::TEXT_CAPTION),
+        true,
+    )
+}
+
+fn chip_in(
+    ui: &mut Ui,
+    palette: &Palette,
+    label: &str,
+    font: egui::FontId,
+    edged: bool,
+) -> egui::Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font, palette.secondary);
+    let size = galley.size() + vec2(if edged { 24.0 } else { 20.0 }, 10.0);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     if ui.is_rect_visible(rect) {
         // The control radius, the corner the menus and the composer use.
@@ -2846,6 +2873,12 @@ pub fn chip(ui: &mut Ui, palette: &Palette, label: &str) -> egui::Response {
         };
         // Flat on the chat in either theme: no lift shadow, no raised edge.
         ui.painter().rect_filled(rect, radius, fill);
+        if edged {
+            // A whole point, so the outline reads on a pale wallpaper too.
+            let edge = egui::Stroke::new(1.0, palette.text.gamma_multiply(0.1));
+            ui.painter()
+                .rect_stroke(rect, radius, edge, egui::StrokeKind::Inside);
+        }
         ui.painter().galley(
             rect.center() - galley.size() / 2.0,
             galley,

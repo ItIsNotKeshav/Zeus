@@ -683,7 +683,7 @@ pub(super) const TIME_LINE_GAP: i64 = 15 * 60;
 /// does not say its time under it.
 pub(super) const TIME_RUN_GAP: i64 = 2 * 60;
 /// The room a time line takes, for rows not laid out yet.
-pub(super) const TIME_LINE_HEIGHT: f32 = 30.0;
+pub(super) const TIME_LINE_HEIGHT: f32 = 36.0;
 
 /// Whether a time line goes above a message sent at `timestamp`, after the
 /// one before it at `previous` (none at the top of what is loaded).
@@ -730,23 +730,24 @@ pub(super) fn message_says_time(
 }
 
 /// The line in the middle of the transcript that says when the messages
-/// under it began, after a pause. Under a day's chip it keeps close to it.
+/// under it began, after a pause: the day and the time on one line, as
+/// plain text in the date chip's type. A new day says it in its chip instead.
 pub(super) fn time_line_row(
     ui: &mut egui::Ui,
     palette: &Palette,
+    locale: crate::i18n::Locale,
     timestamp: i64,
-    under_chip: bool,
 ) {
-    ui.add_space(if under_chip { 0.0 } else { theme::SPACE_M });
+    ui.add_space(theme::SPACE_M);
     ui.vertical_centered(|ui| {
         widgets::rich_text(
             ui,
-            &crate::util::clock(timestamp),
-            theme::medium(theme::TEXT_MICRO),
+            &crate::util::separator_stamp(locale, timestamp),
+            theme::semibold(theme::TEXT_CAPTION),
             palette.secondary,
         );
     });
-    ui.add_space(theme::SPACE_XS);
+    ui.add_space(theme::SPACE_S);
 }
 
 /// The time a message was sent, in its bubble's tooltip.
