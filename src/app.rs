@@ -41,6 +41,10 @@ const PHONE_COOLDOWN: Duration = Duration::from_secs(6);
 pub const EDIT_WINDOW: Duration = Duration::from_secs(15 * 60);
 /// WhatsApp revoke-for-everyone window.
 pub const REVOKE_WINDOW: Duration = Duration::from_secs(2 * 24 * 60 * 60);
+/// Whether the platform tells a window it is fully covered (`occluded`).
+/// winit leaves this unsupported on Windows, so a Zeus window behind
+/// another app still reads as on screen there.
+const WINDOW_COVER_REPORTED: bool = !cfg!(target_os = "windows");
 
 /// Pause, in seconds, after which a trackpad gesture ends and a new one
 /// picks its own pane, as fastframe-scroll ends one. Measured on the frame's
@@ -2423,12 +2427,14 @@ impl App {
         let reading = !self.events_hidden
             && !self.window_hidden
             && !self.window_unseen
+            && (self.window_focused || WINDOW_COVER_REPORTED)
             && self.chat_view()
             && self.on_screen(chat_id);
         // An open, visible chat is on screen even when another window has the
         // focus: its message is already there to see, so nothing pops up. A
         // window minimized, fully covered or hidden with the app (Cmd+H) shows
-        // nothing, so the open chat's messages notify then.
+        // nothing, so the open chat's messages notify then. Where a covered
+        // window goes unreported, only the focused window counts as read.
         if reading {
             return;
         }
@@ -25959,9 +25965,23 @@ mod app_lock_tests {
         let mut app = unlocked_app();
         let message = incoming(&mut app);
         app.open_chat = Some(CHAT.into());
+        app.window_focused = true;
+        app.maybe_notify(CHAT, &message);
+        assert!(
+            app.notifications.shown.is_empty(),
+            "read in the focused window"
+        );
+
         app.window_focused = false;
         app.maybe_notify(CHAT, &message);
-        assert!(app.notifications.shown.is_empty(), "the window shows it");
+        if WINDOW_COVER_REPORTED {
+            assert!(app.notifications.shown.is_empty(), "the window shows it");
+        } else {
+            // Windows never reports a covered window: unfocused, it may be
+            // behind another app, so the message notifies.
+            assert_eq!(app.notifications.shown.len(), 1);
+            app.notifications.shown.clear();
+        }
 
         for viewport in [
             egui::ViewportInfo {
@@ -26029,6 +26049,7 @@ mod app_lock_tests {
         app.chats[0].unread = 1;
         // Read in a visible window, a message has nothing to announce.
         app.window_hidden = false;
+        app.window_focused = true;
         app.maybe_notify(CHAT, &message);
         assert_eq!(
             app.notifications.shown.len(),
