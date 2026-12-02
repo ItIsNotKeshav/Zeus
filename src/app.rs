@@ -878,6 +878,9 @@ pub struct App {
     /// The creator's preview starts over from its trim on the next frame:
     /// a new source, or its sound starting.
     pub sticker_clock_reset: bool,
+    /// The creator's sound preview while it loops with the picture: it
+    /// starts over each time it ends, until stopped.
+    sticker_preview_sound: Option<PathBuf>,
     /// The staged picture being cropped, while the cropper is open.
     pub picture_edit: Option<crate::model::PictureEdit>,
     /// The staged picture whose size was asked for, and whose cropper that
@@ -1790,6 +1793,7 @@ impl App {
             sticker_preview_pending: false,
             sticker_draft: None,
             sticker_clock_reset: false,
+            sticker_preview_sound: None,
             picture_edit: None,
             picture_inspecting: None,
             picture_applying: Default::default(),
@@ -4872,7 +4876,10 @@ impl App {
                         self.player.set_speed(1.0);
                         match self.player.toggle(STICKER_PREVIEW_KEY, &path) {
                             // The picture starts over with the sound.
-                            Ok(()) => self.sticker_clock_reset = true,
+                            Ok(()) => {
+                                self.sticker_clock_reset = true;
+                                self.sticker_preview_sound = Some(path);
+                            }
                             Err(error) => self.toast_error(error),
                         }
                     }
@@ -5880,8 +5887,30 @@ impl App {
         });
     }
 
+    /// Plays the creator's sound preview again from its start, with the
+    /// picture, while the creator is open and nobody stopped it.
+    fn loop_sticker_preview_sound(&mut self) {
+        let open = self.dialog == Some(Dialog::StickerMaker)
+            && self
+                .sticker_draft
+                .as_ref()
+                .is_some_and(|draft| draft.sound.is_some() && !draft.making);
+        let Some(path) = self.sticker_preview_sound.clone().filter(|_| open) else {
+            self.sticker_preview_sound = None;
+            return;
+        };
+        match self.player.toggle(STICKER_PREVIEW_KEY, &path) {
+            Ok(()) => self.sticker_clock_reset = true,
+            Err(error) => {
+                self.sticker_preview_sound = None;
+                self.toast_error(error);
+            }
+        }
+    }
+
     /// Stops the sticker creator's sound preview, if it plays.
     fn stop_sticker_preview_sound(&mut self) {
+        self.sticker_preview_sound = None;
         if let Some(draft) = self.sticker_draft.as_mut() {
             draft.preview_waiting = false;
         }
@@ -9395,12 +9424,14 @@ impl App {
                     draft.sound = None;
                 }
             }
+            Action::StopStickerSoundPreview => self.stop_sticker_preview_sound(),
             Action::ToggleStickerSoundPreview => {
                 let playing = matches!(
                     self.player.status(STICKER_PREVIEW_KEY).state,
                     crate::audio::State::Playing | crate::audio::State::Loading
                 );
                 if playing {
+                    self.sticker_preview_sound = None;
                     self.player.stop();
                 } else if let Some(draft) = self.sticker_draft.as_mut()
                     && let Some(sound) = &draft.sound
@@ -11607,10 +11638,15 @@ impl App {
     /// Polls audio state and schedules repaints while it changes.
     fn tick_audio(&mut self, ctx: &egui::Context) {
         if let Err(error) = self.player.poll() {
+            self.sticker_preview_sound = None;
             self.toast_error(error);
         }
         if let Some(finished) = self.player.take_finished() {
-            self.continue_voice(&finished);
+            if finished == STICKER_PREVIEW_KEY {
+                self.loop_sticker_preview_sound();
+            } else {
+                self.continue_voice(&finished);
+            }
         }
         if let Some(error) = self.recording.as_ref().and_then(Recorder::failure) {
             self.recording = None;
@@ -14593,6 +14629,71 @@ mod tests {
         app.apply_actions(&ctx);
         assert_eq!(app.dialog, Some(Dialog::StickerMaker));
         assert_eq!(app.open_chat.as_deref(), Some("15550000001@s.whatsapp.net"));
+    }
+
+    /// The creator's sound preview asks the backend for the trimmed sound,
+    /// plays what comes back with the picture starting over, keeps it to
+    /// loop, and a moved trim or a stop lets it go.
+    #[test]
+    fn the_sticker_sound_preview_plays_loops_and_stops() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        events
+            .send(Event::StickerPicture {
+                path: PathBuf::from("synthetic-clip.mp4"),
+                source: crate::model::StickerSource {
+                    kind: crate::model::StickerSourceKind::Video,
+                    width: 32,
+                    height: 32,
+                    transparent: false,
+                    duration_ms: 4_000,
+                    sound: true,
+                    preview: None,
+                },
+            })
+            .unwrap();
+        app.handle_events();
+        assert_eq!(app.dialog, Some(Dialog::StickerMaker));
+        app.apply(Action::ToggleStickerSoundPreview, &ctx);
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::PreviewStickerSound {
+                    file: None,
+                    start_ms: 0,
+                    end_ms: 4_000,
+                    ..
+                }
+            )),
+            "{sent:?}"
+        );
+        assert!(app.sticker_draft.as_ref().unwrap().preview_waiting);
+        let dir = std::env::temp_dir().join(format!("zeus-sticker-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("preview.ogg");
+        std::fs::write(&path, crate::voice::encode(&[0.1; 4_800]).unwrap()).unwrap();
+        app.sticker_clock_reset = false;
+        events
+            .send(Event::StickerSoundPreview(Ok(path.clone())))
+            .unwrap();
+        app.handle_events();
+        assert!(!app.sticker_draft.as_ref().unwrap().preview_waiting);
+        assert_eq!(app.sticker_preview_sound.as_deref(), Some(path.as_path()));
+        assert!(app.sticker_clock_reset);
+        assert_eq!(
+            app.player.status(STICKER_PREVIEW_KEY).state,
+            crate::audio::State::Loading
+        );
+        app.apply(Action::StopStickerSoundPreview, &ctx);
+        assert!(app.sticker_preview_sound.is_none());
+        assert_eq!(
+            app.player.status(STICKER_PREVIEW_KEY).state,
+            crate::audio::State::Idle
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Settings cancel number-entry lookups while shared-contact requests remain active.

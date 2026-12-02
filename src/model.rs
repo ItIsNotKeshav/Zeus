@@ -3657,6 +3657,8 @@ pub enum Action {
     RemoveStickerSound,
     /// Plays the drafted sticker's trimmed sound, or stops it.
     ToggleStickerSoundPreview,
+    /// Stops the creator's sound preview, if it plays or is on its way.
+    StopStickerSoundPreview,
     /// Opens a dropped file as the drafted sticker's source, or a dropped
     /// sound file as its sound.
     DropOnSticker(PathBuf),

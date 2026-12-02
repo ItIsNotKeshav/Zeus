@@ -1980,6 +1980,7 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
             );
         }
     }
+    speaker_button(app, ui, &palette, &draft, area);
     if !making {
         let _ = response.on_hover_cursor(egui::CursorIcon::Grab);
     }
@@ -2046,6 +2047,76 @@ fn sticker_maker(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     });
+}
+
+/// A speaker in the preview's corner while the sticker has a sound: it
+/// plays the trimmed sound with the picture, looping, or stops it. It eases
+/// in when a sound arrives and swells on hover.
+fn speaker_button(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    draft: &crate::model::StickerDraft,
+    area: Rect,
+) {
+    let ctx = ui.ctx().clone();
+    let id = egui::Id::new("sticker-maker-speaker");
+    if draft.sound.is_none() || draft.making {
+        theme::forget_motion(&ctx, id);
+        return;
+    }
+    let shown = theme::appear(&ctx, id, theme::MOTION_PANEL);
+    let on = matches!(
+        app.player.status(crate::app::STICKER_PREVIEW_KEY).state,
+        crate::audio::State::Playing | crate::audio::State::Loading
+    ) || draft.preview_waiting;
+    let center = pos2(area.right() - 24.0, area.bottom() - 24.0);
+    let label = if on {
+        crate::i18n::gettext(app.locale, "Stop sound")
+    } else {
+        crate::i18n::gettext(app.locale, "Play sound")
+    };
+    let response = ui
+        .interact(
+            Rect::from_center_size(center, egui::Vec2::splat(36.0)),
+            id.with("button"),
+            Sense::click(),
+        )
+        .on_hover_text(label.as_ref());
+    let label = label.into_owned();
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
+    });
+    let hover = theme::animate(
+        &ctx,
+        id.with("hover"),
+        response.hovered(),
+        theme::MOTION_QUICK,
+    );
+    let lit = theme::animate(&ctx, id.with("on"), on, theme::MOTION_QUICK);
+    let radius = 16.0 * (0.8 + 0.2 * shown) + 2.0 * hover;
+    let fill = egui::Color32::from_black_alpha(140)
+        .lerp_to_gamma(palette.accent, 0.85 * lit)
+        .gamma_multiply(shown);
+    ui.painter().circle(
+        center,
+        radius,
+        fill,
+        Stroke::new(
+            1.0,
+            egui::Color32::from_white_alpha(70).gamma_multiply(shown),
+        ),
+    );
+    theme::paint_icon(
+        ui,
+        if on { Icon::Volume2 } else { Icon::VolumeX },
+        Rect::from_center_size(center, egui::Vec2::splat(radius * 2.0)),
+        16.0,
+        egui::Color32::WHITE.gamma_multiply(shown),
+    );
+    if response.clicked() {
+        app.actions.push(Action::ToggleStickerSoundPreview);
+    }
 }
 
 /// The creator's sound: off, with a way to attach a file or keep a video's
@@ -2169,8 +2240,10 @@ fn sound_section(
         sound.end_ms = range.1;
         // Moved on its own, the video's sound stops following the picture.
         sound.follows_trim = false;
+        // A moved stretch is a new sound: the old one stops, and play makes
+        // the new one. Toggling here would restart it on every drag step.
         if playing {
-            app.actions.push(Action::ToggleStickerSoundPreview);
+            app.actions.push(Action::StopStickerSoundPreview);
         }
     }
     trim_readout(ui, palette, locale, range);
