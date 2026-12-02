@@ -4035,6 +4035,7 @@ mod tests {
         app.update = Some(crate::updates::Release {
             version: "99.0.0".into(),
             url: "https://example.invalid/release".into(),
+            published_at: None,
         });
         let buttons = list_header_buttons(&app);
         assert_eq!(buttons.first(), Some(&NewChat), "New chat is rightmost");

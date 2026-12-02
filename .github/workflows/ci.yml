@@ -53,6 +53,19 @@ jobs:
       - name: Audit all locked dependencies
         run: cargo audit
 
+  # Advisories and allowed dependency sources, configured in deny.toml.
+  cargo-deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --version 0.22.2 --locked
+      - name: Check advisories and sources
+        run: cargo deny --locked check advisories sources
+
   quality:
     name: quality
     runs-on: ubuntu-latest
