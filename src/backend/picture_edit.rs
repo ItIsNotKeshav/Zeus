@@ -9,7 +9,7 @@ use crate::model::{
 
 /// Quality of an opaque picture written back. The send path passes a JPEG
 /// through untouched, so this is the only lossy step for one.
-const QUALITY: u8 = 92;
+const QUALITY: u8 = 98;
 
 /// A cropped picture, encoded, with the extension its format goes by.
 #[derive(Debug)]
