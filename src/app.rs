@@ -532,6 +532,8 @@ pub struct App {
     pub locale: Locale,
     settings_dirty: bool,
     last_settings_save: Instant,
+    /// Where the proxy's sign-in is kept, rather than in settings.json.
+    proxy_keyring: crate::proxy::Keyring,
     pub roster: AccountRoster,
     pub accounts: Vec<Account>,
     pub active: usize,
@@ -1408,10 +1410,18 @@ impl App {
     pub fn new(
         waker: &Waker,
         dirs: AppDirs,
-        settings: Settings,
+        mut settings: Settings,
         options: AppOptions,
     ) -> std::io::Result<Self> {
-        crate::proxy::configure(&settings.proxy);
+        // A proxy sign-in moves out of settings.json into the OS keyring, and
+        // the file is written again without it.
+        let proxy_keyring = crate::proxy::Keyring::for_profile(&dirs.config);
+        if settings.load_proxy_credentials(&proxy_keyring)
+            && let Err(error) = settings.save(&dirs.settings_file())
+        {
+            log::warn!("could not remove the proxy sign-in from the settings file: {error}");
+        }
+        crate::proxy::configure(&settings.proxy_url());
         let mut roster = AccountRoster::load(&dirs.accounts_file())?;
         if roster.order.is_empty() {
             roster = AccountRoster::default();
@@ -1434,6 +1444,7 @@ impl App {
             .unwrap_or(0)
             .min(accounts.len() - 1);
         let mut app = Self::with_accounts(dirs, settings, roster, accounts, active, waker.clone());
+        app.proxy_keyring = proxy_keyring;
         app.pauses_media = true;
         app.call_tones = crate::call_tones::Tones::new(true);
         app.badge = Some(crate::notify::Badge::new(fastframe_desktop::desktop_entry(
@@ -1576,6 +1587,7 @@ impl App {
             locale,
             settings_dirty: false,
             last_settings_save: Instant::now(),
+            proxy_keyring: crate::proxy::Keyring::unavailable(),
             files: fastframe_file::Writer::new(),
             roster,
             accounts,
@@ -2427,6 +2439,7 @@ impl App {
         let reading = !self.events_hidden
             && !self.window_hidden
             && !self.window_unseen
+            && !self.app_lock.is_locked()
             && (self.window_focused || WINDOW_COVER_REPORTED)
             && self.chat_view()
             && self.on_screen(chat_id);
@@ -2435,6 +2448,8 @@ impl App {
         // window minimized, fully covered or hidden with the app (Cmd+H) shows
         // nothing, so the open chat's messages notify then. Where a covered
         // window goes unreported, only the focused window counts as read.
+        // Nor does a locked window: the lock screen covers the chat that was
+        // open, so its messages notify, without their content.
         if reading {
             return;
         }
@@ -10195,7 +10210,7 @@ impl App {
             }
             Action::SetProxy(value) => {
                 let value = value.trim().to_owned();
-                if value == self.settings.proxy {
+                if value == self.settings.proxy_url() {
                     return;
                 }
                 if !value.is_empty()
@@ -10204,7 +10219,9 @@ impl App {
                     self.toast_error(error);
                     return;
                 }
-                self.settings.proxy = value.clone();
+                // The sign-in goes to the OS keyring; settings.json keeps
+                // the address.
+                self.settings.set_proxy(&value, &self.proxy_keyring);
                 self.mark_settings_dirty();
                 crate::proxy::configure(&value);
                 for account in &self.accounts {
@@ -26012,6 +26029,31 @@ mod app_lock_tests {
         });
         output.textures_delta.clear();
         assert!(!app.window_unseen, "back in sight");
+    }
+
+    /// The lock screen covers the chat that was open before locking, so a
+    /// visible window still announces its messages, redacted, rather than
+    /// dropping them as already on screen. The window is focused here, so
+    /// the lock alone is what makes it notify, on every platform.
+    #[test]
+    fn the_open_chat_notifies_behind_the_lock_screen() {
+        let mut app = unlocked_app();
+        let message = incoming(&mut app);
+        app.open_chat = Some(CHAT.into());
+        app.window_focused = true;
+        app.maybe_notify(CHAT, &message);
+        assert!(app.notifications.shown.is_empty(), "the window shows it");
+
+        app.lock_app();
+        assert!(app.app_lock.is_locked());
+        app.open_chat = Some(CHAT.into());
+        app.window_focused = true;
+        assert!(!app.window_hidden && !app.window_unseen, "still visible");
+        app.maybe_notify(CHAT, &message);
+        let shown = app.notifications.shown.last().expect("a notification");
+        assert_eq!(shown.title, "Zeus");
+        assert_eq!(shown.body, "New message");
+        assert_eq!(shown.picture, None);
     }
 
     #[test]

@@ -3,8 +3,12 @@
 //! The proxy comes from Settings, or from `ALL_PROXY` / `HTTPS_PROXY` when
 //! the setting is empty. `http://`, `socks5://`, and `socks5h://` proxies
 //! are supported, with an optional `user:password@`.
+//!
+//! A sign-in typed into Settings goes to the OS keyring ([`Keyring`]), and
+//! settings.json keeps only the address (`scheme://host:port`).
 
-use std::sync::{OnceLock, RwLock};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -284,6 +288,150 @@ impl Proxy {
     }
 }
 
+/// A proxy sign-in, `user:password` as the URL spells it (percent-encoded).
+/// It prints as `***`, so a log or a debug dump of the settings never shows
+/// it.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Credentials(String);
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Credentials(***)")
+    }
+}
+
+impl Proxy {
+    /// The normalized URL taken apart: the address without a sign-in, and
+    /// the sign-in, if any.
+    fn split(&self) -> (String, Option<Credentials>) {
+        let Some((scheme, rest)) = self.url.split_once("://") else {
+            return (self.url.clone(), None);
+        };
+        // A host has no `@`, and the URL spells one in a sign-in as %40.
+        match rest.rsplit_once('@') {
+            Some((userinfo, address)) => (
+                format!("{scheme}://{address}"),
+                Some(Credentials(userinfo.to_owned())),
+            ),
+            None => (self.url.clone(), None),
+        }
+    }
+}
+
+/// Takes a proxy setting apart into the address settings.json may keep
+/// (`scheme://host:port`) and the sign-in, which belongs in the keyring.
+pub fn split(value: &str) -> Result<(String, Option<Credentials>), String> {
+    Ok(Proxy::parse(value)?.split())
+}
+
+/// Puts a sign-in back into an address. Any sign-in already in `address` is
+/// replaced. `None` when the address does not parse.
+pub fn join(address: &str, credentials: &Credentials) -> Option<String> {
+    let (address, _) = split(address).ok()?;
+    let (scheme, rest) = address.split_once("://")?;
+    Some(format!("{scheme}://{}@{rest}", credentials.0))
+}
+
+/// The keyring service Zeus keeps its secrets under, the archive keys' too.
+const KEYRING_SERVICE: &str = "rocks.zapfast.Zeus";
+
+type OpenStore = dyn Fn() -> Result<Arc<keyring_core::api::CredentialStore>, String> + Send + Sync;
+
+/// Where the proxy sign-in is kept: one OS keyring entry per profile, so a
+/// `--profile` copy never overwrites the installed copy's. The store opens
+/// only when a sign-in is read or written, never for a copy without one.
+#[derive(Clone)]
+pub struct Keyring {
+    /// The profile's configuration folder, which names the entry.
+    profile: Option<PathBuf>,
+    open: Arc<OpenStore>,
+}
+
+impl Keyring {
+    /// The OS keyring, for the profile whose settings live in `config`.
+    pub fn for_profile(config: &Path) -> Self {
+        Self {
+            profile: Some(config.to_owned()),
+            open: Arc::new(|| {
+                crate::archive::platform_store().map_err(|error| format!("{error:#}"))
+            }),
+        }
+    }
+
+    /// A keyring that is never there, for demos and tests: a sign-in then
+    /// stays in the settings, as it would on a system without a keyring.
+    pub fn unavailable() -> Self {
+        Self {
+            profile: None,
+            open: Arc::new(|| Err("no keyring".to_owned())),
+        }
+    }
+
+    /// A keyring backed by `store`, for tests.
+    #[cfg(test)]
+    pub(crate) fn in_store(store: Arc<keyring_core::api::CredentialStore>) -> Self {
+        Self {
+            profile: None,
+            open: Arc::new(move || Ok(Arc::clone(&store))),
+        }
+    }
+
+    /// The entry's name: a digest of the profile folder, never the path
+    /// itself, a user name or a host.
+    fn identity(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let Some(profile) = &self.profile else {
+            return "proxy-credentials".to_owned();
+        };
+        // The folder exists before it is resolved, so the name does not
+        // change between the first launch and the next.
+        let _ = std::fs::create_dir_all(profile);
+        let resolved = profile.canonicalize().unwrap_or_else(|_| profile.clone());
+        let digest = Sha256::digest(resolved.as_os_str().as_encoded_bytes());
+        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("proxy-credentials-{hex}")
+    }
+
+    fn entry(&self) -> Result<keyring_core::Entry, String> {
+        (self.open)()?
+            .build(KEYRING_SERVICE, &self.identity(), None)
+            .map_err(|error| error.to_string())
+    }
+
+    /// The saved sign-in, `None` when there is none.
+    pub fn load(&self) -> Result<Option<Credentials>, String> {
+        match self.entry()?.get_secret() {
+            Ok(secret) => String::from_utf8(secret)
+                .map(|text| (!text.is_empty()).then_some(Credentials(text)))
+                .map_err(|_| "the saved proxy sign-in is not text".to_owned()),
+            Err(keyring_core::Error::NoEntry) => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Saves the sign-in, and reads it back before the settings drop their
+    /// copy.
+    pub fn save(&self, credentials: &Credentials) -> Result<(), String> {
+        let entry = self.entry()?;
+        entry
+            .set_secret(credentials.0.as_bytes())
+            .map_err(|error| error.to_string())?;
+        match entry.get_secret() {
+            Ok(saved) if saved == credentials.0.as_bytes() => Ok(()),
+            Ok(_) => Err("the OS keyring did not keep the proxy sign-in".to_owned()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
+    /// Removes the saved sign-in, if any.
+    pub fn forget(&self) -> Result<(), String> {
+        match self.entry()?.delete_credential() {
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+}
+
 fn socks_reply(code: u8) -> &'static str {
     match code {
         1 => "The proxy failed",
@@ -478,6 +626,104 @@ impl TransportFactory for ProxyTransportFactory {
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    fn mock_keyring() -> (Arc<keyring_core::mock::Store>, Keyring) {
+        let store = keyring_core::mock::Store::new().unwrap();
+        let keyring = Keyring::in_store(store.clone());
+        (store, keyring)
+    }
+
+    #[test]
+    fn a_sign_in_comes_apart_from_its_address_and_back() {
+        for (value, address, joined) in [
+            (
+                "socks5h://me:secret@127.0.0.1:9050",
+                "socks5h://127.0.0.1:9050",
+                "socks5h://me:secret@127.0.0.1:9050",
+            ),
+            (
+                "me:p%40ss%3Aword@proxy.example:3128",
+                "http://proxy.example:3128",
+                "http://me:p%40ss%3Aword@proxy.example:3128",
+            ),
+            (
+                "http://only-user@[::1]:8080",
+                "http://[::1]:8080",
+                "http://only-user@[::1]:8080",
+            ),
+        ] {
+            let (split_address, credentials) = split(value).unwrap();
+            assert_eq!(split_address, address);
+            let credentials = credentials.expect("a sign-in");
+            let rejoined = join(&split_address, &credentials).unwrap();
+            assert_eq!(rejoined, joined);
+            assert_eq!(
+                Proxy::parse(&rejoined).unwrap(),
+                Proxy::parse(value).unwrap()
+            );
+        }
+        let (address, credentials) = split("socks5://127.0.0.1").unwrap();
+        assert_eq!(address, "socks5://127.0.0.1:1080");
+        assert!(credentials.is_none());
+        assert!(split("ftp://me:secret@host").is_err());
+    }
+
+    #[test]
+    fn joining_replaces_a_sign_in_the_address_already_had() {
+        let (_, credentials) = split("http://new:pass@host:1").unwrap();
+        assert_eq!(
+            join("http://old:word@host:1", &credentials.unwrap()).as_deref(),
+            Some("http://new:pass@host:1")
+        );
+    }
+
+    #[test]
+    fn a_sign_in_never_prints() {
+        let (_, credentials) = split("http://me:hunter2@host:1").unwrap();
+        let credentials = credentials.unwrap();
+        assert_eq!(format!("{credentials:?}"), "Credentials(***)");
+        let proxy = Proxy::parse("http://me:hunter2@host:1").unwrap();
+        assert!(!format!("{proxy:?}").contains("hunter2"));
+        assert!(!proxy.redacted().contains("hunter2"));
+    }
+
+    #[test]
+    fn the_keyring_keeps_loads_and_forgets_a_sign_in() {
+        let (_store, keyring) = mock_keyring();
+        assert_eq!(keyring.load().unwrap(), None);
+        let (_, credentials) = split("http://me:secret@host:1").unwrap();
+        let credentials = credentials.unwrap();
+        keyring.save(&credentials).unwrap();
+        assert_eq!(keyring.load().unwrap(), Some(credentials));
+        keyring.forget().unwrap();
+        assert_eq!(keyring.load().unwrap(), None);
+        keyring.forget().unwrap();
+    }
+
+    #[test]
+    fn an_unavailable_keyring_fails_without_naming_the_sign_in() {
+        let keyring = Keyring::unavailable();
+        let (_, credentials) = split("http://me:hunter2@host:1").unwrap();
+        let error = keyring.save(&credentials.unwrap()).unwrap_err();
+        assert!(!error.contains("hunter2"));
+        assert!(keyring.load().is_err());
+        assert!(keyring.forget().is_err());
+    }
+
+    #[test]
+    fn each_profile_has_its_own_entry_and_keeps_its_name() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let missing = first.path().join("not-yet");
+        let name = Keyring::for_profile(&missing).identity();
+        assert_eq!(name, Keyring::for_profile(&missing).identity());
+        assert!(name.starts_with("proxy-credentials-"));
+        assert!(!name.contains("not-yet"));
+        assert_ne!(
+            Keyring::for_profile(first.path()).identity(),
+            Keyring::for_profile(second.path()).identity()
+        );
+    }
 
     /// An agent gives up on a server it cannot reach or that never starts to
     /// answer, and leaves the body of an answer alone.

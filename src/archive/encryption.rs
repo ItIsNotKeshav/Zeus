@@ -138,7 +138,9 @@ fn identity_for(parent: &Path) -> Result<String> {
     ))
 }
 
-fn platform_store() -> Result<std::sync::Arc<dyn CredentialStoreApi>> {
+/// The OS keyring: Secret Service on Linux, the Keychain on macOS and
+/// Credential Manager on Windows.
+pub fn platform_store() -> Result<std::sync::Arc<keyring_core::api::CredentialStore>> {
     #[cfg(target_os = "linux")]
     let store = zbus_secret_service_keyring_store::Store::new();
     #[cfg(target_os = "macos")]
@@ -148,7 +150,7 @@ fn platform_store() -> Result<std::sync::Arc<dyn CredentialStoreApi>> {
     Ok(store
         .map_err(keyring_error)
         .context("Unlock your OS keyring and restart Zeus")?
-        as std::sync::Arc<dyn CredentialStoreApi>)
+        as std::sync::Arc<keyring_core::api::CredentialStore>)
 }
 
 fn key_from_entry(path: &Path, entry: &keyring_core::Entry) -> Result<Zeroizing<[u8; 32]>> {
