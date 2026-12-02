@@ -8812,8 +8812,26 @@ fn content(
                 )
             }
         }
-        Content::Sticker { media, animated } => {
+        Content::Sticker {
+            media,
+            animated,
+            audio,
+        } => {
+            let before = actions.len();
             let drawn = picture(ui, view, message, media, width, Some(*animated), actions);
+            if let Some(sound) = audio {
+                // As on the phone, a click on a sound sticker plays its sound
+                // rather than showing it large.
+                for action in &mut actions[before..] {
+                    if matches!(action, Action::PreviewSticker(_)) {
+                        *action = Action::ToggleStickerSound {
+                            chat: view.chat.id.clone(),
+                            message: message.id.clone(),
+                        };
+                    }
+                }
+                sticker_sound_badge(ui, view, message, sound, drawn, actions);
+            }
             ui.ctx().data_mut(|data| {
                 data.insert_temp(bubble_id(&view.chat.id, &message.id).with("picture"), drawn);
             });
@@ -11000,6 +11018,123 @@ fn motion_clip(
     }
     if let MediaState::Failed(error) = &motion.state {
         response.on_hover_text(error);
+    }
+}
+
+/// Draws a sound sticker's speaker badge in the sticker's corner: muted at
+/// rest, as sound stickers are until clicked, a spinner while the sound
+/// downloads or decodes, and lit in the accent with a ring of its progress
+/// while it plays. A click plays the sound, or stops it.
+fn sticker_sound_badge(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    sound: &Media,
+    sticker: Rect,
+    actions: &mut Vec<Action>,
+) {
+    use crate::audio::State;
+    if !ui.is_rect_visible(sticker) {
+        return;
+    }
+    let ctx = ui.ctx().clone();
+    let id = bubble_id(&view.chat.id, &message.id).with("sticker-sound");
+    let status = view
+        .player
+        .status(&crate::model::sticker_sound_key(&message.id));
+    let loading = matches!(sound.state, MediaState::Downloading) || status.state == State::Loading;
+    let playing = status.state == State::Playing;
+    let failed = match &sound.state {
+        MediaState::Failed(error) => Some(error.as_str()),
+        _ => None,
+    };
+    const SIDE: f32 = 26.0;
+    // Tucked into the corner, a little past the art, so it covers as
+    // little of the sticker as it can.
+    let center = pos2(
+        sticker.right() - SIDE / 2.0 + 2.0,
+        sticker.bottom() - SIDE / 2.0 + 2.0,
+    );
+    let hit = Rect::from_center_size(center, Vec2::splat(SIDE));
+    let response = ui
+        .interact(hit, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    // It grows into place the first time it shows, eases its hover, and
+    // cross-fades into the accent while the sound is on its way or playing.
+    let shown = theme::appear(&ctx, id.with("shown"), theme::MOTION_PANEL);
+    let hover = theme::animate(
+        &ctx,
+        id.with("hover"),
+        response.hovered(),
+        theme::MOTION_QUICK,
+    );
+    let lit = theme::animate(
+        &ctx,
+        id.with("lit"),
+        playing || loading,
+        theme::MOTION_QUICK,
+    );
+    let radius = SIDE / 2.0 * (0.8 + 0.2 * shown) * (1.0 + 0.08 * hover);
+    let rest = Color32::from_black_alpha((150.0 + 40.0 * hover) as u8);
+    let fill = rest
+        .lerp_to_gamma(view.palette.accent_fill, lit)
+        .gamma_multiply(shown);
+    let painter = ui.painter();
+    // A hairline keeps the dark disc apart from a dark chat background.
+    painter.circle(
+        center,
+        radius,
+        fill,
+        egui::Stroke::new(1.0, Color32::from_white_alpha(60).gamma_multiply(shown)),
+    );
+    let ink = Color32::WHITE
+        .lerp_to_gamma(view.palette.on_accent, lit)
+        .gamma_multiply(shown);
+    let glyph = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
+    if loading {
+        theme::paint_spinner(ui, glyph, 14.0, ink);
+    } else if failed.is_some() {
+        theme::paint_icon(ui, Icon::CircleAlert, glyph, 14.0, ink);
+    } else {
+        theme::paint_icon(
+            ui,
+            if playing {
+                Icon::Volume2
+            } else {
+                Icon::VolumeX
+            },
+            glyph,
+            14.0,
+            ink,
+        );
+    }
+    // How far the sound has played, around the badge.
+    if playing && !status.total.is_zero() {
+        let done = (status.position.as_secs_f32() / status.total.as_secs_f32()).clamp(0.0, 1.0);
+        let ring = radius + 2.5;
+        let steps = (48.0 * done).ceil().max(2.0) as usize;
+        let points: Vec<egui::Pos2> = (0..=steps)
+            .map(|step| {
+                let angle = -std::f32::consts::FRAC_PI_2
+                    + std::f32::consts::TAU * done * step as f32 / steps as f32;
+                center + vec2(angle.cos(), angle.sin()) * ring
+            })
+            .collect();
+        ui.painter().add(egui::Shape::line(
+            points,
+            egui::Stroke::new(2.0, view.palette.accent_fill.gamma_multiply(lit)),
+        ));
+    }
+    let tooltip = match failed {
+        Some(error) => std::borrow::Cow::Owned(error.to_owned()),
+        None if playing || loading => crate::i18n::gettext(view.locale, "Stop sound"),
+        None => crate::i18n::gettext(view.locale, "Play sound"),
+    };
+    if response.on_hover_text(tooltip.as_ref()).clicked() {
+        actions.push(Action::ToggleStickerSound {
+            chat: view.chat.id.clone(),
+            message: message.id.clone(),
+        });
     }
 }
 
@@ -15494,6 +15629,7 @@ mod reaction_tests {
             row(Content::Sticker {
                 media: media("image/webp", path, Idle),
                 animated: false,
+                audio: None,
             }),
         ]
     }
