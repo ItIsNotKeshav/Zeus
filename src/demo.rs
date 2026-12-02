@@ -2962,6 +2962,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.update = Some(crate::updates::Release {
                     version: "99.0.0".to_owned(),
                     url: "https://github.com/crmne/zapfast/releases/latest".to_owned(),
+                    published_at: None,
                 });
                 app.show_update = true;
                 let installation = Installation {
@@ -20863,6 +20864,7 @@ mod rail_tests {
         app.update = Some(crate::updates::Release {
             version: "99.0.0".into(),
             url: url.into(),
+            published_at: None,
         });
         let texts = frame_at(&mut app, &ctx, egui::vec2(1180.0, 780.0), Vec::new());
         assert!(

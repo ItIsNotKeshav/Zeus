@@ -1,0 +1,36 @@
+# cargo-deny: security advisories and where crates may come from. CI runs
+# `cargo deny check advisories sources` beside `cargo audit` (ci.yml, job
+# "cargo-deny"). Licenses and bans are not checked here.
+
+[graph]
+# Every target and feature, so Windows, macOS and --all-features crates are
+# checked too.
+all-features = true
+
+[advisories]
+# Vulnerabilities always fail. Unmaintained and unsound advisories fail only
+# for crates Zeus depends on directly; deep in the tree they are warnings.
+unmaintained = "workspace"
+unsound = "workspace"
+yanked = "warn"
+# Advisories that have been read and judged, each with why it stays and when
+# it goes, as in .cargo/audit.toml. Nothing is ignored.
+ignore = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# The approved git dependencies (CONTRIBUTING.md and
+# .github/scripts/check-dependency-sources.py), each pinned by commit.
+required-git-spec = "rev"
+allow-git = [
+    "https://github.com/oxidezap/whatsapp-rust",
+    "https://github.com/crmne/fastframe",
+    "https://github.com/crmne/winit",
+    "https://github.com/crmne/mp4-rust",
+    "https://github.com/crmne/rodio",
+    # fastframe-audio's audio backend.
+    "https://github.com/crmne/cpal",
+    "https://github.com/pratyakshm/egui",
+]
