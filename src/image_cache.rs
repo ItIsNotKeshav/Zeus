@@ -238,6 +238,13 @@ pub fn sweep(ctx: &egui::Context) {
     }
 }
 
+/// How long is left until the window has gone `IDLE` without input, or
+/// `None` once it has: what else a window lets go when idle goes by this.
+pub fn idle_left(ctx: &egui::Context) -> Option<Duration> {
+    IDLE.checked_sub(idle_for(ctx))
+        .filter(|left| !left.is_zero())
+}
+
 /// How long it has been since the last input event, counted from the first
 /// sweep.
 fn idle_for(ctx: &egui::Context) -> Duration {

@@ -7228,6 +7228,16 @@ impl App {
         }
     }
 
+    /// Whether a minimized window draws nothing at all: the bubbles and the
+    /// pop-out are other windows, which eframe still draws for it. Nothing
+    /// frosts then either, so the shell lets the glass's render targets go
+    /// ([`crate::ui::glass::release_targets`]).
+    pub fn draws_nothing(&self, ctx: &egui::Context) -> bool {
+        let other_windows =
+            (self.settings.chat_bubbles && !self.bubbles.is_empty()) || self.pop_out.is_some();
+        ctx.input(|input| input.viewport().minimized) == Some(true) && !other_windows
+    }
+
     /// What must happen in every pass of an open window, including the
     /// passes eframe runs without `ui` for a minimized or covered one. Call it
     /// from `eframe::App::logic`, after [`Self::background_frame`].
@@ -7238,9 +7248,7 @@ impl App {
         // whole frame to draw them, and releasing here, before they draw,
         // threw away every picture the decoder had just finished for them,
         // so their photos stayed on the blurred thumbnail for ever.
-        let other_windows =
-            (self.settings.chat_bubbles && !self.bubbles.is_empty()) || self.pop_out.is_some();
-        if ctx.input(|input| input.viewport().minimized) == Some(true) && !other_windows {
+        if self.draws_nothing(ctx) {
             crate::image_cache::release(ctx);
             crate::animation::release(ctx);
         }
@@ -11771,6 +11779,8 @@ impl App {
         self.theme_reveal.paint(ctx);
         // Release the image caches of everything that scrolled away.
         crate::image_cache::sweep(ctx);
+        // And, once idle, the frosts' render targets, after this frame paints.
+        crate::ui::glass::release_when_idle(ctx, crate::image_cache::idle_left(ctx));
         // Likewise the decoded frames of stickers and GIFs nothing draws now.
         crate::animation::sweep(ctx);
         self.log_memory(ctx, true);

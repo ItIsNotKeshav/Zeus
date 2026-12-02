@@ -903,8 +903,13 @@ impl eframe::App for Shell {
     }
 
     /// Saves essential state before the window closes.
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.app.save_state();
+        // The window goes, to the tray or to quit, and its context with it:
+        // the glass deletes what it made there while it still can.
+        if let Some(gl) = gl {
+            zeus::ui::glass::forget(gl);
+        }
     }
 }
 
@@ -960,6 +965,14 @@ impl Shell {
         });
         app.background_frame(ctx);
         app.window_logic(ctx);
+        // A minimized window frosts nothing until it is back, so the glass
+        // lets its render targets go (a full window's worth each, on Windows
+        // up to twelve sizes); the first frame back makes them again.
+        if app.draws_nothing(ctx)
+            && let Some(gl) = frame.gl()
+        {
+            zeus::ui::glass::release_targets(gl);
+        }
         // An idle window nobody can see lets its graphics device go, and gets
         // it back for what changes on screen (`zeus::gpu_idle`).
         #[cfg(target_os = "macos")]

@@ -35,6 +35,14 @@
 //! contents are drawn first, and the sheet's frosts after them, each on a
 //! layer of its own above the panels. A frost whose place changed after it
 //! joined (a sliding view) frosts on its own, as menus and dialogs always do.
+//!
+//! Nothing a frost leaves in its targets is read on a later frame: each
+//! paint copies the window afresh. So the targets are let go whenever
+//! nothing frosts for a while ([`release_targets`], [`release_after_paint`],
+//! [`release_when_idle`]): a minimized window, one left idle, and the end of
+//! an inline edit, whose veil frosted the whole chat. The next frost makes
+//! them again at the size it needs, in the frame it paints, so nothing
+//! shows the difference.
 
 use std::sync::{Arc, Mutex, Weak};
 
@@ -223,6 +231,88 @@ fn with_glass(gl: &Arc<glow::Context>, paint: impl FnOnce(&glow::Context, &mut G
     }
     if let Some((_, Some(glass))) = glass.as_mut() {
         paint(gl, glass);
+    }
+}
+
+/// Lets go of every render target the frosts keep, on the thread that draws
+/// with `gl` while it is current, as `eframe::App::logic` is for a minimized
+/// window. The programs stay; the next frost makes its targets anew. Nothing
+/// where `gl` has no objects yet or they belong to another context.
+pub fn release_targets(gl: &glow::Context) {
+    let mut glass = GLASS.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some((made_for, Some(glass))) = glass.as_mut()
+        && std::ptr::eq(made_for.as_ptr(), gl)
+    {
+        // SAFETY: the caller draws with `gl` on this thread, current.
+        unsafe { glass.release_targets(gl) };
+    }
+}
+
+/// Whether the frosts hold any render target now, so letting go is worth a
+/// frame.
+pub fn holds_targets() -> bool {
+    GLASS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .and_then(|(_, glass)| glass.as_ref())
+        .is_some_and(Glass::holds_targets)
+}
+
+/// Lets go of the frosts' render targets once this frame has painted: a
+/// paint callback on the topmost layer, after every frost of the frame has
+/// used them. Nothing on screen changes, and the next frame that frosts
+/// makes them again.
+pub fn release_after_paint(ctx: &egui::Context) {
+    if !holds_targets() {
+        return;
+    }
+    let layer = egui::LayerId::new(egui::Order::Debug, egui::Id::new("glass-release"));
+    ctx.layer_painter(layer)
+        .add(egui::Shape::Callback(egui::PaintCallback {
+            rect: ctx.content_rect(),
+            callback: Arc::new(egui_glow::CallbackFn::new(|_, painter| {
+                release_targets(painter.gl());
+            })),
+        }));
+}
+
+/// Lets go of the frosts' render targets once a window has gone without
+/// input for the image cache's idle time, given as what is `left` of it
+/// (`None` once it has passed). Once for each idle stretch: a window that
+/// keeps painting while idle (a GIF, typing dots) makes them again only
+/// once, rather than every frame. Until then a frame is asked for at that
+/// moment, so a window nobody touches still lets them go.
+pub fn release_when_idle(ctx: &egui::Context, left: Option<std::time::Duration>) {
+    let released = egui::Id::new("glass-idle-released");
+    match left {
+        Some(left) => {
+            ctx.data_mut(|data| data.remove_temp::<bool>(released));
+            if holds_targets() {
+                ctx.request_repaint_after(left);
+            }
+        }
+        None => {
+            if !ctx.data_mut(|data| std::mem::replace(data.get_temp_mut_or(released, false), true))
+            {
+                release_after_paint(ctx);
+            }
+        }
+    }
+}
+
+/// Deletes everything made for `gl`, as its window closes (to the tray, or
+/// to quit): the context goes with the window, and a window made later
+/// makes its own.
+pub fn forget(gl: &glow::Context) {
+    let mut glass = GLASS.lock().unwrap_or_else(|p| p.into_inner());
+    if glass
+        .as_ref()
+        .is_some_and(|(made_for, _)| std::ptr::eq(made_for.as_ptr(), gl))
+        && let Some((_, Some(objects))) = glass.take()
+    {
+        // SAFETY: the caller draws with `gl` on this thread, current.
+        unsafe { objects.delete(gl) };
     }
 }
 
@@ -576,6 +666,46 @@ impl Glass {
         }
     }
 
+    /// Deletes every target set and empties the sheet's atlas. The next
+    /// frost makes what it needs again.
+    unsafe fn release_targets(&mut self, gl: &glow::Context) {
+        unsafe {
+            for set in self.pool.sets.drain(..) {
+                set.delete(gl);
+            }
+            if let Some(sheet) = self.sheet.as_mut() {
+                for target in &mut sheet.atlas {
+                    target.renew(gl);
+                }
+            }
+        }
+    }
+
+    fn holds_targets(&self) -> bool {
+        !self.pool.sets.is_empty()
+            || self
+                .sheet
+                .as_ref()
+                .is_some_and(|sheet| sheet.atlas.iter().any(|target| target.size != (0, 0)))
+    }
+
+    /// Deletes the programs, the vertex array and every target.
+    unsafe fn delete(mut self, gl: &glow::Context) {
+        unsafe {
+            self.release_targets(gl);
+            if let Some(sheet) = self.sheet.take() {
+                gl.delete_program(sheet.blur);
+                gl.delete_program(sheet.lay);
+                for target in sheet.atlas {
+                    target.delete(gl);
+                }
+            }
+            gl.delete_program(self.blur);
+            gl.delete_program(self.compose);
+            gl.delete_vertex_array(self.vao);
+        }
+    }
+
     /// Lays `pane`'s blur from `sheet` under `info`, blurring every pane of
     /// the sheet first if this is the first to paint. False where it has
     /// none, or its place moved since it joined: it then frosts on its own.
@@ -778,6 +908,17 @@ impl TargetPool {
         let set = &mut self.sets[at];
         set.used = self.clock;
         Some(set)
+    }
+}
+
+impl Targets {
+    unsafe fn delete(self, gl: &glow::Context) {
+        unsafe {
+            self.sharp.delete(gl);
+            for target in self.small {
+                target.delete(gl);
+            }
+        }
     }
 }
 
@@ -1026,6 +1167,29 @@ impl Target {
                 framebuffer,
                 size: (0, 0),
             })
+        }
+    }
+
+    /// Deletes the framebuffer before its texture: a texture still attached
+    /// to a framebuffer that is not bound keeps its storage.
+    unsafe fn delete(self, gl: &glow::Context) {
+        unsafe {
+            gl.delete_framebuffer(self.framebuffer);
+            gl.delete_texture(self.texture);
+        }
+    }
+
+    /// Swaps a target that holds storage for an empty one, which takes its
+    /// size again at its next [`Self::resize`]. Keeps the old one where a
+    /// new one cannot be made.
+    unsafe fn renew(&mut self, gl: &glow::Context) {
+        if self.size == (0, 0) {
+            return;
+        }
+        unsafe {
+            if let Some(fresh) = Self::new(gl) {
+                std::mem::replace(self, fresh).delete(gl);
+            }
         }
     }
 

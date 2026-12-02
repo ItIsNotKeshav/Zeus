@@ -1972,9 +1972,19 @@ pub(super) fn paint_edit_focus(
     radius: impl Into<egui::CornerRadius>,
 ) {
     let radius = radius.into();
+    // The veil frosted the whole chat, a full-size target held for nothing
+    // once the edit ends: it goes after the first frame without it.
+    let veiled = inline_edit_slot(chat).with("veiled");
     let Some((_, shown)) = edit_focus(ctx, chat) else {
+        if ctx
+            .data_mut(|data| data.remove_temp::<bool>(veiled))
+            .is_some()
+        {
+            crate::ui::glass::release_after_paint(ctx);
+        }
         return;
     };
+    ctx.data_mut(|data| data.insert_temp(veiled, true));
     let (scrim, row) = edit_focus_layers(chat);
     ctx.set_sublayer(scrim, row);
     let painter = ctx.layer_painter(scrim).with_clip_rect(card);
