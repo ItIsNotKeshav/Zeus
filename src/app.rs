@@ -5925,8 +5925,7 @@ impl App {
                 sound.state = MediaState::Idle;
                 // Only the reader's click plays it, and only while its chat
                 // is still the one on screen.
-                if wanted && !self.events_hidden && self.open_chat.as_deref() == Some(chat.as_str())
-                {
+                if wanted && !self.events_hidden && self.on_screen(&chat) {
                     self.play_sticker_sound(&message, &path);
                 }
             }
@@ -13525,6 +13524,70 @@ mod tests {
         app.apply(Action::DockPopOut, &ctx);
         assert_eq!(app.open_chat.as_deref(), Some(a));
         assert!(app.pop_out.is_none());
+    }
+
+    /// A sound sticker clicked in the split's other pane plays once its
+    /// sound arrives, as it would in the open chat.
+    #[test]
+    fn a_sound_sticker_in_the_other_split_pane_plays_on_arrival() {
+        let ctx = egui::Context::default();
+        let mut app = app();
+        let (backend, mut commands, _events) = Backend::recording_with_events();
+        app.backend = backend;
+        app.settings.split_view = true;
+        let (a, b) = ("1@s.whatsapp.net", "2@s.whatsapp.net");
+        for (id, name) in [(a, "Ada"), (b, "Bo")] {
+            app.chats.push(Chat::new(id.into(), name.into()));
+        }
+        app.apply_actions(&ctx);
+        app.apply(Action::OpenChat(a.into()), &ctx);
+        app.apply(
+            Action::OpenSplit {
+                chat: b.into(),
+                side: Side::Right,
+            },
+            &ctx,
+        );
+        assert_eq!(app.split_other().map(|chat| chat.id.as_str()), Some(a));
+        let media = |mime: &str| crate::model::Media {
+            mime: mime.into(),
+            size: 1,
+            width: None,
+            height: None,
+            album: None,
+            path: None,
+            state: MediaState::Idle,
+        };
+        let mut sticker = message(a, "sound", 100);
+        sticker.content = Content::Sticker {
+            media: media("image/webp"),
+            animated: false,
+            audio: Some(media("audio/ogg")),
+        };
+        app.conversations
+            .entry(a.into())
+            .or_default()
+            .merge(vec![sticker], false);
+
+        app.apply(
+            Action::ToggleStickerSound {
+                chat: a.into(),
+                message: "sound".into(),
+            },
+            &ctx,
+        );
+        assert!(
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .any(|command| matches!(command, Command::DownloadStickerSound { .. }))
+        );
+        app.sticker_sound_arrived(a.into(), "sound".into(), Ok(PathBuf::from("sound.ogg")));
+        assert_eq!(
+            app.player
+                .status(&crate::model::sticker_sound_key("sound"))
+                .state,
+            crate::audio::State::Loading,
+            "it plays in the pane it was clicked in"
+        );
     }
 
     #[test]

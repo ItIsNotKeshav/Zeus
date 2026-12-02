@@ -341,9 +341,7 @@ impl Worker {
         let Content::Poll { options, state, .. } = &mut row.content else {
             return;
         };
-        let definition = raw
-            .as_ref()
-            .and_then(|raw| definition(raw.base_message()));
+        let definition = raw.as_ref().and_then(|raw| definition(raw.base_message()));
         if let Some(poll) = definition {
             state.selectable = poll.selectable_options_count.unwrap_or(0) as usize;
             state.hide_voter_names = poll.hide_participant_name.unwrap_or(false);
