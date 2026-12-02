@@ -651,7 +651,7 @@ even if some have scrolled off-screen. Attachments contribute a text label and
 any caption; their files are not copied. Copying keeps the selection open.
 
 On Wayland, copied text stays on the clipboard after the window closes to the
-tray, so it can be pasted into other apps while ZapFast keeps running in the
+tray, so it can be pasted into other apps while Zeus keeps running in the
 background. This needs a desktop that supports clipboard data-control
 (Hyprland, wlroots desktops, KDE, sway). Where it is missing, GNOME among them,
 the clipboard is only available while the window is open.
@@ -913,7 +913,7 @@ menu or the macOS app menu. On Linux, use **Quit Zeus** in the launcher's right-
 menu (KDE Plasma's task manager and application menu, GNOME's Dash). Opening
 Zeus again starts on the chat list, with no chat open. **Open the last chat** in
 Settings, under Chats, brings back the chat that was open. `Ctrl+Q`
-(`Command+Q` on macOS) quits too. Adding Alt does not quit, so `Ctrl+Alt+Q` /
+(`Command+Q` on macOS) does the same as **Quit**. Adding Alt does not quit, so `Ctrl+Alt+Q` /
 `AltGr+Q` stays available for typing `@` on keyboard layouts that use it. On every platform,
 `zeus quit` in a terminal or a script ends the running copy the same way, and
 does nothing when none runs. A copy from before this command is left running,
