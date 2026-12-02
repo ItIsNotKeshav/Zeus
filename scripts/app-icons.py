@@ -422,7 +422,10 @@ def write_pngs():
         return out
 
     on_canvas(1024).save(ROOT / "packaging/macos/zeus-1024.png", optimize=True)
-    on_canvas(512).save(ROOT / "packaging/macos/icon-dock.png", optimize=True)
+    # 144 dpi, so macOS takes the 512 pixels as a 256-point Retina tile.
+    on_canvas(512).save(
+        ROOT / "packaging/macos/icon-dock.png", optimize=True, dpi=(144, 144)
+    )
 
     sizes = [16, 24, 32, 48, 64, 128, 256]
     images = [render(small if size < 40 else full, size) for size in sizes]
