@@ -646,6 +646,15 @@ impl Chat {
     }
 }
 
+/// Whether a name is only a phone number, grouped or as WhatsApp masks it
+/// (`+55∙∙∙∙∙∙∙∙12`) for someone not in the contacts: no saved name.
+pub fn is_number_only(name: &str) -> bool {
+    name.chars().any(|c| c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '(' | ')' | '-' | '\u{2219}'))
+}
+
 /// Extracts digits from a `<phone>@s.whatsapp.net` id.
 pub fn phone_of(id: &str) -> Option<&str> {
     let (user, server) = id.split_once('@')?;
@@ -1171,6 +1180,10 @@ pub struct PollState {
     /// Latest decrypted votes only. Derived on load, never stored in content JSON.
     #[serde(skip)]
     pub votes: Vec<PollVoter>,
+    /// Hidden-name polls show counts only, never who voted. Derived from the
+    /// creation protobuf on load, never stored in content JSON.
+    #[serde(skip)]
+    pub hide_voter_names: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2736,6 +2749,13 @@ pub enum Dialog {
         chat: ChatId,
         member: ChatId,
     },
+    /// Asks before joining a call link, whose text or button may say
+    /// something else, since joining turns on the microphone (and the
+    /// camera for a video link).
+    ConfirmJoinCallLink {
+        token: String,
+        video: bool,
+    },
 }
 
 /// One recipient's receipts for one of our group messages.
@@ -3221,6 +3241,11 @@ pub enum Action {
         files: Vec<(PathBuf, String)>,
     },
     OpenUrl(String),
+    /// Joins a call link once its confirmation is accepted.
+    JoinCallLink {
+        token: String,
+        video: bool,
+    },
     CopyText(String),
     CopyImage(PathBuf),
     /// Copies a downloaded attachment (PDF, document, media) as a file reference

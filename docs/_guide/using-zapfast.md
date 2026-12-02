@@ -138,7 +138,7 @@ by sender, time, and a short summary.
 time. Stars made on your phone or another linked device show up here too, and
 the other way round. The title at the top of the chat list is a menu: choose **Starred** in it to open
 **Starred**, which lists every starred message, newest star first, with its
-chat's name and when it was starred. Text shows as written; a photo, video,
+chat's name and when it was sent. Text shows as written; a photo, video,
 document, or voice message shows the same label the chat list uses. Clicking a
 row opens the chat at that message, and right-clicking it offers the chat's own
 menu, including **Unstar**. Messages from locked chats stay out of the list.
@@ -224,6 +224,8 @@ The sticker is a 512 × 512 WebP under WhatsApp's 100 KB limit.
 
 Paste a picture or copied files, drop files on the window, or select them with
 the paperclip.
+On Wayland, attachment paste uses the window's native clipboard, including
+inside Flatpak without an X11 connection.
 A pasted or dropped attachment is ready at once, so the send key sends it even
 when pressed straight after pasting, and a quick Ctrl+V tap pastes a picture
 just as a held one does. Other text fields, such as search, paste only text,
@@ -591,8 +593,9 @@ take out and your voice goes out as it is; there is nothing to switch.
 
 Group calls are experimental. A group's header has the same call buttons as
 a person's, a call to one of your groups rings here as any call does, and a
-call link in a message (`call.whatsapp.com/voice/…` or `/video/…`) joins that
-call. Everyone hears everyone, and each person's video gets a tile of its own.
+call link in a message (`call.whatsapp.com/voice/…` or `/video/…`) asks first,
+then joins that call with your microphone on, and your camera too for a
+`/video/` link. Everyone hears everyone, and each person's video gets a tile of its own.
 In testing your own video, as the others see it, still stopped for a moment
 every few seconds: one-to-one calls rebuild lost video from repair packets,
 and group calls do not yet. If WhatsApp has not turned on group calls from a
@@ -649,6 +652,12 @@ only the selected messages, in chat order, using the same sharing format,
 even if some have scrolled off-screen. Attachments contribute a text label and
 any caption; their files are not copied. Copying keeps the selection open.
 
+On Wayland, copied text stays on the clipboard after the window closes to the
+tray, so it can be pasted into other apps while Zeus keeps running in the
+background. This needs a desktop that supports clipboard data-control
+(Hyprland, wlroots desktops, KDE, sway). Where it is missing, GNOME among them,
+the clipboard is only available while the window is open.
+
 ## Chats
 
 To message someone without saving their number, open **New chat**, choose
@@ -699,7 +708,10 @@ stays at the top of the transcript, and fades away a moment after you stop.
 A shared contact message shows the name from its vCard. When the card names a
 WhatsApp account, **Chat** opens a private conversation with it and, if the
 person is not already in Zeus's contacts, **Add** saves them, adding them to
-your phone's contacts if you chose that for the last contact you added. A card with only a local number shows the number.
+your phone's contacts if you chose that for the last contact you added. Under the
+name the card shows the WhatsApp number those buttons use, which is the one
+WhatsApp attached to the card even where the card writes another; a card with
+only a local number shows that number.
 
 The contact or group details, opened from the chat header or by right-clicking
 a chat in the list, show a chat's disappearing-messages timer, or **Off** once
@@ -748,7 +760,8 @@ which lies over the right of the chat as a rounded card of its own. The chat
 underneath keeps its width, and the window does not grow. A narrow window
 shows it as a page over the chat. The card shows the picture, the number or
 the members (ten, with **Show
-all** and a search for a large group), and the chat's actions. When WhatsApp
+all** and a search for a large group), and the chat's actions. Links in a
+group's description open when clicked, as they do in messages. When WhatsApp
 lets you edit a group's info, rename it with the pencil beside its name and
 click its photo to change it. Clicking a `chat.whatsapp.com` invite link shows
 the group and joins it without leaving Zeus.
@@ -901,7 +914,9 @@ when the window opens. To end the process, use **Quit completely** in the tray
 menu or the macOS app menu. On Linux, use **Quit Zeus** in the launcher's right-click
 menu (KDE Plasma's task manager and application menu, GNOME's Dash). Opening
 Zeus again starts on the chat list, with no chat open. **Open the last chat** in
-Settings, under Chats, brings back the chat that was open. On every platform,
+Settings, under Chats, brings back the chat that was open. `Ctrl+Q`
+(`Command+Q` on macOS) does the same as **Quit**. Adding Alt does not quit, so `Ctrl+Alt+Q` /
+`AltGr+Q` stays available for typing `@` on keyboard layouts that use it. On every platform,
 `zeus quit` in a terminal or a script ends the running copy the same way, and
 does nothing when none runs. A copy from before this command is left running,
 and the command says so and fails.

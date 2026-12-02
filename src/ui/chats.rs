@@ -1323,7 +1323,6 @@ fn starred_list(app: &mut App, ui: &mut egui::Ui) {
                     ui,
                     &palette,
                     &entry.message,
-                    entry.starred_at,
                     conversation::Marks { starred: true },
                     &mut actions,
                 );
@@ -1335,7 +1334,7 @@ fn starred_list(app: &mut App, ui: &mut egui::Ui) {
     app.actions.append(&mut actions);
 }
 
-/// One starred message: where it is, when it was starred, and the message's own
+/// One starred message: where it is, when it was sent, and the message's own
 /// words inside a bubble drawn from its side and fill. Clicking opens its chat
 /// at the message; right-clicking the bubble opens the chat's own menu.
 fn starred_row(
@@ -1343,7 +1342,6 @@ fn starred_row(
     ui: &mut egui::Ui,
     palette: &Palette,
     message: &Message,
-    marked_at: i64,
     marks: conversation::Marks,
     actions: &mut Vec<Action>,
 ) {
@@ -1393,7 +1391,8 @@ fn starred_row(
             palette.surface_hover.gamma_multiply(0.5),
         );
     }
-    let when = crate::util::moment_stamp(app.locale, marked_at);
+    // The message's own date, as the phone shows it, not the star's (#882).
+    let when = crate::util::moment_stamp(app.locale, message.timestamp);
     let name_line = widgets::line(
         ui,
         &name,

@@ -25,6 +25,8 @@ pub mod calls;
 pub mod camera;
 pub mod camera_check;
 pub mod chat_themes;
+#[cfg(target_os = "linux")]
+pub mod clipboard;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo;
 pub mod diagnostics;
@@ -38,6 +40,7 @@ pub mod haptics;
 pub mod i18n;
 pub mod image_cache;
 pub mod image_preview;
+pub mod ime;
 pub mod lottie;
 #[cfg(target_os = "macos")]
 pub mod macos;

@@ -405,6 +405,9 @@ fn run() -> eframe::Result<()> {
         app.toast_error(error);
     }
     if let Some(guard) = &instance {
+        if let Some(error) = guard.legacy_unavailable() {
+            log::info!("not answering launches from 0.15 and earlier: {error}");
+        }
         app.set_remote_control(guard);
     }
     // The first launch owns the slot, so no verb reached a running copy and
@@ -514,6 +517,12 @@ fn run() -> eframe::Result<()> {
                 Box::new(move |cc| {
                     let mut app = lease.take(&cc.egui_ctx);
                     app.attach(&cc.egui_ctx);
+                    #[cfg(target_os = "linux")]
+                    app.attach_clipboard(
+                        raw_window_handle::HasDisplayHandle::display_handle(cc)
+                            .ok()
+                            .map(|display| display.as_raw()),
+                    );
                     // Registered here rather than in `attach`, which headless
                     // tests call too: they must never start a browser.
                     #[cfg(all(unix, not(target_os = "macos")))]
