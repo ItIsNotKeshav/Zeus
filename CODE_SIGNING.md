@@ -19,7 +19,9 @@ published them. Free code signing provided by
 - **Updates:** `checksums.txt`, which installed copies check every update
   against, with Zeus's Ed25519 update key
   (`assets/zeus-update-public-key.hex`). A copy refuses an update this key did
-  not sign.
+  not sign. A backup key can be shipped in `NEXT_PUBLISHER_KEYS`
+  ([`src/updates.rs`](src/updates.rs)) ahead of a key rotation, so copies
+  already installed accept releases signed with the new key.
 
 Only files built from this repository's source are signed. Every release is
 built on GitHub Actions by [`zeus-release.yml`](.github/workflows/zeus-release.yml)
