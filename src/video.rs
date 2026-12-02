@@ -591,6 +591,108 @@ fn sound_codec(path: &Path) -> Option<String> {
     })
 }
 
+/// Decodes an H.264 MP4 from its start, handing each frame, no larger than
+/// `side` on its longest side, to `each` with its time until `each` returns
+/// false or the frames run out. Returns the video's length. The sticker
+/// creator reads videos this way, on its own thread, with the same decoder
+/// the player uses.
+pub(crate) fn each_frame(
+    path: &Path,
+    side: u32,
+    mut each: impl FnMut(Duration, ColorImage) -> bool,
+) -> Result<Duration, String> {
+    let (sender, receiver) = std::sync::mpsc::sync_channel(AHEAD);
+    let path = path.to_owned();
+    std::thread::scope(|scope| {
+        let decoder = scope.spawn(move || {
+            let waker = Waker::default();
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                decode(&path, Duration::ZERO, side, &sender, &waker)
+            }))
+            .unwrap_or_else(|_| Err("the decoder stopped".to_owned()))
+        });
+        let mut length = Duration::ZERO;
+        let mut stopped = false;
+        for delivery in receiver.iter() {
+            match delivery {
+                Delivery::Length(total) => length = total,
+                Delivery::Frame(at, image) => {
+                    if !each(at, image) {
+                        stopped = true;
+                        break;
+                    }
+                }
+                Delivery::End | Delivery::Unsupported(_) => break,
+            }
+        }
+        // Dropping the receiver stops the decoder at its next frame.
+        drop(receiver);
+        let outcome = decoder
+            .join()
+            .unwrap_or_else(|_| Err("the decoder stopped".to_owned()));
+        match outcome {
+            Err(reason) if !stopped => Err(reason),
+            _ => Ok(length),
+        }
+    })
+}
+
+/// Whether the MP4's picture is H.264, which this app decodes. Another
+/// codec is named, such as "hevc"; an unreadable file is an error.
+pub(crate) fn video_codec(path: &Path) -> Result<Option<String>, String> {
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let size = file.metadata().map_err(|error| error.to_string())?.len();
+    let mp4 = crate::mp4_guard::read_header(std::io::BufReader::new(file), size)?;
+    let track = mp4
+        .tracks()
+        .values()
+        .find(|track| track.track_type().ok() == Some(mp4::TrackType::Video))
+        .ok_or("no video track")?;
+    Ok(match track.media_type() {
+        Ok(mp4::MediaType::H264) => None,
+        Ok(media) => Some(media.to_string()),
+        Err(_) => Some("an unknown codec".to_owned()),
+    })
+}
+
+/// The size [`each_frame`] hands out pictures at for `side`: the video's
+/// picture, upright, fitted within `side`.
+pub(crate) fn picture_size(path: &Path, side: u32) -> Option<(u32, u32)> {
+    let file = std::fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    let mp4 = crate::mp4_guard::read_header(std::io::BufReader::new(file), size).ok()?;
+    let track = mp4
+        .tracks()
+        .values()
+        .find(|track| track.track_type().ok() == Some(mp4::TrackType::Video))?;
+    let (width, height) = fitted(u32::from(track.width()), u32::from(track.height()), side);
+    let matrix = &track.trak.tkhd.matrix;
+    Some(
+        if quarter_turns(matrix.a, matrix.b, matrix.c, matrix.d) % 2 == 1 {
+            (height, width)
+        } else {
+            (width, height)
+        },
+    )
+}
+
+/// Whether the MP4 has a sound track.
+pub(crate) fn has_sound(path: &Path) -> bool {
+    sound_codec(path).is_some()
+}
+
+/// The MP4's AAC sound track as mono samples at the voice rate, up to
+/// `until` of it.
+pub(crate) fn sound_samples(path: &Path, until: Duration) -> Result<Vec<f32>, String> {
+    use rodio::Source as _;
+    let track = AacTrack::open(path, Duration::ZERO)?;
+    let channels = track.channels().get();
+    let rate = track.sample_rate().get();
+    let limit = (until.as_secs_f64() * f64::from(rate)) as usize * usize::from(channels);
+    let interleaved: Vec<f32> = track.take(limit).collect();
+    Ok(crate::voice::mono_at_rate(&interleaved, channels, rate))
+}
+
 struct Session {
     message: String,
     path: PathBuf,

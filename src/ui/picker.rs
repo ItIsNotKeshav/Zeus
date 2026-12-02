@@ -1206,6 +1206,8 @@ const SHELF_TAB: f32 = 34.0;
 /// What a click or the right-click menu asked of a sticker tile.
 #[derive(Default)]
 struct StickerChoices {
+    /// The "+" tile: make a sticker from a file.
+    create: bool,
     send: Option<PathBuf>,
     save: Option<PathBuf>,
     forget: Option<PathBuf>,
@@ -1402,16 +1404,20 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 } else {
                     gettext(locale, "Stickers you send appear here.")
                 };
+                sticker_grid(ui, palette, &[], Shelf::Recent, &grid, &mut choices);
                 shelf_hint(ui, palette, &text);
             }
-            StickerShelf::Favorites if app.stickers_saved.is_empty() => shelf_hint(
-                ui,
-                palette,
-                &gettext(
-                    locale,
-                    "Right-click any sticker to add it to your favorites. They stay in sync with your phone.",
-                ),
-            ),
+            StickerShelf::Favorites if app.stickers_saved.is_empty() => {
+                sticker_grid(ui, palette, &[], Shelf::Favorites, &grid, &mut choices);
+                shelf_hint(
+                    ui,
+                    palette,
+                    &gettext(
+                        locale,
+                        "Right-click any sticker to add it to your favorites. They stay in sync with your phone.",
+                    ),
+                );
+            }
             StickerShelf::Received if app.stickers_received.is_empty() => shelf_hint(
                 ui,
                 palette,
@@ -1497,6 +1503,9 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             }
             StickerShelf::Add => {}
         }
+    }
+    if choices.create {
+        app.actions.push(Action::PickStickerPicture);
     }
     if let Some(path) = choices.send {
         app.actions.push(Action::SendSticker(path));
@@ -1685,6 +1694,11 @@ pub fn first_tile_id() -> egui::Id {
     egui::Id::new("first-sticker-tile")
 }
 
+/// Where the "+" tile that makes a sticker was drawn.
+pub fn create_tile_id() -> egui::Id {
+    egui::Id::new("create-sticker-tile")
+}
+
 /// What every sticker grid in the tab shares.
 struct GridContext<'a> {
     locale: crate::i18n::Locale,
@@ -1719,19 +1733,33 @@ fn sticker_grid(
     ];
     labels.extend(grid.local.iter().map(|pack| pack.name.as_str()));
     let menu_width = widgets::menu_width(ui, &labels, true);
-    for row in stickers.chunks(columns) {
+    // Recent and Favorites open on a "+" tile that makes a sticker, so it is
+    // always one click away.
+    let create = matches!(shelf, Shelf::Recent | Shelf::Favorites);
+    let cells: Vec<Option<&PathBuf>> = create
+        .then_some(None)
+        .into_iter()
+        .chain(stickers.iter().map(Some))
+        .collect();
+    for (index, row) in cells.chunks(columns).enumerate() {
         // A row more than one row away from the scroll's clip is only given
         // its space: no tile, texture or decode until it is about to show.
         let near = ui
             .clip_rect()
             .expand2(vec2(0.0, cell + gap))
             .intersects(Rect::from_min_size(ui.cursor().min, vec2(1.0, cell)));
-        if !near && Some(&row[0]) != stickers.first() {
+        if !near && index > 0 {
             ui.allocate_space(vec2(ui.available_width(), cell));
             continue;
         }
         ui.horizontal(|ui| {
-            for path in row {
+            for cell_path in row {
+                let Some(path) = *cell_path else {
+                    if create_tile(ui, palette, grid.locale, cell) {
+                        choices.create = true;
+                    }
+                    continue;
+                };
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(cell), Sense::click());
                 if Some(path) == stickers.first() {
                     ui.ctx()
@@ -1793,6 +1821,124 @@ fn sticker_grid(
     }
 }
 
+/// The "+" tile that makes a sticker from a picture, animation or video. It
+/// grows into place, and eases its fill and icon on hover and press, at the
+/// theme's quick pace. True when clicked.
+fn create_tile(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    side: f32,
+) -> bool {
+    let label = gettext(locale, "Create sticker");
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(create_tile_id(), rect));
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
+    });
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label.as_ref());
+    if !ui.is_rect_visible(rect) {
+        return response.clicked();
+    }
+    let ctx = ui.ctx().clone();
+    let id = create_tile_id();
+    let shown = theme::appear(&ctx, id.with("shown"), theme::MOTION_PANEL);
+    let hover = theme::animate(
+        &ctx,
+        id.with("hover"),
+        response.hovered(),
+        theme::MOTION_QUICK,
+    );
+    let press = theme::animate(
+        &ctx,
+        id.with("press"),
+        response.is_pointer_button_down_on(),
+        theme::MOTION_QUICK,
+    );
+    let tile = Rect::from_center_size(
+        rect.center(),
+        rect.shrink(4.0).size() * (0.92 + 0.08 * shown) * (1.0 - 0.04 * press),
+    );
+    let fill = palette
+        .surface
+        .lerp_to_gamma(palette.surface_hover, hover)
+        .gamma_multiply(shown);
+    let painter = ui.painter();
+    painter.rect_filled(tile, theme::RADIUS, fill);
+    painter.rect_stroke(
+        tile,
+        theme::RADIUS,
+        Stroke::new(1.0, palette.outline.gamma_multiply(shown)),
+        egui::StrokeKind::Inside,
+    );
+    let ink = palette
+        .secondary
+        .lerp_to_gamma(palette.accent, hover)
+        .gamma_multiply(shown);
+    theme::paint_icon(ui, Icon::Plus, tile, 22.0 + 2.0 * hover, ink);
+    response.clicked()
+}
+
+/// Whether a sticker has a sound beside it, re-checked only when the
+/// sticker's file changes.
+fn has_sound(ctx: &egui::Context, path: &Path) -> bool {
+    let id = egui::Id::new("sticker-sounds");
+    let stamp = FileStamp::of(path);
+    let known = ctx.data(|data| {
+        data.get_temp::<SoundMemo>(id).and_then(|memo| {
+            memo.0
+                .get(path)
+                .filter(|(seen, _)| *seen == stamp)
+                .map(|(_, sound)| *sound)
+        })
+    });
+    if let Some(sound) = known {
+        return sound;
+    }
+    let sound = crate::backend::sticker_store::sound_for(path).is_some();
+    ctx.data_mut(|data| {
+        data.get_temp_mut_or_default::<SoundMemo>(id)
+            .0
+            .insert(path.to_path_buf(), (stamp, sound))
+    });
+    sound
+}
+
+/// Whether each sticker file has a sound, with the file version it was read
+/// from.
+#[derive(Clone, Default)]
+struct SoundMemo(HashMap<PathBuf, (FileStamp, bool)>);
+
+/// A small speaker in a sound sticker's corner, so it reads apart from a
+/// silent one. It fades in with the tile.
+fn paint_sound_badge(ui: &egui::Ui, path: &Path, shown: Rect) {
+    let ctx = ui.ctx();
+    let id = egui::Id::new(("sticker-sound-badge", path));
+    let appear = theme::appear(ctx, id, theme::MOTION_PANEL);
+    let radius = 9.0 * (0.8 + 0.2 * appear);
+    let center = pos2(shown.right() - 8.0, shown.bottom() - 8.0);
+    let painter = ui.painter();
+    painter.circle(
+        center,
+        radius,
+        egui::Color32::from_black_alpha(150).gamma_multiply(appear),
+        Stroke::new(
+            1.0,
+            egui::Color32::from_white_alpha(60).gamma_multiply(appear),
+        ),
+    );
+    theme::paint_icon(
+        ui,
+        Icon::Volume2,
+        Rect::from_center_size(center, Vec2::splat(radius * 2.0)),
+        11.0,
+        egui::Color32::WHITE.gamma_multiply(appear),
+    );
+}
+
 /// Draws one sticker tile. Only visible animated stickers decode, and they
 /// keep a still first frame until the focused pointer hovers the tile.
 fn paint_tile(
@@ -1836,6 +1982,9 @@ fn paint_tile(
         } else {
             sticker_picture(ui, path, shown);
         }
+    }
+    if has_sound(ui.ctx(), path) {
+        paint_sound_badge(ui, path, shown);
     }
 }
 

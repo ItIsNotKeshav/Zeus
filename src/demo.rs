@@ -1151,6 +1151,10 @@ fn sticker_sample(app: &mut App, shelf: crate::model::StickerShelf, search: &str
             Some((path.clone(), emojis))
         })
         .collect();
+    // Two of them are sound stickers, with their sound beside them.
+    for path in app.stickers_saved.iter().take(1).chain(app.stickers.get(1)) {
+        let _ = std::fs::write(crate::backend::sticker_store::sound_path_for(path), b"OggS");
+    }
     app.stickers_pending = false;
     app.sticker_shelf = shelf;
     app.sticker_search = search.to_owned();
@@ -1237,6 +1241,65 @@ fn meta_ai_sample(app: &mut App) {
     app.chats.insert(0, chat);
     app.conversations.entry(id.into()).or_default().messages = vec![question, reply];
     app.open_chat = Some(id.into());
+}
+
+/// The sticker creator on a moving source: a frog hopping across a sunset,
+/// trimmed to its middle, with a sound. As a video it keeps its own sound;
+/// otherwise a sound file is attached.
+fn sticker_creator_sample(app: &mut App, video: bool) {
+    const FRAMES: u32 = 96;
+    const GAP: u32 = 150;
+    let (width, height) = (240u32, 180u32);
+    let frog = tour::media::emoji_image('🐸', 72).ok();
+    let mut pixels = Vec::new();
+    let mut times = Vec::new();
+    for index in 0..FRAMES {
+        let mut frame = image::RgbaImage::from_fn(width, height, |_, y| {
+            let t = y as f32 / height as f32;
+            let mix = |top: f32, bottom: f32| (top + (bottom - top) * t) as u8;
+            image::Rgba([mix(255.0, 120.0), mix(170.0, 60.0), mix(90.0, 140.0), 255])
+        });
+        let phase = index as f32 / FRAMES as f32;
+        let x = (phase * (width + 72) as f32) as i64 - 72;
+        let hop = ((phase * std::f32::consts::TAU * 6.0).sin().abs() * 40.0) as i64;
+        if let Some(frog) = &frog {
+            image::imageops::overlay(&mut frame, frog, x, 96 - hop);
+        }
+        times.push(index * GAP);
+        pixels.push(frame.into_raw());
+    }
+    let length_ms = FRAMES * GAP;
+    let source = crate::model::StickerSource {
+        kind: if video {
+            crate::model::StickerSourceKind::Video
+        } else {
+            crate::model::StickerSourceKind::Animated
+        },
+        width: 1280,
+        height: 960,
+        transparent: false,
+        duration_ms: length_ms,
+        sound: video,
+        preview: Some(crate::model::StickerFrames::new(
+            width, height, times, pixels,
+        )),
+    };
+    let mut draft = crate::app::sticker_draft_of(sample_files(app).0, source, "🐸 🌅".into());
+    draft.trim = (3_200, 9_400);
+    draft.crop = crate::model::StickerCrop::centered(1280, 960).resized(820, 1280, 960);
+    draft.sound = Some(if video {
+        crate::app::sound_draft_of(&draft, None, length_ms)
+    } else {
+        crate::model::StickerSoundDraft {
+            file: Some(std::path::PathBuf::from("Boing.mp3")),
+            length_ms: 4_200,
+            start_ms: 300,
+            end_ms: 2_800,
+            follows_trim: false,
+        }
+    });
+    app.sticker_draft = Some(draft);
+    app.dialog = Some(Dialog::StickerMaker);
 }
 
 /// A Recent shelf of animated stickers, more frames than the animation cache
@@ -4211,17 +4274,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "sticker-maker" => {
                 let (photo, _) = sample_files(app);
                 let crop = crate::model::StickerCrop::centered(900, 1200).resized(620, 900, 1200);
-                app.sticker_draft = Some(crate::model::StickerDraft {
-                    source: photo,
-                    width: 900,
-                    height: 1200,
-                    transparent: false,
-                    crop: crop.moved(0, 130, 900, 1200),
-                    keep_transparent: false,
-                    emojis: "🌅 🌊".into(),
-                });
+                let mut draft = crate::model::StickerDraft::picture(photo, 900, 1200, false);
+                draft.crop = crop.moved(0, 130, 900, 1200);
+                draft.emojis = "🌅 🌊".into();
+                app.sticker_draft = Some(draft);
                 app.dialog = Some(Dialog::StickerMaker);
             }
+            // An animation in the creator, trimmed, with a sound file on it.
+            "sticker-maker-animated" => sticker_creator_sample(app, false),
+            // A video in the creator, keeping its own sound.
+            "sticker-maker-video" => sticker_creator_sample(app, true),
             "sticker-pack-message" | "sticker-pack-view" => {
                 shared_pack_sample(app, part == "sticker-pack-view")
             }

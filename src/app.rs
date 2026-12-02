@@ -522,6 +522,75 @@ fn composer_link(text: &str) -> Option<String> {
     crate::safety::first_link(text).filter(|url| crate::safety::preview_url(url).is_some())
 }
 
+/// Whether a file dropped on the sticker creator is a sound for it rather
+/// than its picture.
+fn is_sound_file(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "mp3" | "wav" | "ogg" | "opus" | "m4a" | "aac"
+            )
+        })
+}
+
+fn draft_source(draft: &Option<crate::model::StickerDraft>) -> PathBuf {
+    draft
+        .as_ref()
+        .map(|draft| draft.source.clone())
+        .unwrap_or_default()
+}
+
+/// What the audio player calls the sticker creator's sound preview.
+pub const STICKER_PREVIEW_KEY: &str = "sticker-maker#sound";
+
+/// The creator's draft for a freshly read source: centered, keeping
+/// see-through pixels, the first ten seconds of anything that moves, and a
+/// video's own sound on when it has one.
+pub fn sticker_draft_of(
+    path: PathBuf,
+    source: crate::model::StickerSource,
+    emojis: String,
+) -> crate::model::StickerDraft {
+    let mut draft =
+        crate::model::StickerDraft::picture(path, source.width, source.height, source.transparent);
+    draft.emojis = emojis;
+    draft.kind = source.kind;
+    draft.length_ms = source.duration_ms;
+    draft.trim = (0, source.duration_ms.min(crate::model::STICKER_CLIP_MS));
+    draft.video_sound = source.sound;
+    draft.frames = source.preview;
+    if source.sound {
+        draft.sound = Some(sound_draft_of(&draft, None, source.duration_ms));
+    }
+    draft
+}
+
+/// A sound for the draft: a file starts at its beginning, a video's track
+/// on the picture's trim, both at most ten seconds.
+pub fn sound_draft_of(
+    draft: &crate::model::StickerDraft,
+    file: Option<PathBuf>,
+    length_ms: u32,
+) -> crate::model::StickerSoundDraft {
+    let length_ms = length_ms.max(1);
+    let (start_ms, end_ms) = match (&file, draft.kind.moves()) {
+        (None, true) => (
+            draft.trim.0.min(length_ms.saturating_sub(1)),
+            draft.trim.1.min(length_ms),
+        ),
+        _ => (0, length_ms.min(crate::model::STICKER_CLIP_MS)),
+    };
+    crate::model::StickerSoundDraft {
+        follows_trim: file.is_none(),
+        file,
+        length_ms,
+        start_ms,
+        end_ms: end_ms.max(start_ms + 1),
+    }
+}
+
 pub struct App {
     pub dirs: AppDirs,
     pub settings: Settings,
@@ -810,6 +879,12 @@ pub struct App {
     pub sticker_pack_name: String,
     /// The picture being made into a sticker.
     pub sticker_draft: Option<crate::model::StickerDraft>,
+    /// The creator's preview starts over from its trim on the next frame:
+    /// a new source, or its sound starting.
+    pub sticker_clock_reset: bool,
+    /// The creator's sound preview while it loops with the picture: it
+    /// starts over each time it ends, until stopped.
+    sticker_preview_sound: Option<PathBuf>,
     /// The staged picture being cropped, while the cropper is open.
     pub picture_edit: Option<crate::model::PictureEdit>,
     /// The staged picture whose size was asked for, and whose cropper that
@@ -1734,6 +1809,8 @@ impl App {
             sticker_preview: None,
             sticker_preview_pending: false,
             sticker_draft: None,
+            sticker_clock_reset: false,
+            sticker_preview_sound: None,
             picture_edit: None,
             picture_inspecting: None,
             picture_applying: Default::default(),
@@ -4831,24 +4908,73 @@ impl App {
             Event::ClipboardImage(result) => {
                 self.handle_clipboard_image(result, write_clipboard_image);
             }
-            Event::StickerPicture {
-                path,
-                width,
-                height,
-                transparent,
-            } => {
-                self.sticker_draft = Some(crate::model::StickerDraft {
-                    source: path,
-                    width,
-                    height,
-                    transparent,
-                    crop: crate::model::StickerCrop::centered(width, height),
-                    keep_transparent: transparent,
-                    emojis: String::new(),
-                });
+            Event::StickerPicture { path, source } => {
+                // A file changed inside the creator keeps the emojis typed.
+                let emojis = self
+                    .sticker_draft
+                    .as_ref()
+                    .map(|draft| draft.emojis.clone())
+                    .unwrap_or_default();
+                self.stop_sticker_preview_sound();
+                self.sticker_draft = Some(sticker_draft_of(path, source, emojis));
+                self.sticker_clock_reset = true;
                 if live {
                     self.picker = None;
                     self.dialog = Some(Dialog::StickerMaker);
+                }
+            }
+            Event::StickerSoundLoaded { file, result } => {
+                if let Some(draft) = self.sticker_draft.as_mut() {
+                    draft.sound_loading = false;
+                    match result {
+                        Ok(length_ms) => {
+                            draft.sound = Some(sound_draft_of(draft, file, length_ms));
+                        }
+                        // A video's own track that does not read is left off.
+                        Err(_) if file.is_none() => draft.sound = None,
+                        Err(_) => {}
+                    }
+                }
+            }
+            Event::StickerSoundPreview(result) => {
+                let waiting = self
+                    .sticker_draft
+                    .as_mut()
+                    .is_some_and(|draft| std::mem::take(&mut draft.preview_waiting));
+                match result {
+                    Ok(path) if waiting && self.dialog == Some(Dialog::StickerMaker) => {
+                        self.video.stop();
+                        self.voice_wanted = None;
+                        self.voice_chat = None;
+                        self.player.stop();
+                        self.player.set_speed(1.0);
+                        match self.player.toggle(STICKER_PREVIEW_KEY, &path) {
+                            // The picture starts over with the sound.
+                            Ok(()) => {
+                                self.sticker_clock_reset = true;
+                                self.sticker_preview_sound = Some(path);
+                            }
+                            Err(error) => self.toast_error(error),
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => self.toast_error(error),
+                }
+            }
+            Event::StickerMade { error } => {
+                let making = self
+                    .sticker_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.making);
+                if making {
+                    if error.is_none() {
+                        self.sticker_draft = None;
+                        if self.dialog == Some(Dialog::StickerMaker) {
+                            self.dialog = None;
+                        }
+                    } else if let Some(draft) = self.sticker_draft.as_mut() {
+                        draft.making = false;
+                    }
                 }
             }
             Event::PictureInspected { target, result } => {
@@ -5843,6 +5969,41 @@ impl App {
             chat: chat.to_owned(),
             text: text.to_owned(),
         });
+    }
+
+    /// Plays the creator's sound preview again from its start, with the
+    /// picture, while the creator is open and nobody stopped it.
+    fn loop_sticker_preview_sound(&mut self) {
+        let open = self.dialog == Some(Dialog::StickerMaker)
+            && self
+                .sticker_draft
+                .as_ref()
+                .is_some_and(|draft| draft.sound.is_some() && !draft.making);
+        let Some(path) = self.sticker_preview_sound.clone().filter(|_| open) else {
+            self.sticker_preview_sound = None;
+            return;
+        };
+        match self.player.toggle(STICKER_PREVIEW_KEY, &path) {
+            Ok(()) => self.sticker_clock_reset = true,
+            Err(error) => {
+                self.sticker_preview_sound = None;
+                self.toast_error(error);
+            }
+        }
+    }
+
+    /// Stops the sticker creator's sound preview, if it plays.
+    fn stop_sticker_preview_sound(&mut self) {
+        self.sticker_preview_sound = None;
+        if let Some(draft) = self.sticker_draft.as_mut() {
+            draft.preview_waiting = false;
+        }
+        if matches!(
+            self.player.status(STICKER_PREVIEW_KEY).state,
+            crate::audio::State::Playing | crate::audio::State::Loading
+        ) {
+            self.player.stop();
+        }
     }
 
     fn sticker_sound_mut(&mut self, chat: &str, id: &str) -> Option<&mut crate::model::Media> {
@@ -9290,23 +9451,109 @@ impl App {
                         .send(Command::ViewStickerPack { chat, message });
                 }
             }
+            Action::DropOnSticker(path) => {
+                if !is_sound_file(&path) {
+                    self.backend.send(Command::OpenStickerSource { path });
+                } else if self.sticker_draft.is_some() {
+                    self.stop_sticker_preview_sound();
+                    let video = draft_source(&self.sticker_draft);
+                    if let Some(draft) = self.sticker_draft.as_mut() {
+                        draft.sound_loading = true;
+                    }
+                    self.backend.send(Command::LoadStickerSound {
+                        file: Some(path),
+                        video,
+                    });
+                }
+            }
             Action::PickStickerPicture => {
                 self.backend.send(Command::PickStickerPicture);
             }
             Action::MakeSticker { send } => {
-                if let Some(draft) = self.sticker_draft.take() {
-                    let chat = if send { self.open_chat.clone() } else { None };
-                    let quoting = chat.as_ref().and(self.reply_to.clone());
-                    self.backend.send(Command::MakeSticker {
-                        source: draft.source,
+                // The creator stays open with a spinner while the sticker
+                // encodes, and closes once it is made.
+                let chat = if send { self.open_chat.clone() } else { None };
+                let quoting = chat.as_ref().and(self.reply_to.clone());
+                if let Some(draft) = self.sticker_draft.as_mut()
+                    && !draft.making
+                {
+                    draft.making = true;
+                    let command = Command::MakeSticker {
+                        source: draft.source.clone(),
                         crop: draft.crop,
                         transparent: draft.transparent && draft.keep_transparent,
                         emojis: crate::sticker_meta::clean_emojis(&draft.emojis),
+                        kind: draft.kind,
+                        trim: draft.trim,
+                        sound: draft
+                            .sound
+                            .as_ref()
+                            .map(|sound| (sound.file.clone(), sound.start_ms, sound.end_ms)),
                         chat,
                         quoting,
+                    };
+                    self.backend.send(command);
+                    self.stop_sticker_preview_sound();
+                }
+            }
+            Action::PickStickerSound => {
+                if let Some(draft) = &self.sticker_draft {
+                    self.backend.send(Command::PickStickerSound {
+                        video: draft.source.clone(),
                     });
                 }
-                self.dialog = None;
+            }
+            Action::SetStickerVideoSound(on) => {
+                self.stop_sticker_preview_sound();
+                if let Some(draft) = self.sticker_draft.as_mut() {
+                    if on {
+                        // The track's own length arrives once it is read;
+                        // until then it follows the picture.
+                        draft.sound = Some(sound_draft_of(draft, None, draft.length_ms));
+                        draft.sound_loading = true;
+                        let video = draft.source.clone();
+                        self.backend
+                            .send(Command::LoadStickerSound { file: None, video });
+                    } else if draft
+                        .sound
+                        .as_ref()
+                        .is_some_and(|sound| sound.file.is_none())
+                    {
+                        draft.sound = None;
+                    }
+                }
+            }
+            Action::RemoveStickerSound => {
+                self.stop_sticker_preview_sound();
+                if let Some(draft) = self.sticker_draft.as_mut() {
+                    draft.sound = None;
+                }
+            }
+            Action::StopStickerSoundPreview => self.stop_sticker_preview_sound(),
+            Action::ToggleStickerSoundPreview => {
+                let playing = matches!(
+                    self.player.status(STICKER_PREVIEW_KEY).state,
+                    crate::audio::State::Playing | crate::audio::State::Loading
+                );
+                if playing {
+                    self.sticker_preview_sound = None;
+                    self.player.stop();
+                } else if let Some(draft) = self.sticker_draft.as_mut()
+                    && let Some(sound) = &draft.sound
+                {
+                    if draft.preview_waiting {
+                        draft.preview_waiting = false;
+                    } else {
+                        let command = Command::PreviewStickerSound {
+                            file: sound.file.clone(),
+                            video: draft.source.clone(),
+                            start_ms: sound.start_ms,
+                            end_ms: sound.end_ms,
+                        };
+                        draft.preview_waiting = true;
+                        self.backend.send(command);
+                    }
+                }
             }
             Action::AddStickerPack => {
                 if let Some((pack, _)) = &self.sticker_preview {
@@ -9580,6 +9827,9 @@ impl App {
                 self.dialog = Some(dialog);
             }
             Action::CloseDialog => {
+                if self.dialog == Some(Dialog::StickerMaker) {
+                    self.stop_sticker_preview_sound();
+                }
                 if matches!(self.dialog, Some(Dialog::ExportChat { .. }))
                     && self.chat_export.is_some()
                 {
@@ -11497,10 +11747,15 @@ impl App {
     /// Polls audio state and schedules repaints while it changes.
     fn tick_audio(&mut self, ctx: &egui::Context) {
         if let Err(error) = self.player.poll() {
+            self.sticker_preview_sound = None;
             self.toast_error(error);
         }
         if let Some(finished) = self.player.take_finished() {
-            self.continue_voice(&finished);
+            if finished == STICKER_PREVIEW_KEY {
+                self.loop_sticker_preview_sound();
+            } else {
+                self.continue_voice(&finished);
+            }
         }
         if let Some(error) = self.recording.as_ref().and_then(Recorder::failure) {
             self.recording = None;
@@ -12227,13 +12482,22 @@ impl App {
             let hovering = !input.raw.hovered_files.is_empty();
             (dropped, hovering)
         });
-        self.dropping = hovering && self.open_chat.is_some();
+        // A file dropped on the sticker creator becomes its picture or its
+        // sound, never an attachment.
+        let creating = self.dialog == Some(Dialog::StickerMaker);
+        self.dropping = hovering && self.open_chat.is_some() && !creating;
         let frame = ctx.cumulative_frame_nr();
         let drop_id = egui::Id::new("dropped-files-input-frame");
         let already_staged = ctx.data(|data| data.get_temp::<u64>(drop_id) == Some(frame));
         if !dropped.is_empty() && !already_staged {
             ctx.data_mut(|data| data.insert_temp(drop_id, frame));
-            self.stage_clipboard(ctx, ClipboardPaste::Files(dropped));
+            if creating {
+                if let Some(path) = dropped.into_iter().next() {
+                    self.actions.push(Action::DropOnSticker(path));
+                }
+            } else {
+                self.stage_clipboard(ctx, ClipboardPaste::Files(dropped));
+            }
         }
         // A text paste reads the clipboard too, and finding no file or
         // picture there is then nothing to report.
@@ -14637,9 +14901,15 @@ mod tests {
         events
             .send(Event::StickerPicture {
                 path: PathBuf::from("synthetic-sticker.png"),
-                width: 32,
-                height: 32,
-                transparent: false,
+                source: crate::model::StickerSource {
+                    kind: crate::model::StickerSourceKind::Still,
+                    width: 32,
+                    height: 32,
+                    transparent: false,
+                    duration_ms: 0,
+                    sound: false,
+                    preview: None,
+                },
             })
             .unwrap();
         app.handle_events();
@@ -14647,6 +14917,71 @@ mod tests {
         app.apply_actions(&ctx);
         assert_eq!(app.dialog, Some(Dialog::StickerMaker));
         assert_eq!(app.open_chat.as_deref(), Some("15550000001@s.whatsapp.net"));
+    }
+
+    /// The creator's sound preview asks the backend for the trimmed sound,
+    /// plays what comes back with the picture starting over, keeps it to
+    /// loop, and a moved trim or a stop lets it go.
+    #[test]
+    fn the_sticker_sound_preview_plays_loops_and_stops() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        let ctx = egui::Context::default();
+        events
+            .send(Event::StickerPicture {
+                path: PathBuf::from("synthetic-clip.mp4"),
+                source: crate::model::StickerSource {
+                    kind: crate::model::StickerSourceKind::Video,
+                    width: 32,
+                    height: 32,
+                    transparent: false,
+                    duration_ms: 4_000,
+                    sound: true,
+                    preview: None,
+                },
+            })
+            .unwrap();
+        app.handle_events();
+        assert_eq!(app.dialog, Some(Dialog::StickerMaker));
+        app.apply(Action::ToggleStickerSoundPreview, &ctx);
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::PreviewStickerSound {
+                    file: None,
+                    start_ms: 0,
+                    end_ms: 4_000,
+                    ..
+                }
+            )),
+            "{sent:?}"
+        );
+        assert!(app.sticker_draft.as_ref().unwrap().preview_waiting);
+        let dir = std::env::temp_dir().join(format!("zeus-sticker-preview-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("preview.ogg");
+        std::fs::write(&path, crate::voice::encode(&[0.1; 4_800]).unwrap()).unwrap();
+        app.sticker_clock_reset = false;
+        events
+            .send(Event::StickerSoundPreview(Ok(path.clone())))
+            .unwrap();
+        app.handle_events();
+        assert!(!app.sticker_draft.as_ref().unwrap().preview_waiting);
+        assert_eq!(app.sticker_preview_sound.as_deref(), Some(path.as_path()));
+        assert!(app.sticker_clock_reset);
+        assert_eq!(
+            app.player.status(STICKER_PREVIEW_KEY).state,
+            crate::audio::State::Loading
+        );
+        app.apply(Action::StopStickerSoundPreview, &ctx);
+        assert!(app.sticker_preview_sound.is_none());
+        assert_eq!(
+            app.player.status(STICKER_PREVIEW_KEY).state,
+            crate::audio::State::Idle
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Settings cancel number-entry lookups while shared-contact requests remain active.
@@ -22599,15 +22934,12 @@ mod tests {
                         Action::SendRecording
                     }
                     _ => {
-                        app.sticker_draft = Some(crate::model::StickerDraft {
-                            source: PathBuf::from("synthetic-sticker.png"),
-                            width: 1,
-                            height: 1,
-                            transparent: false,
-                            crop: crate::model::StickerCrop::centered(1, 1),
-                            keep_transparent: false,
-                            emojis: String::new(),
-                        });
+                        app.sticker_draft = Some(crate::model::StickerDraft::picture(
+                            PathBuf::from("synthetic-sticker.png"),
+                            1,
+                            1,
+                            false,
+                        ));
                         Action::MakeSticker { send: true }
                     }
                 };

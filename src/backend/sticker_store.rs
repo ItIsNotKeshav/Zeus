@@ -7,6 +7,10 @@
 //! the same picture filed from Saved, Recent or another pack is one member,
 //! and moving the profile keeps every pack intact. Deleting a local pack
 //! removes its copies only.
+//!
+//! A sound sticker keeps its sound beside its picture: `<hash>.ogg` next to
+//! `<hash>.webp`, an Opus track. Saving copies it along, removing deletes it,
+//! and everything that reads stickers keeps reading the WebP.
 
 use std::path::{Path, PathBuf};
 
@@ -169,6 +173,35 @@ pub fn set_member(pack: &Path, sticker: &Path, member: bool) -> Result<(), Strin
     write_manifest(pack, &manifest)
 }
 
+/// Where a sticker's sound is written: beside it, as `.ogg`.
+pub fn sound_path_for(sticker: &Path) -> PathBuf {
+    sticker.with_extension("ogg")
+}
+
+/// A sticker's sound, if it has one: the `.ogg` beside it, or the
+/// `-sound.ogg` a received sound sticker's track downloads to.
+pub fn sound_for(sticker: &Path) -> Option<PathBuf> {
+    let beside = sound_path_for(sticker);
+    if beside.is_file() {
+        return Some(beside);
+    }
+    let stem = sticker.file_stem()?.to_string_lossy();
+    let downloaded = sticker.with_file_name(format!("{stem}-sound.ogg"));
+    downloaded.is_file().then_some(downloaded)
+}
+
+/// Removes a saved sticker and its sound.
+pub fn remove(path: &Path) -> Result<(), String> {
+    std::fs::remove_file(path).map_err(|error| error.to_string())?;
+    let sound = sound_path_for(path);
+    if sound.exists()
+        && let Err(error) = std::fs::remove_file(&sound)
+    {
+        log::warn!("could not remove a sticker's sound: {error}");
+    }
+    Ok(())
+}
+
 /// Saved sticker files, newest first.
 pub fn saved(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -191,6 +224,13 @@ pub fn save(dir: &Path, path: &Path) -> Result<String, String> {
     std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     let hash = content_hash(&bytes);
     let target = dir.join(format!("{hash}.webp"));
+    // The sound goes first, so a listing never sees the sticker without it.
+    if let Some(sound) = sound_for(path) {
+        let beside = sound_path_for(&target);
+        if !beside.exists() {
+            std::fs::copy(&sound, &beside).map_err(|error| error.to_string())?;
+        }
+    }
     if !target.exists() {
         std::fs::write(&target, &bytes).map_err(|error| error.to_string())?;
     }
@@ -279,6 +319,43 @@ mod tests {
         create_local_pack(&packs_root, "Futebol", 30).expect("creates");
         assert_eq!(packs(&packs_root).len(), 3);
         assert!(create_local_pack(&packs_root, "   ", 40).is_err());
+    }
+
+    #[test]
+    fn a_sound_stickers_sound_is_saved_found_and_removed_with_it() {
+        let root = tempfile::tempdir().expect("temp");
+        let made = sticker(&root.path().join("made"), "abc.webp", b"picture");
+        std::fs::write(sound_path_for(&made), b"OggS sound").expect("writes");
+        let silent = sticker(&root.path().join("made"), "quiet.webp", b"quiet");
+        assert_eq!(sound_for(&made), Some(root.path().join("made/abc.ogg")));
+        assert_eq!(sound_for(&silent), None);
+
+        let saved_dir = root.path().join("saved");
+        let hash = save(&saved_dir, &made).expect("saves");
+        save(&saved_dir, &silent).expect("saves");
+        let kept = saved_dir.join(format!("{hash}.webp"));
+        assert_eq!(
+            std::fs::read(sound_for(&kept).expect("the sound came along")).expect("reads"),
+            b"OggS sound"
+        );
+        // A listing shows the stickers, not their sounds.
+        assert_eq!(saved(&saved_dir).len(), 2);
+
+        remove(&kept).expect("removes");
+        assert!(!kept.exists());
+        assert!(!sound_path_for(&kept).exists(), "its sound goes too");
+        assert_eq!(saved(&saved_dir).len(), 1);
+    }
+
+    #[test]
+    fn a_received_sound_stickers_downloaded_track_counts_as_its_sound() {
+        let root = tempfile::tempdir().expect("temp");
+        let cached = sticker(root.path(), "chat-msg.webp", b"picture");
+        std::fs::write(root.path().join("chat-msg-sound.ogg"), b"OggS").expect("writes");
+        assert_eq!(
+            sound_for(&cached),
+            Some(root.path().join("chat-msg-sound.ogg"))
+        );
     }
 
     #[test]
