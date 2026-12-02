@@ -101,7 +101,7 @@ impl Worker {
                     .map(|sent| {
                         let setting = sent
                             .message
-                            .get_base_message()
+                            .base_message()
                             .protocol_message
                             .as_option()
                             .and_then(|protocol| protocol.ephemeral_setting_timestamp);
