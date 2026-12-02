@@ -250,6 +250,7 @@ fn photo_messages(
                 Content::Sticker {
                     media: content,
                     animated: true,
+                    audio: None,
                 },
             ));
             sticker += 1;

@@ -182,6 +182,7 @@ pub fn respond_to(app: &mut App, search: bool) -> Vec<String> {
                     Content::Sticker {
                         media,
                         animated: false,
+                        audio: None,
                     },
                 );
                 row.quoted = quoting.and_then(|id| quote(app, &chat, id));

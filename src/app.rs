@@ -772,6 +772,9 @@ pub struct App {
     pdf_places: HashMap<PathBuf, (egui::Vec2, f32)>,
     /// The motion photo whose clip plays over it: its chat and message.
     pub motion_playing: Option<(ChatId, String)>,
+    /// The sound sticker clicked while its sound was still downloading: it
+    /// plays once the sound lands, unless clicked again first.
+    sticker_sound_wanted: Option<(ChatId, String)>,
     /// Sticker currently shown large.
     pub sticker_view: Option<crate::image_preview::StickerPreview>,
     /// Photos and playable videos of the open chat, oldest first, as the viewer
@@ -1695,6 +1698,7 @@ impl App {
             pdf_retired: None,
             pdf_places: HashMap::new(),
             motion_playing: None,
+            sticker_sound_wanted: None,
             sticker_view: None,
             viewer_media: Vec::new(),
             viewer_media_chat: None,
@@ -4211,6 +4215,10 @@ impl App {
                         } => Some(motion.state.clone()),
                         _ => None,
                     };
+                    let sound_state = existing
+                        .content
+                        .sticker_sound()
+                        .map(|sound| sound.state.clone());
                     let carousel_states = match &existing.content {
                         Content::Interactive {
                             card: Some(card), ..
@@ -4232,6 +4240,11 @@ impl App {
                     }
                     if let (Some(state), Some(media)) = (state, existing.content.media_mut()) {
                         media.state = state;
+                    }
+                    if let (Some(state), Some(sound)) =
+                        (sound_state, existing.content.sticker_sound_mut())
+                    {
+                        sound.state = state;
                     }
                     if let (
                         Some(state),
@@ -4476,6 +4489,11 @@ impl App {
                     }
                 }
             }
+            Event::StickerSound {
+                chat,
+                message,
+                result,
+            } => self.sticker_sound_arrived(chat, message, result),
             Event::Syncing(syncing) => {
                 if self.syncing && !syncing {
                     self.toast("History loaded");
@@ -5741,6 +5759,100 @@ impl App {
             chat: chat.to_owned(),
             text: text.to_owned(),
         });
+    }
+
+    fn sticker_sound_mut(&mut self, chat: &str, id: &str) -> Option<&mut crate::model::Media> {
+        self.conversations
+            .get_mut(chat)?
+            .message_mut(id)?
+            .content
+            .sticker_sound_mut()
+    }
+
+    /// Plays a sound sticker's sound, downloading it first, or stops it. A
+    /// click while it plays, or while it is still on its way, stops it.
+    fn toggle_sticker_sound(&mut self, chat: ChatId, message: String) {
+        let key = crate::model::sticker_sound_key(&message);
+        let wanted = (chat.clone(), message.clone());
+        if self.sticker_sound_wanted.as_ref() == Some(&wanted) {
+            self.sticker_sound_wanted = None;
+            return;
+        }
+        if matches!(
+            self.player.status(&key).state,
+            crate::audio::State::Playing | crate::audio::State::Loading
+        ) {
+            self.player.stop();
+            return;
+        }
+        let Some(sound) = self.sticker_sound_mut(&chat, &message) else {
+            return;
+        };
+        if let Some(path) = sound.path.clone().filter(|path| path.exists()) {
+            self.play_sticker_sound(&message, &path);
+            return;
+        }
+        sound.path = None;
+        let fetching = matches!(sound.state, MediaState::Downloading);
+        sound.state = MediaState::Downloading;
+        self.sticker_sound_wanted = Some(wanted);
+        if !fetching {
+            self.backend
+                .send(Command::DownloadStickerSound { chat, message });
+        }
+    }
+
+    /// Plays a sound sticker's track once, at normal speed, in place of any
+    /// voice message or video that was playing. It is never a voice message,
+    /// so its end does not carry on to the next one.
+    fn play_sticker_sound(&mut self, message: &str, path: &std::path::Path) {
+        self.video.stop();
+        self.voice_wanted = None;
+        self.voice_chat = None;
+        self.player.stop();
+        self.player.set_speed(1.0);
+        if let Err(error) = self
+            .player
+            .toggle(&crate::model::sticker_sound_key(message), path)
+        {
+            self.toast_error(error);
+        }
+    }
+
+    fn sticker_sound_arrived(
+        &mut self,
+        chat: ChatId,
+        message: String,
+        result: Result<PathBuf, String>,
+    ) {
+        let wanted = self
+            .sticker_sound_wanted
+            .as_ref()
+            .is_some_and(|(c, m)| *c == chat && *m == message);
+        if wanted {
+            self.sticker_sound_wanted = None;
+        }
+        let Some(sound) = self.sticker_sound_mut(&chat, &message) else {
+            return;
+        };
+        match result {
+            Ok(path) => {
+                sound.path = Some(path.clone());
+                sound.state = MediaState::Idle;
+                // Only the reader's click plays it, and only while its chat
+                // is still the one on screen.
+                if wanted && !self.events_hidden && self.open_chat.as_deref() == Some(chat.as_str())
+                {
+                    self.play_sticker_sound(&message, &path);
+                }
+            }
+            Err(error) => {
+                sound.state = MediaState::Failed(error.clone());
+                if wanted {
+                    self.toast_error(error);
+                }
+            }
+        }
     }
 
     fn motion_mut(&mut self, chat: &str, id: &str) -> Option<&mut crate::model::Motion> {
@@ -7925,6 +8037,9 @@ impl App {
                 {
                     self.actions.push(Action::DownloadMotion { chat, message });
                 }
+            }
+            Action::ToggleStickerSound { chat, message } => {
+                self.toggle_sticker_sound(chat, message);
             }
             Action::DownloadMotion { chat, message } => {
                 let Some(motion) = self.motion_mut(&chat, &message) else {
@@ -17242,6 +17357,7 @@ mod tests {
         sticker.content = Content::Sticker {
             media: media(Some(paths[3].clone())),
             animated: false,
+            audio: None,
         };
         rows.push(sticker);
         let mut pending = message("chat", "pending", 7);

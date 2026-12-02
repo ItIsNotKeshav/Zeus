@@ -797,6 +797,7 @@ pub fn populate(app: &mut App) {
                         Some(256),
                     ),
                     animated: true,
+                    audio: None,
                 },
             );
             if let Content::Sticker { media, .. } = &mut row.content {
