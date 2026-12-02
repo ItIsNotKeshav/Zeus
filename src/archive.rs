@@ -2487,6 +2487,7 @@ impl Archive {
                        AND (json_extract(content, '$.media.path') = ?3
                             OR json_extract(content, '$.card.image.path') = ?3
                             OR json_extract(content, '$.motion.path') = ?3
+                            OR json_extract(content, '$.audio.path') = ?3
                             OR EXISTS (SELECT 1 FROM json_each(content, '$.card.carousel') c
                                        WHERE json_extract(c.value, '$.image.path') = ?3)))",
             )?
@@ -4907,6 +4908,44 @@ pub(crate) mod tests {
         assert!(archive.files_only_in(&here, "original").unwrap().is_empty());
         assert!(archive.file_in_use(Path::new("shared.jpg")).unwrap());
         assert!(!archive.file_in_use(Path::new("own.jpg")).unwrap());
+    }
+
+    /// A forward of a sound sticker points at the same downloaded sound, so
+    /// deleting or revoking the original keeps the shared track.
+    #[test]
+    fn a_forwarded_sound_stickers_track_is_kept_for_the_forward() {
+        let archive = Archive::in_memory().expect("archive");
+        let chat = "peer@s.whatsapp.net";
+        archive.ensure_chat(chat, "Somebody").expect("chat");
+        let media = |mime: &str| crate::model::Media {
+            mime: mime.into(),
+            size: 1,
+            width: None,
+            height: None,
+            album: None,
+            path: None,
+            state: crate::model::MediaState::Idle,
+        };
+        for id in ["original", "forward"] {
+            let mut row = message(chat, id, 100, false);
+            row.content = Content::Sticker {
+                media: media("image/webp"),
+                animated: false,
+                audio: Some(media("audio/ogg")),
+            };
+            archive.insert_message(&row, None).expect("insert");
+            archive
+                .put_sticker_sound_path(chat, id, Some(Path::new("shared.ogg")))
+                .expect("sound path");
+        }
+        let here = [chat.to_owned()];
+        assert!(archive.files_only_in(&here, "original").unwrap().is_empty());
+        archive.delete_message(chat, "forward").expect("delete");
+        assert_eq!(
+            archive.files_only_in(&here, "original").unwrap(),
+            vec![PathBuf::from("shared.ogg")]
+        );
+        assert!(archive.file_in_use(Path::new("shared.ogg")).unwrap());
     }
 
     /// Every table keyed by chat besides `chats` itself.

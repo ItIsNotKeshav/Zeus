@@ -9261,10 +9261,16 @@ impl Worker {
                 self.download_sticker_sound(chat, message)
             }
             Command::StickerSoundDownloaded { chat, id, result } => {
-                if let Ok(path) = &result
-                    && let Err(error) = self.archive.put_sticker_sound_path(&chat, &id, Some(path))
-                {
-                    log::warn!("could not store a sound sticker's path: {error}");
+                if let Ok(path) = &result {
+                    let saved = self
+                        .archive
+                        .message(&chat, &id)
+                        .map(|row| row.is_some_and(|row| row.content.sticker_sound().is_some()));
+                    if let Err(error) = self.archive.put_sticker_sound_path(&chat, &id, Some(path))
+                    {
+                        log::warn!("could not store a sound sticker's path: {error}");
+                    }
+                    self.record_download(path, saved);
                 }
                 self.emit(Event::StickerSound {
                     chat,
@@ -26904,6 +26910,44 @@ mod lottie_sticker_tests {
         assert_eq!(
             worker.archive.sticker_sound_paths().unwrap(),
             vec![(chat.to_owned(), "sound".to_owned(), path)]
+        );
+    }
+
+    /// A sound that finishes downloading after its sticker was deleted
+    /// leaves the media cache; one whose sticker is still there stays.
+    #[tokio::test]
+    async fn a_sound_downloaded_after_its_sticker_went_leaves_the_cache() {
+        let (mut worker, _events, _inbox, _wa) = super::receipt_tests::worker();
+        let chat = "sound-fixture@s.whatsapp.net";
+        worker.archive.ensure_chat(chat, "Fixture").unwrap();
+        let cache = worker.dirs.media_cache_dir();
+        std::fs::create_dir_all(&cache).unwrap();
+        for id in ["kept", "gone"] {
+            let mut row = crate::archive::tests::message(chat, id, 100, false);
+            row.content = classify(&sound_sticker()).expect("a sound sticker");
+            worker.archive.insert_message(&row, None).unwrap();
+        }
+        worker.archive.delete_message(chat, "gone").unwrap();
+        for id in ["kept", "gone"] {
+            let path = cache.join(format!("{id}-sound.ogg"));
+            std::fs::write(&path, b"ogg").unwrap();
+            worker
+                .handle_command(Command::StickerSoundDownloaded {
+                    chat: chat.into(),
+                    id: id.into(),
+                    result: Ok(path),
+                })
+                .await;
+        }
+        assert!(cache.join("kept-sound.ogg").exists());
+        assert!(!cache.join("gone-sound.ogg").exists());
+        assert_eq!(
+            worker.archive.sticker_sound_paths().unwrap(),
+            vec![(
+                chat.to_owned(),
+                "kept".to_owned(),
+                cache.join("kept-sound.ogg")
+            )]
         );
     }
 
