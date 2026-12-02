@@ -15519,7 +15519,8 @@ mod tests {
             expected
         );
         let seen = raw_rowids(&worker.archive);
-        assert_eq!(seen.len(), total + 1);
+        // The revoked m0001 keeps no original protobuf (#1180).
+        assert_eq!(seen.len(), total);
         assert_eq!(
             worker.archive.meta("derived").unwrap().as_deref(),
             Some("4")
