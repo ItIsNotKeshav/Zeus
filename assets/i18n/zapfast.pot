@@ -3605,3 +3605,9 @@ msgstr ""
 #: src/group_admin.rs
 msgid "The new members were added, but the recent messages could not be shared."
 msgstr ""
+
+msgid "Play sound"
+msgstr ""
+
+msgid "Stop sound"
+msgstr ""

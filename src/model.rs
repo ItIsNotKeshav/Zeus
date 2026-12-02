@@ -937,6 +937,10 @@ pub enum Content {
     Sticker {
         media: Media,
         animated: bool,
+        /// A sound sticker's audio track, which plays only when clicked.
+        /// Stickers archived before sound stickers were known have none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio: Option<Media>,
     },
     /// A WhatsApp sticker pack shared in a chat. Its stickers download when
     /// someone opens it.
@@ -1641,6 +1645,17 @@ impl Content {
             new.path = old.path.clone();
         }
         if let (
+            Self::Sticker {
+                audio: Some(new), ..
+            },
+            Self::Sticker {
+                audio: Some(old), ..
+            },
+        ) = (&mut *self, old)
+        {
+            new.path = old.path.clone();
+        }
+        if let (
             Self::Image { motion: new, .. },
             Self::Image {
                 motion: Some(old), ..
@@ -1690,6 +1705,9 @@ impl Content {
                 motion: Some(motion),
                 ..
             } => forget(&mut motion.path, &mut motion.state),
+            Self::Sticker {
+                audio: Some(audio), ..
+            } => forget(&mut audio.path, &mut audio.state),
             Self::Interactive {
                 card: Some(card), ..
             } => {
@@ -1700,6 +1718,21 @@ impl Content {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A sound sticker's audio track.
+    pub fn sticker_sound(&self) -> Option<&Media> {
+        match self {
+            Self::Sticker { audio, .. } => audio.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub fn sticker_sound_mut(&mut self) -> Option<&mut Media> {
+        match self {
+            Self::Sticker { audio, .. } => audio.as_mut(),
+            _ => None,
         }
     }
 
@@ -1888,6 +1921,13 @@ impl Media {
     pub fn is_within_download_limit(&self) -> bool {
         self.size <= ATTACHMENT_DOWNLOAD_LIMIT
     }
+}
+
+/// What the audio player calls a sound sticker's track, kept apart from the
+/// message id so the end of the sound never carries on to the next voice
+/// message.
+pub fn sticker_sound_key(message: &str) -> String {
+    format!("{message}#sound")
 }
 
 /// A motion photo's clip. Its download keys stay in the archive.
@@ -3128,6 +3168,11 @@ pub enum Action {
     /// Plays a motion photo's clip over its photo, downloading it first, or
     /// goes back to the photo.
     ToggleMotion {
+        chat: ChatId,
+        message: String,
+    },
+    /// Plays a sound sticker's sound, downloading it first, or stops it.
+    ToggleStickerSound {
         chat: ChatId,
         message: String,
     },
@@ -4397,6 +4442,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_sound_stickers_sound_keeps_and_forgets_its_file() {
+        let sound = |path: Option<&str>| Media {
+            mime: "audio/ogg".into(),
+            size: 1,
+            width: None,
+            height: None,
+            album: None,
+            path: path.map(PathBuf::from),
+            state: MediaState::Idle,
+        };
+        let sticker = |path: Option<&str>| Content::Sticker {
+            media: sound(None),
+            animated: false,
+            audio: Some(sound(path)),
+        };
+        // Derived again from the protocol message, it keeps the file.
+        let mut fresh = sticker(None);
+        fresh.keep_local_paths(&sticker(Some("/cache/s.ogg")));
+        assert_eq!(
+            fresh
+                .sticker_sound()
+                .and_then(|sound| sound.path.as_deref()),
+            Some(Path::new("/cache/s.ogg"))
+        );
+        // A cleared cache forgets it, so it downloads again.
+        fresh.forget_files_in(Path::new("/cache"));
+        assert_eq!(
+            fresh.sticker_sound().and_then(|sound| sound.path.clone()),
+            None
+        );
+        assert_ne!(sticker_sound_key("m"), "m");
+    }
+
+    #[test]
     fn list_filters_survive_their_stored_form() {
         for chip in ChatFilter::EVERY {
             let key = ListFilter::key(chip, None);
@@ -4898,6 +4977,7 @@ mod tests {
                 Content::Sticker {
                     media: media(),
                     animated: false,
+                    audio: None,
                 },
             ),
             row(
