@@ -430,9 +430,10 @@ pub fn separator_stamp(locale: Locale, unix_seconds: i64) -> String {
         .map(|span| span.get_days())
         .unwrap_or(i32::MAX);
     let day = match days {
-        ..=0 => crate::i18n::gettext(locale, "Today").into_owned(),
+        0 => crate::i18n::gettext(locale, "Today").into_owned(),
         1 => crate::i18n::gettext(locale, "Yesterday").into_owned(),
         2..=6 => weekday_name(locale, date.weekday()),
+        // A later day (a phone's clock set ahead) says its date, not "Today".
         _ if date.year() == today.year() => day_and_month(locale, date),
         _ => short_date(locale, date),
     };
@@ -1481,6 +1482,10 @@ mod tests {
         assert_eq!(
             separator_stamp(Locale::English, hours(24 * 365)),
             "2 Dec 2025 3:00 PM"
+        );
+        assert_eq!(
+            separator_stamp(Locale::English, hours(-24)),
+            "3 Dec 3:00 PM"
         );
     }
 
