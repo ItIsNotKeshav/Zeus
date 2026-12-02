@@ -606,7 +606,11 @@ impl Archive {
         )?;
         favorites::adopt_local_marks(&connection)?;
         Self::prune_receipts(&connection)?;
-        Ok(Self { connection })
+        let archive = Self { connection };
+        // A bulk chunk the app closed during left the index paused; the
+        // batches pick up what it filed.
+        archive.resume_search_index()?;
+        Ok(archive)
     }
 
     /// Creates a chat or replaces a phone-number title with a better name.
