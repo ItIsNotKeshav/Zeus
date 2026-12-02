@@ -11007,9 +11007,11 @@ fn sticker_sound_badge(
         _ => None,
     };
     const SIDE: f32 = 26.0;
+    // Tucked into the corner, a little past the art, so it covers as
+    // little of the sticker as it can.
     let center = pos2(
-        sticker.right() - SIDE / 2.0 - 4.0,
-        sticker.bottom() - SIDE / 2.0 - 4.0,
+        sticker.right() - SIDE / 2.0 + 2.0,
+        sticker.bottom() - SIDE / 2.0 + 2.0,
     );
     let hit = Rect::from_center_size(center, Vec2::splat(SIDE));
     let response = ui
@@ -11031,13 +11033,21 @@ fn sticker_sound_badge(
         theme::MOTION_QUICK,
     );
     let radius = SIDE / 2.0 * (0.8 + 0.2 * shown) * (1.0 + 0.08 * hover);
-    let rest = Color32::from_black_alpha((110.0 + 40.0 * hover) as u8);
+    let rest = Color32::from_black_alpha((150.0 + 40.0 * hover) as u8);
     let fill = rest
-        .lerp_to_gamma(view.palette.accent, lit)
+        .lerp_to_gamma(view.palette.accent_fill, lit)
         .gamma_multiply(shown);
     let painter = ui.painter();
-    painter.circle_filled(center, radius, fill);
-    let ink = Color32::WHITE.gamma_multiply(shown);
+    // A hairline keeps the dark disc apart from a dark chat background.
+    painter.circle(
+        center,
+        radius,
+        fill,
+        egui::Stroke::new(1.0, Color32::from_white_alpha(60).gamma_multiply(shown)),
+    );
+    let ink = Color32::WHITE
+        .lerp_to_gamma(view.palette.on_accent, lit)
+        .gamma_multiply(shown);
     let glyph = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
     if loading {
         theme::paint_spinner(ui, glyph, 14.0, ink);
@@ -11070,7 +11080,7 @@ fn sticker_sound_badge(
             .collect();
         ui.painter().add(egui::Shape::line(
             points,
-            egui::Stroke::new(2.0, view.palette.accent.gamma_multiply(lit)),
+            egui::Stroke::new(2.0, view.palette.accent_fill.gamma_multiply(lit)),
         ));
     }
     let tooltip = match failed {

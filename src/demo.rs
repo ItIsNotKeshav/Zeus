@@ -1386,6 +1386,42 @@ fn short_chat_sample(app: &mut App) {
     app.scroll_to_bottom = true;
 }
 
+/// Ada's sticker as a sound sticker, at the end of a short chat. `None`
+/// shows it as the unsupported message it was before sound stickers.
+fn sound_sticker_sample(app: &mut App, sound: Option<crate::model::MediaState>) {
+    let id = SAMPLES[0].id;
+    let conversation = app.conversations.get_mut(id).unwrap();
+    let Some(at) = conversation
+        .messages
+        .iter()
+        .position(|message| message.id == "ada-sticker")
+    else {
+        return;
+    };
+    conversation.messages.truncate(at + 1);
+    let keep = conversation.messages.len().saturating_sub(3);
+    conversation.messages.drain(..keep);
+    conversation.complete = true;
+    let sticker = conversation.messages.last_mut().unwrap();
+    match sound {
+        Some(state) => {
+            if let Content::Sticker { audio, .. } = &mut sticker.content {
+                let mut track = media("audio/ogg; codecs=opus", 9_000, None, None);
+                track.state = state;
+                *audio = Some(track);
+            }
+        }
+        None => {
+            sticker.content = Content::Unsupported {
+                what: "message".into(),
+            }
+        }
+    }
+    app.open_chat = Some(id.into());
+    app.typing.clear();
+    app.scroll_to_bottom = true;
+}
+
 fn interactive_actions_sample(app: &mut App) {
     use crate::model::{InteractiveAction, InteractiveButton, InteractiveCard, InteractiveOption};
     interactive_sample(app, false);
@@ -2173,6 +2209,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "chat" | "" => {}
             "phone-menu" => phone_menu_sample(app),
             "short-chat" => short_chat_sample(app),
+            "sound-sticker" => sound_sticker_sample(app, Some(crate::model::MediaState::Idle)),
+            "sound-sticker-loading" => {
+                sound_sticker_sample(app, Some(crate::model::MediaState::Downloading))
+            }
+            // How a sound sticker showed before Zeus knew them.
+            "sound-sticker-unsupported" => sound_sticker_sample(app, None),
             "chat-menu" => app.open_chat_menu = Some(app.chats[0].id.clone()),
             // The message picked up and carried to where `--demo-hover` rests.
             part if part.starts_with("carry=") => {
