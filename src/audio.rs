@@ -589,7 +589,7 @@ fn clip_length(samples: usize) -> Duration {
 
 /// Decodes a file to mono 48 kHz samples. OGG/Opus uses `voice`; other
 /// supported formats use rodio.
-fn decode_file(path: &Path) -> Result<Vec<f32>, String> {
+pub(crate) fn decode_file(path: &Path) -> Result<Vec<f32>, String> {
     let bytes =
         std::fs::read(path).map_err(|error| format!("Could not read the audio: {error}"))?;
     if bytes.starts_with(b"OggS")

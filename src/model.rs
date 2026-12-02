@@ -2583,7 +2583,129 @@ pub struct PictureOrigin {
     pub marks: Vec<PictureMark>,
 }
 
-/// A picture on its way to becoming a sticker.
+/// The longest an animated sticker or a sticker's sound may last, in
+/// milliseconds: WhatsApp's own limit.
+pub const STICKER_CLIP_MS: u32 = 10_000;
+
+/// What a sticker is made from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum StickerSourceKind {
+    /// A picture: PNG, JPEG or a still WebP.
+    #[default]
+    Still,
+    /// An animation: GIF, animated WebP or APNG.
+    Animated,
+    /// An H.264 MP4 video.
+    Video,
+}
+
+impl StickerSourceKind {
+    /// Whether the sticker made from it moves.
+    pub fn moves(self) -> bool {
+        self != Self::Still
+    }
+}
+
+/// Small frames of an animation or video for the sticker creator's
+/// preview, with when each starts. The pixels are handed over once, when the
+/// creator turns them into textures; copies share them.
+#[derive(Clone)]
+pub struct StickerFrames(std::sync::Arc<FramesInner>);
+
+struct FramesInner {
+    width: u32,
+    height: u32,
+    times: Vec<u32>,
+    pixels: std::sync::Mutex<Vec<Vec<u8>>>,
+}
+
+impl StickerFrames {
+    /// Frames of `width` by `height` RGBA pixels, starting at `times`
+    /// milliseconds.
+    pub fn new(width: u32, height: u32, times: Vec<u32>, pixels: Vec<Vec<u8>>) -> Self {
+        Self(std::sync::Arc::new(FramesInner {
+            width,
+            height,
+            times,
+            pixels: std::sync::Mutex::new(pixels),
+        }))
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.0.width, self.0.height)
+    }
+
+    /// When each frame starts, in milliseconds.
+    pub fn times(&self) -> &[u32] {
+        &self.0.times
+    }
+
+    /// Takes the pixels, once; later calls get none.
+    pub fn take_pixels(&self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut *self.0.pixels.lock().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// Which frame shows at `at` milliseconds.
+    pub fn frame_at(&self, at: u32) -> usize {
+        self.0
+            .times
+            .partition_point(|&start| start <= at)
+            .saturating_sub(1)
+    }
+
+    /// A key that is the same for copies of these frames only.
+    pub fn key(&self) -> usize {
+        std::sync::Arc::as_ptr(&self.0) as usize
+    }
+}
+
+impl PartialEq for StickerFrames {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl std::fmt::Debug for StickerFrames {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("StickerFrames")
+            .field("width", &self.0.width)
+            .field("height", &self.0.height)
+            .field("frames", &self.0.times.len())
+            .finish()
+    }
+}
+
+/// A file read for the sticker creator: what kind of source it is, its size,
+/// whether it has see-through pixels, how long it lasts, whether it has a
+/// sound track, and small frames for the preview of one that moves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StickerSource {
+    pub kind: StickerSourceKind,
+    pub width: u32,
+    pub height: u32,
+    pub transparent: bool,
+    pub duration_ms: u32,
+    pub sound: bool,
+    pub preview: Option<StickerFrames>,
+}
+
+/// A sound on its way onto a sticker: the video's own track, or a file,
+/// and the stretch of it to keep, in milliseconds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StickerSoundDraft {
+    /// The sound file, or `None` for the video's own track.
+    pub file: Option<PathBuf>,
+    /// How long the sound lasts, as far as the creator reads it.
+    pub length_ms: u32,
+    pub start_ms: u32,
+    pub end_ms: u32,
+    /// The video's track follows the picture's trim until its own handles
+    /// move.
+    pub follows_trim: bool,
+}
+
+/// A picture, animation or video on its way to becoming a sticker.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StickerDraft {
     pub source: PathBuf,
@@ -2596,6 +2718,47 @@ pub struct StickerDraft {
     pub keep_transparent: bool,
     /// Emojis typed for search, WhatsApp's suggestions, or both.
     pub emojis: String,
+    pub kind: StickerSourceKind,
+    /// How long an animation or video lasts, as far as it was read, in
+    /// milliseconds; 0 for a picture.
+    pub length_ms: u32,
+    /// The stretch of an animation or video to keep, in milliseconds.
+    pub trim: (u32, u32),
+    /// The video has a sound track.
+    pub video_sound: bool,
+    pub sound: Option<StickerSoundDraft>,
+    /// Frames for the preview of an animation or video.
+    pub frames: Option<StickerFrames>,
+    /// Being encoded: the creator waits with a spinner.
+    pub making: bool,
+    /// A sound file being read for it.
+    pub sound_loading: bool,
+    /// The sound preview is being encoded, to play once it is.
+    pub preview_waiting: bool,
+}
+
+impl StickerDraft {
+    /// A draft of a picture, centered, keeping see-through pixels.
+    pub fn picture(source: PathBuf, width: u32, height: u32, transparent: bool) -> Self {
+        Self {
+            source,
+            width,
+            height,
+            transparent,
+            crop: StickerCrop::centered(width, height),
+            keep_transparent: transparent,
+            emojis: String::new(),
+            kind: StickerSourceKind::Still,
+            length_ms: 0,
+            trim: (0, 0),
+            video_sound: false,
+            sound: None,
+            frames: None,
+            making: false,
+            sound_loading: false,
+            preview_waiting: false,
+        }
+    }
 }
 
 /// Sticker pack stored as a folder of WebP files, imported or made here.
@@ -3486,6 +3649,17 @@ pub enum Action {
     MakeSticker {
         send: bool,
     },
+    /// Chooses a sound file for the drafted sticker.
+    PickStickerSound,
+    /// Puts the video's own sound on the drafted sticker, or takes it off.
+    SetStickerVideoSound(bool),
+    /// Takes the sound off the drafted sticker.
+    RemoveStickerSound,
+    /// Plays the drafted sticker's trimmed sound, or stops it.
+    ToggleStickerSoundPreview,
+    /// Opens a dropped file as the drafted sticker's source, or a dropped
+    /// sound file as its sound.
+    DropOnSticker(PathBuf),
     /// Files a sticker into a local pack, or takes it out of it.
     SetStickerPack {
         pack: PathBuf,

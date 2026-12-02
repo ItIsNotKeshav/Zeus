@@ -3611,3 +3611,39 @@ msgstr ""
 
 msgid "Stop sound"
 msgstr ""
+
+msgid "Create sticker"
+msgstr ""
+
+msgid "Create a sticker"
+msgstr ""
+
+msgid "{length} of 10 s"
+msgstr ""
+
+msgid "Change file…"
+msgstr ""
+
+msgid "Or drop a picture, GIF, video or sound here"
+msgstr ""
+
+msgid "Making the sticker…"
+msgstr ""
+
+msgid "Sound"
+msgstr ""
+
+msgid "Remove the sound"
+msgstr ""
+
+msgid "Attach sound…"
+msgstr ""
+
+msgid "Video sound"
+msgstr ""
+
+msgid "Add a sound from a file, up to 10 seconds. It plays when someone clicks the sticker."
+msgstr ""
+
+msgid "The video's sound"
+msgstr ""

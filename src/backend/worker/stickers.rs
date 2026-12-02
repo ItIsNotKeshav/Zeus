@@ -480,7 +480,7 @@ impl Worker {
         let hash = std::fs::read(path)
             .ok()
             .map(|bytes| super::super::sticker_store::content_hash(&bytes));
-        if std::fs::remove_file(path).is_err() {
+        if super::super::sticker_store::remove(path).is_err() {
             return;
         }
         match hash {
@@ -674,7 +674,7 @@ impl Worker {
         );
         if !favorite {
             let path = self.dirs.saved_sticker_dir().join(format!("{hash}.webp"));
-            if std::fs::remove_file(&path).is_ok() {
+            if super::super::sticker_store::remove(&path).is_ok() {
                 self.emit_stickers();
             }
             return;
