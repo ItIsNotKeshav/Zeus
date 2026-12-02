@@ -528,6 +528,8 @@ pub struct App {
     /// Writes settings and the account roster on a thread of its own, so
     /// a save never stalls the window; flushed at exit and before a suspend.
     pub files: fastframe_file::Writer,
+    /// Reads through the current window's native clipboard when available.
+    clipboard_reader: ClipboardReader,
     /// Resolved interface language, from the setting or the system locale.
     pub locale: Locale,
     settings_dirty: bool,
@@ -1589,6 +1591,7 @@ impl App {
             last_settings_save: Instant::now(),
             proxy_keyring: crate::proxy::Keyring::unavailable(),
             files: fastframe_file::Writer::new(),
+            clipboard_reader: ClipboardReader::default(),
             roster,
             accounts,
             active,
@@ -2212,6 +2215,15 @@ impl App {
         // The window is gone with the full screen it was in; a new one starts
         // at its normal size.
         self.call_fullscreen = false;
+        // Wayland's clipboard belongs to the client that made the selection,
+        // and this one stops answering for it with its window: eframe keeps
+        // the event loop for the next window without dispatching it, so other
+        // apps would wait for their own timeout on a paste. Hand the text to
+        // a source that keeps serving it (see `crate::clipboard`).
+        #[cfg(target_os = "linux")]
+        if let Some(clipboard) = self.clipboard_reader.wayland.take() {
+            crate::clipboard::keep_after_window(clipboard);
+        }
     }
 
     /// What the conversation shows behind its bubbles, for the chat and the
@@ -2600,6 +2612,17 @@ impl App {
                 .is_some_and(|quoted| is_us(&quoted.sender))
     }
 
+    /// Binds attachment paste to the new window's existing Wayland data device.
+    #[cfg(target_os = "linux")]
+    pub fn attach_clipboard(&mut self, display: Option<raw_window_handle::RawDisplayHandle>) {
+        self.clipboard_reader.wayland = match display {
+            Some(raw_window_handle::RawDisplayHandle::Wayland(display)) => {
+                winit::platform::wayland::Clipboard::for_display(display.display)
+            }
+            _ => None,
+        };
+    }
+
     /// Initializes a newly created window.
     pub fn attach(&mut self, ctx: &egui::Context) {
         // The Dock icon belongs to a window on macOS. A hidden app lives in
@@ -2620,6 +2643,9 @@ impl App {
                 std::sync::Arc::clone(&self.copy_rows),
             );
         });
+        // Stops the input method's empty preedits echoing every frame while
+        // a field has focus on Wayland (#1153).
+        ctx.add_plugin(crate::ime::ImeEcho::default());
         ctx.add_plugin(crate::ui::conversation::SelectionLeash::new(
             std::sync::Arc::clone(&self.selection_view),
         ));
@@ -3081,12 +3107,13 @@ impl App {
         // neither is one as `util::phone` grouped it when the chat was filed:
         // that is formatted afresh from the id.
         let phone = crate::model::phone_of(id);
-        let number = |c: char| {
-            c.is_ascii_digit() || (phone.is_some() && matches!(c, '+' | ' ' | '(' | ')' | '-'))
+        let number_only = |name: &str| match phone {
+            Some(_) => crate::model::is_number_only(name),
+            None => name.chars().all(|c| c.is_ascii_digit()),
         };
         if let Some(chat) = self.chat(id)
             && !chat.name.is_empty()
-            && !chat.name.chars().all(number)
+            && !number_only(&chat.name)
         {
             return chat.name.clone();
         }
@@ -8159,6 +8186,10 @@ impl App {
                                 (crate::util::REVEAL, Action::OpenFolder(folder.to_owned()))
                             }),
                         );
+                    } else {
+                        // The program that took the file plays it alone: a
+                        // clip of it playing here pauses, keeping its place.
+                        self.video.hand_over(&path);
                     }
                 } else {
                     self.toast("For safety, open this file yourself from its folder");
@@ -8245,7 +8276,7 @@ impl App {
             Action::OpenUrl(url) => {
                 if let Some((token, video)) = crate::safety::call_link(&url) {
                     if crate::calls::group_calls_enabled() {
-                        self.join_call_link(token, video);
+                        self.dialog = Some(Dialog::ConfirmJoinCallLink { token, video });
                     } else {
                         self.toast(crate::i18n::gettext(
                             self.locale,
@@ -8264,6 +8295,16 @@ impl App {
                 } else {
                     self.toast_error("This link type cannot be opened from Zeus");
                 }
+            }
+            Action::JoinCallLink { token, video } => {
+                let asked = Dialog::ConfirmJoinCallLink {
+                    token: token.clone(),
+                    video,
+                };
+                if self.dialog.as_ref() == Some(&asked) {
+                    self.dialog = None;
+                }
+                self.join_call_link(token, video);
             }
             Action::CopyText(text) => {
                 ctx.copy_text(text);
@@ -12045,6 +12086,7 @@ impl App {
                 .any(|event| matches!(event, egui::Event::Paste(_)))
         });
         // Tests inject fixtures and must never read the system clipboard.
+        let clipboard = self.clipboard_reader.clone();
         self.take_clipboard_paste(ctx, || {
             let contents = if cfg!(test) {
                 clipboard_contents(
@@ -12066,7 +12108,7 @@ impl App {
                     },
                 )
             } else {
-                clipboard_contents(clipboard_files, clipboard_image)
+                clipboard_contents(|| clipboard.files(), || clipboard.image())
             };
             contents
                 .inspect_err(|why| {
@@ -12270,6 +12312,10 @@ fn compose_name(first: &str, last: &str) -> (Option<String>, Option<String>) {
     } else {
         format!("{first} {last}")
     };
+    // A number-only name would read back as none: see `archive::saved_name`.
+    if crate::model::is_number_only(&full) {
+        return (None, None);
+    }
     let short = (!first.is_empty()).then(|| first.to_owned());
     (Some(full), short)
 }
@@ -12344,6 +12390,8 @@ struct PasteKeys {
     /// This shortcut's `Paste` event was handled, so its release must not
     /// read the clipboard again, including after a plain-text paste.
     handled: bool,
+    /// When a `Paste` event last arrived with Ctrl/Cmd held.
+    held_paste_at: Option<f64>,
 }
 
 impl PasteKeys {
@@ -12377,6 +12425,7 @@ impl PasteKeys {
                     // A menu paste has no key release to wait for. The Edit
                     // menu's Cmd+V may arrive after Cmd is already up.
                     self.handled = recent(self.command_at);
+                    self.held_paste_at = self.command.then_some(now);
                 }
                 egui::Event::Key {
                     key,
@@ -12415,8 +12464,16 @@ impl PasteKeys {
         if down {
             if !self.command {
                 // A new press starts another shortcut, including after a
-                // menu paste that had no V release.
-                self.handled = false;
+                // menu paste that had no V release. One right after a paste
+                // with Ctrl/Cmd held is still that shortcut: Omarchy's
+                // Super+V sends V down and up apart, with Control up in
+                // between.
+                let same_shortcut = self
+                    .held_paste_at
+                    .is_some_and(|at| now - at <= PASTE_RELEASE_GRACE);
+                if !same_shortcut {
+                    self.handled = false;
+                }
                 self.plain_at = None;
             }
             self.command_at = Some(now);
@@ -12440,6 +12497,103 @@ enum ClipboardPaste {
         height: usize,
         rgba: Vec<u8>,
     },
+}
+
+#[derive(Clone, Default)]
+struct ClipboardReader {
+    #[cfg(target_os = "linux")]
+    wayland: Option<winit::platform::wayland::Clipboard>,
+}
+
+impl ClipboardReader {
+    fn files(&self) -> Result<Vec<PathBuf>, String> {
+        #[cfg(target_os = "linux")]
+        if let Some(clipboard) = &self.wayland {
+            let bytes = clipboard
+                .load_bytes("text/uri-list")
+                .map_err(|error| error.to_string())?;
+            return native_clipboard_files(&bytes);
+        }
+        clipboard_files()
+    }
+
+    fn image(&self) -> Result<(usize, usize, Vec<u8>), String> {
+        #[cfg(target_os = "linux")]
+        if let Some(clipboard) = &self.wayland {
+            let bytes = clipboard
+                .load_bytes("image/png")
+                .map_err(|error| error.to_string())?;
+            return native_clipboard_image(&bytes);
+        }
+        clipboard_image()
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn native_clipboard_files(bytes: &[u8]) -> Result<Vec<PathBuf>, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "the clipboard's file list is not UTF-8".to_owned())?;
+    Ok(text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| {
+            let url = reqwest::Url::parse(line).ok()?;
+            if url.host_str().is_some_and(|host| host != "localhost") {
+                return None;
+            }
+            url.to_file_path().ok()
+        })
+        .collect())
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn native_clipboard_image(bytes: &[u8]) -> Result<(usize, usize, Vec<u8>), String> {
+    let image = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+        .map_err(|error| error.to_string())?
+        .to_rgba8();
+    Ok((
+        image.width() as usize,
+        image.height() as usize,
+        image.into_raw(),
+    ))
+}
+
+#[cfg(test)]
+mod native_clipboard_tests {
+    use super::*;
+
+    #[test]
+    fn a_native_png_keeps_dimensions_alpha_and_pixels() {
+        let pixels = vec![17, 34, 51, 255, 90, 80, 70, 64];
+        let image = image::RgbaImage::from_raw(2, 1, pixels.clone()).unwrap();
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(
+            native_clipboard_image(encoded.get_ref()).unwrap(),
+            (2, 1, pixels)
+        );
+        assert!(native_clipboard_image(b"not a PNG").is_err());
+    }
+
+    #[test]
+    fn native_file_uris_decode_escaped_names_and_keep_file_precedence() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("clipboard photo ✓.png");
+        std::fs::write(&path, b"fixture").unwrap();
+        let uri = reqwest::Url::from_file_path(&path).unwrap();
+        let bytes = format!(
+            "# copied files\r\n{uri}\r\n\r\nhttps://example.com/image.png\r\nfile://remote/share/image.png\r\n"
+        );
+        let contents = clipboard_contents(
+            || native_clipboard_files(bytes.as_bytes()),
+            || panic!("a copied file must win over its offered icon"),
+        )
+        .unwrap();
+        assert!(matches!(contents, ClipboardPaste::Files(paths) if paths == [path]));
+        assert!(native_clipboard_files(b"\xff").is_err());
+    }
 }
 
 /// Prefers the clipboard's file list over its picture: Finder, Explorer and
@@ -16046,6 +16200,36 @@ mod tests {
         assert_eq!(app.pending.len(), 1);
         clipboard_frame(&mut app, &ctx, vec![paste_release()], true);
         assert_eq!(app.pending.len(), 2);
+    }
+
+    /// Omarchy's Super+V sends Ctrl+V with Hyprland's `send_key_state`, V down
+    /// and V up 50 ms apart. Control goes up in between and comes back for the
+    /// release, which must not paste the same file again.
+    #[test]
+    fn a_synthetic_paste_that_presses_control_twice_stages_once() {
+        let (mut app, ctx) = clipboard_app();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("clip.mp4");
+        std::fs::write(&path, b"fixture").unwrap();
+        let file = Some(vec![path]);
+        let up = || egui::Event::ModifiersChanged(egui::Modifiers::NONE);
+        let down = || egui::Event::ModifiersChanged(egui::Modifiers::COMMAND);
+        clipboard_frame_with_files(
+            &mut app,
+            &ctx,
+            vec![down(), egui::Event::Paste("file:///clip.mp4".into()), up()],
+            file.clone(),
+            false,
+        );
+        clipboard_frame_with_files(
+            &mut app,
+            &ctx,
+            vec![down(), paste_release(), up()],
+            file.clone(),
+            false,
+        );
+        assert_eq!(app.pending.len(), 1);
+        assert_eq!(app.composer, "caption");
     }
 
     /// A keyboard paste remains owned until V-up even if Control went up first.
@@ -25227,6 +25411,8 @@ mod name_tests {
             compose_name("My Dih", ""),
             (Some("My Dih".into()), Some("My Dih".into()))
         );
+        assert_eq!(compose_name("+55 41", "1234"), (None, None));
+        assert_eq!(compose_name("-", ""), (Some("-".into()), Some("-".into())));
     }
 
     #[test]
