@@ -20,7 +20,11 @@ pub use encryption::{archive_key_identity, copy_archive_key, forget_archive_key,
 mod favorites;
 pub use favorites::Favorite;
 mod labels;
-pub use labels::{DEFAULT_COLOR, LABEL_LIMIT, NAME_LIMIT};
+pub use labels::{
+    DEFAULT_COLOR, LABEL_LIMIT, NAME_LIMIT, PHONE_LABELS_NOT_WRITTEN, PHONE_LABELS_OFFLINE,
+    PhoneLabel, PhoneLabelChanges, SYNCED_LABEL_LIMIT, SYNCED_PREFIX, phone_color_hex,
+    phone_color_index, synced_wire_id,
+};
 mod pins;
 pub use pins::{Pinned, Pinner};
 mod polls;
@@ -1467,6 +1471,17 @@ impl Archive {
         transaction.execute(
             "INSERT OR IGNORE INTO local_chat_labels (chat, label) SELECT ?2, label FROM local_chat_labels WHERE chat = ?1",
             params![lid_chat, phone_chat],
+        )?;
+        // A phone label keeps the chat id the phone wrote, so taking it off
+        // later names the same index the phone keeps.
+        transaction.execute(
+            "INSERT OR IGNORE INTO synced_chat_labels (chat, label, wire_chat)
+             SELECT ?2, label, wire_chat FROM synced_chat_labels WHERE chat = ?1",
+            params![lid_chat, phone_chat],
+        )?;
+        transaction.execute(
+            "DELETE FROM synced_chat_labels WHERE chat = ?1",
+            params![lid_chat],
         )?;
         transaction.execute(
             "INSERT INTO drafts (chat, text, updated_at) SELECT ?2, text, updated_at FROM drafts WHERE chat = ?1
@@ -3037,7 +3052,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM hd_copies; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM scheduled_messages; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM hd_copies; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM scheduled_messages; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM synced_chat_labels; DELETE FROM synced_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }

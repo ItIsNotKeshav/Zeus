@@ -3611,3 +3611,28 @@ msgstr ""
 
 msgid "Stop sound"
 msgstr ""
+
+#: src/ui/labels.rs
+msgid "Labels marked with a phone are your WhatsApp lists and stay in step with your phone. The others stay on this computer. Nobody you chat with sees either."
+msgstr ""
+
+#: src/ui/labels.rs
+msgid "Also on my phone"
+msgstr ""
+
+#: src/ui/labels.rs
+msgid "Syncs with your phone"
+msgstr ""
+
+#: src/app.rs src/ui/labels.rs
+#, rust-format
+msgid "Your phone has {limit} labels, the most WhatsApp allows."
+msgstr ""
+
+#: src/app.rs
+msgid "Connect to WhatsApp to change labels that sync with your phone."
+msgstr ""
+
+#: src/app.rs
+msgid "Your phone didn't take the label change. Zeus shows what your phone has."
+msgstr ""

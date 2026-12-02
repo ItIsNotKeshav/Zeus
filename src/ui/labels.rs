@@ -1,8 +1,9 @@
 //! Label chips, the label menu, and the label manager.
 //!
-//! Labels are local to this computer: a name, a colour, and the chats that
-//! wear them. They are not WhatsApp Business labels or WhatsApp lists, and
-//! nothing here reaches the phone or the protocol.
+//! A label is a name, a colour, and the chats that wear them. Most are
+//! WhatsApp lists kept in step with the phone; labels made before that, or
+//! made with "Also on my phone" off, stay on this computer. Both kinds share
+//! the chips and the menus; the manager marks the phone's with a phone.
 
 use std::borrow::Cow;
 
@@ -38,6 +39,11 @@ pub fn chip_row_id() -> egui::Id {
 /// Stable id for the manager's name field.
 pub fn name_field_id() -> egui::Id {
     egui::Id::new("label-name-field")
+}
+
+/// Stable id for the manager's "Also on my phone" switch.
+pub fn synced_switch_id() -> egui::Id {
+    egui::Id::new("label-synced-switch")
 }
 
 /// Stable id for one row of the manager.
@@ -249,19 +255,19 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
         ui,
         gettext(
             locale,
-            "Labels stay on this computer. They do not reach your phone or anyone you chat with.",
+            "Labels marked with a phone are your WhatsApp lists and stay in step with your phone. The others stay on this computer. Nobody you chat with sees either.",
         ),
         theme::regular(theme::TEXT_CAPTION),
         palette.dim,
     );
     ui.add_space(16.0);
 
-    let full = app.labels.len() >= crate::archive::LABEL_LIMIT;
-    if full {
+    synced_switch(app, ui, palette);
+    ui.add_space(crate::theme::SPACE_XS);
+    if let Some(refusal) = app.label_limit_refusal(app.label_synced) {
         theme::paragraph(
             ui,
-            gettext(locale, "You have {limit} labels, the most Zeus keeps.")
-                .replace("{limit}", &crate::archive::LABEL_LIMIT.to_string()),
+            refusal,
             theme::regular(theme::TEXT_CAPTION),
             palette.warning,
         );
@@ -364,7 +370,12 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             };
             if swatch.clicked() {
                 // A new colour keeps the row open, with what is typed so far.
-                save = Some((label.id.clone(), name, next_color(&label.color_hex)));
+                let color = if label.synced {
+                    next_phone_color(&label.color_hex)
+                } else {
+                    next_color(&label.color_hex)
+                };
+                save = Some((label.id.clone(), name, color));
                 app.label_editing = Some(draft);
             } else if field.lost_focus() {
                 // Enter saves; Escape or a click elsewhere keeps the old name.
@@ -420,6 +431,18 @@ pub fn manager(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
             pos2(rect.right() - 62.0 - worn_width, rect.center().y - 7.0),
             palette.dim,
         );
+        if label.synced {
+            phone_mark(
+                ui,
+                &label.id,
+                Rect::from_center_size(
+                    pos2(rect.right() - 74.0 - worn_width, rect.center().y),
+                    vec2(14.0, 14.0),
+                ),
+                palette,
+                locale,
+            );
+        }
         let edit_rect =
             Rect::from_min_size(rect.right_center() + vec2(-54.0, -11.0), vec2(24.0, 22.0));
         let delete_rect =
@@ -498,7 +521,68 @@ fn create(app: &mut App) {
         return;
     }
     let color_hex = app.label_color.clone();
-    app.actions.push(Action::CreateLabel { name, color_hex });
+    app.actions.push(Action::CreateLabel {
+        name,
+        color_hex,
+        synced: app.label_synced,
+    });
+}
+
+/// "Also on my phone": whether the next label is made as a WhatsApp list.
+/// The switch eases between its states like every other switch in Zeus.
+fn synced_switch(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
+    let locale = app.locale;
+    let text = gettext(locale, "Also on my phone");
+    ui.horizontal(|ui| {
+        let mut on = app.label_synced;
+        let response = widgets::switch(ui, palette, &mut on);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, text.as_ref())
+        });
+        theme::reveal_focus(&response);
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(synced_switch_id(), response.rect));
+        if response.changed() {
+            app.label_synced = on;
+        }
+        ui.add_space(crate::theme::SPACE_XS);
+        theme::text(
+            ui,
+            text.as_ref(),
+            theme::regular(theme::TEXT_CONTROL),
+            palette.text,
+        );
+    });
+}
+
+/// The phone beside a label that syncs with the phone. It eases in when a
+/// label turns into a phone one, as when the phone takes a new list.
+fn phone_mark(ui: &mut egui::Ui, id: &str, rect: Rect, palette: &Palette, locale: Locale) {
+    let shown = theme::animate(
+        ui.ctx(),
+        egui::Id::new(("label-phone-mark", id)),
+        true,
+        theme::MOTION_QUICK,
+    );
+    let response = ui.interact(rect, egui::Id::new(("label-phone", id)), Sense::hover());
+    let hint = gettext(locale, "Syncs with your phone");
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, hint.as_ref()));
+    theme::paint_icon(
+        ui,
+        Icon::Smartphone,
+        rect,
+        12.0,
+        palette.secondary.gamma_multiply(shown),
+    );
+    response.on_hover_text(hint.as_ref());
+}
+
+/// The next colour of the phone's palette, for a label that syncs with the
+/// phone: the phone keeps a palette index, so only its colours land there.
+fn next_phone_color(hex: &str) -> String {
+    let index = crate::archive::phone_color_index(hex);
+    crate::archive::phone_color_hex(Some(index + 1))
 }
 
 /// The next preset colour after this one, so a click always changes something.
@@ -564,6 +648,7 @@ mod tests {
             name: name.to_owned(),
             color_hex: "#22c55e".to_owned(),
             created_at: 1,
+            synced: false,
         }
     }
 
@@ -672,6 +757,41 @@ mod tests {
             PRESET_COLORS[0]
         );
         assert_eq!(next_color("#ffffff"), PRESET_COLORS[0]);
+    }
+
+    #[test]
+    fn a_click_walks_the_phone_palette_for_a_phone_label() {
+        let first = crate::archive::phone_color_hex(Some(0));
+        let second = crate::archive::phone_color_hex(Some(1));
+        assert_eq!(next_phone_color(&first), second);
+        assert_ne!(
+            next_phone_color(&second),
+            second,
+            "a click always changes it"
+        );
+    }
+
+    #[test]
+    fn the_switch_decides_whether_a_new_label_goes_to_the_phone() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _events) =
+            App::headless(AppDirs::under(directory.path()), Settings::default());
+        assert!(app.label_synced, "new labels go to the phone by default");
+        app.label_name = "Clients".into();
+        create(&mut app);
+        assert!(app.actions.contains(&Action::CreateLabel {
+            name: "Clients".into(),
+            color_hex: app.label_color.clone(),
+            synced: true,
+        }));
+        app.actions.clear();
+        app.label_synced = false;
+        create(&mut app);
+        assert!(
+            app.actions
+                .iter()
+                .any(|action| matches!(action, Action::CreateLabel { synced: false, .. }))
+        );
     }
 
     #[test]

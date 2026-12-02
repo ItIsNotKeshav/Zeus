@@ -551,10 +551,12 @@ pub enum Command {
     SetMuted(ChatId, Option<i64>),
     /// Locks or unlocks a chat (the locked folder).
     SetLocked(ChatId, bool),
-    /// Creates a label; the worker owns the clock for its id.
+    /// Creates a label; the worker owns the clock for its id. A synced one
+    /// is made on the phone as a WhatsApp list and filed once it is taken.
     CreateLabel {
         name: String,
         color_hex: String,
+        synced: bool,
     },
     /// Renames and recolours a label.
     UpdateLabel {
@@ -1210,6 +1212,9 @@ pub enum Command {
     AccountPrivacyFailed {
         kind: crate::privacy::PrivacyKind,
     },
+    /// Internal: the answer to a label write on the phone, or a reading of
+    /// the phone's lists.
+    PhoneLabels(worker::PhoneAnswer),
     /// Internal: followed channels and whether each is muted on the server.
     ChannelMutes(Vec<(String, bool)>),
     /// Internal: every followed channel and the name the server gives it
