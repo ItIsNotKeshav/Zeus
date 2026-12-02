@@ -847,11 +847,23 @@ Locked chats are read-only in Zeus for now.
 
 ## Labels
 
-Labels are yours alone. They stay on this computer, they never reach your phone,
-and nobody else sees them. They are not WhatsApp Business labels, and Zeus
-does not read or change those. Open **Labels** in any chat's right-click menu
-and choose **Manage labels…** to make one, with a name and one of the offered
-colours. Zeus keeps up to twenty.
+Labels come in two kinds, and nobody you chat with sees either.
+
+- **Phone labels** are your WhatsApp lists (the labels of WhatsApp Business).
+  Zeus reads them from your phone and keeps them in step both ways: a list
+  made, renamed, recoloured or deleted on the phone changes here, and the same
+  changes made in Zeus, or a chat put on or taken off a list, reach the phone.
+  The label manager marks them with a phone. WhatsApp allows up to twenty, and
+  paints them from its own palette, so Zeus picks the nearest of its colours.
+  Changing one needs a connection; if the phone does not take a change, Zeus
+  says so and shows what the phone has.
+- **Local labels** stay on this computer and never reach your phone. Labels
+  made before phone labels existed stay local, untouched. Zeus keeps up to
+  twenty, besides the phone's.
+
+Open **Labels** in any chat's right-click menu and choose **Manage labels…**
+to make one, with a name and one of the offered colours. **Also on my phone**,
+on by default, makes it a phone label; turn it off for a local one.
 
 A chat can wear several labels at once. The **Labels** submenu of a chat's
 right-click menu lists them, with a checkmark beside the ones the chat wears;

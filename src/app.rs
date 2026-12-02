@@ -864,6 +864,8 @@ pub struct App {
     pub label_name: String,
     /// Colour the manager will use for the next label.
     pub label_color: String,
+    /// Whether the label being made goes to the phone as a WhatsApp list.
+    pub label_synced: bool,
     /// Label being renamed, with the name being typed.
     pub label_editing: Option<(String, String)>,
     /// Label the chat list shows; `None` shows every chat.
@@ -1736,6 +1738,7 @@ impl App {
             open_list_menu: None,
             label_name: String::new(),
             label_color: crate::archive::DEFAULT_COLOR.to_owned(),
+            label_synced: true,
             label_editing: None,
             label_filter: None,
             unread_kept: HashSet::new(),
@@ -2926,6 +2929,35 @@ impl App {
 
     /// Why a label name cannot be used, if it cannot. `except` is the label
     /// being renamed, which may keep its own name.
+    /// How many labels of one kind there are: synced with the phone, or
+    /// kept on this computer.
+    pub fn label_count(&self, synced: bool) -> usize {
+        self.labels
+            .iter()
+            .filter(|label| label.synced == synced)
+            .count()
+    }
+
+    /// Why no more labels of this kind can be made, if they cannot.
+    /// WhatsApp caps lists at twenty; Zeus caps its own labels the same.
+    pub fn label_limit_refusal(&self, synced: bool) -> Option<String> {
+        let (limit, message) = if synced {
+            (
+                crate::archive::SYNCED_LABEL_LIMIT,
+                crate::i18n::gettext(
+                    self.locale,
+                    "Your phone has {limit} labels, the most WhatsApp allows.",
+                ),
+            )
+        } else {
+            (
+                crate::archive::LABEL_LIMIT,
+                crate::i18n::gettext(self.locale, "You have {limit} labels, the most Zeus keeps."),
+            )
+        };
+        (self.label_count(synced) >= limit).then(|| message.replace("{limit}", &limit.to_string()))
+    }
+
     fn label_name_refusal(&self, name: &str, except: Option<&str>) -> Option<String> {
         let taken = self.labels.iter().any(|label| {
             Some(label.id.as_str()) != except && label.name.to_lowercase() == name.to_lowercase()
@@ -4886,6 +4918,16 @@ impl App {
                     crate::calls::GROUP_CALLS_NOT_ENABLED => crate::i18n::gettext(
                         self.locale,
                         "WhatsApp hasn't turned on group calls from a computer for your account yet. Ask someone in the group to call it, and answer here.",
+                    )
+                    .into_owned(),
+                    crate::archive::PHONE_LABELS_OFFLINE => crate::i18n::gettext(
+                        self.locale,
+                        "Connect to WhatsApp to change labels that sync with your phone.",
+                    )
+                    .into_owned(),
+                    crate::archive::PHONE_LABELS_NOT_WRITTEN => crate::i18n::gettext(
+                        self.locale,
+                        "Your phone didn't take the label change. Zeus shows what your phone has.",
                     )
                     .into_owned(),
                     crate::calls::CALL_LINKS_OFF => crate::i18n::gettext(
@@ -9518,26 +9560,28 @@ impl App {
             Action::SetChatLabels { chat, labels } => {
                 self.backend.send(Command::SetChatLabels { chat, labels });
             }
-            Action::CreateLabel { name, color_hex } => {
+            Action::CreateLabel {
+                name,
+                color_hex,
+                synced,
+            } => {
                 let name = name.trim().to_owned();
                 if name.is_empty() {
                     return;
                 }
-                if self.labels.len() >= crate::archive::LABEL_LIMIT {
-                    self.toast_error(
-                        crate::i18n::gettext(
-                            self.locale,
-                            "You have {limit} labels, the most Zeus keeps.",
-                        )
-                        .replace("{limit}", &crate::archive::LABEL_LIMIT.to_string()),
-                    );
+                if let Some(refusal) = self.label_limit_refusal(synced) {
+                    self.toast_error(refusal);
                     return;
                 }
                 if let Some(refusal) = self.label_name_refusal(&name, None) {
                     self.toast_error(refusal);
                     return;
                 }
-                self.backend.send(Command::CreateLabel { name, color_hex });
+                self.backend.send(Command::CreateLabel {
+                    name,
+                    color_hex,
+                    synced,
+                });
                 self.label_name.clear();
                 self.label_color = crate::archive::DEFAULT_COLOR.to_owned();
             }
@@ -17973,6 +18017,7 @@ mod tests {
             name: name.to_owned(),
             color_hex: "#3b82f6".to_owned(),
             created_at: 1,
+            synced: false,
         }
     }
 
@@ -18081,6 +18126,7 @@ mod tests {
             Action::CreateLabel {
                 name: " work ".into(),
                 color_hex: "#3b82f6".into(),
+                synced: false,
             },
             &ctx,
         );
@@ -18090,6 +18136,29 @@ mod tests {
                 .iter()
                 .any(|toast| toast.kind == ToastKind::Error)
         );
+    }
+
+    #[test]
+    fn each_kind_of_label_has_its_own_ceiling() {
+        let mut app = app();
+        app.labels = (0..crate::archive::LABEL_LIMIT)
+            .map(|index| label(&format!("label-{index}"), &format!("Local {index}")))
+            .collect();
+        assert!(
+            app.label_limit_refusal(false).is_some(),
+            "local labels are full"
+        );
+        assert!(
+            app.label_limit_refusal(true).is_none(),
+            "a full set of local labels leaves room for the phone's"
+        );
+        app.labels
+            .extend((0..crate::archive::SYNCED_LABEL_LIMIT).map(|index| Label {
+                synced: true,
+                ..label(&format!("wa:{index}"), &format!("Phone {index}"))
+            }));
+        assert!(app.label_limit_refusal(true).is_some());
+        assert_eq!(app.label_count(true), crate::archive::SYNCED_LABEL_LIMIT);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use super::{Content, MessageExt, Worker, forwarded_of, recorded_mention_ids, wa};
 use crate::model::{InteractiveAction, InteractiveButton, InteractiveCard, InteractiveOption};
-use whatsapp_rust::waproto::buffa::Message as _;
+use whatsapp_rust::waproto::protobuf::Message as _;
 
 mod replies;
 

@@ -3121,6 +3121,32 @@ msgstr "Yeni üyelerle paylaşılacak son metin mesajı yoktu."
 msgid "The new members were added, but the recent messages could not be shared."
 msgstr "Yeni üyeler eklendi ancak son mesajlar paylaşılamadı."
 
+#: src/ui/labels.rs
+msgid "Labels marked with a phone are your WhatsApp lists and stay in step with your phone. The others stay on this computer. Nobody you chat with sees either."
+msgstr "Telefon işaretli etiketler WhatsApp listelerinizdir ve telefonunuzla eşit kalır. Diğerleri bu bilgisayarda kalır. Sohbet ettiğiniz kimse bunları görmez."
+
+#: src/ui/labels.rs
+msgid "Also on my phone"
+msgstr "Telefonumda da"
+
+#: src/ui/labels.rs
+msgid "Syncs with your phone"
+msgstr "Telefonunuzla eşitlenir"
+
+#: src/app.rs src/ui/labels.rs
+#, rust-format
+msgid "Your phone has {limit} labels, the most WhatsApp allows."
+msgstr "Telefonunuzda {limit} etiket var, WhatsApp’ın izin verdiği en fazla sayı bu."
+
+#: src/app.rs
+msgid "Connect to WhatsApp to change labels that sync with your phone."
+msgstr "Telefonunuzla eşitlenen etiketleri değiştirmek için WhatsApp’a bağlanın."
+
+#: src/app.rs
+msgid "Your phone didn't take the label change. Zeus shows what your phone has."
+msgstr "Telefonunuz etiket değişikliğini kabul etmedi. Zeus telefonunuzdakini gösteriyor."
+
+
 #~ msgid "Back to the chats"
 #~ msgstr "Sohbetlere dön"
 

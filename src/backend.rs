@@ -524,10 +524,12 @@ pub enum Command {
     SetMuted(ChatId, Option<i64>),
     /// Locks or unlocks a chat (the locked folder).
     SetLocked(ChatId, bool),
-    /// Creates a label; the worker owns the clock for its id.
+    /// Creates a label; the worker owns the clock for its id. A synced one
+    /// is made on the phone as a WhatsApp list and filed once it is taken.
     CreateLabel {
         name: String,
         color_hex: String,
+        synced: bool,
     },
     /// Renames and recolours a label.
     UpdateLabel {
@@ -1176,6 +1178,16 @@ pub enum Command {
     /// A failed SET; the interface restores the last snapshot.
     AccountPrivacyFailed {
         kind: crate::privacy::PrivacyKind,
+    },
+    /// Internal: the answer to a label write on the phone, or a reading of
+    /// the phone's lists. `written` is a list the phone took; `view` is the
+    /// library's complete view, when it has one, which replaces what is
+    /// filed; `rebuilt` means the one-time rebuild was asked for.
+    PhoneLabels {
+        written: Option<crate::archive::PhoneLabel>,
+        view: Option<worker::PhoneView>,
+        failed: bool,
+        rebuilt: bool,
     },
     /// Internal: followed channels and whether each is muted on the server.
     ChannelMutes(Vec<(String, bool)>),

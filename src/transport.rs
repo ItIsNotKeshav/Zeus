@@ -210,25 +210,30 @@ impl Default for HappyEyeballsTransportFactory {
 
 #[whatsapp_rust::async_trait]
 impl TransportFactory for HappyEyeballsTransportFactory {
-    async fn create_transport(&self) -> Result<Link, anyhow::Error> {
-        let uri: http::Uri = self.url.parse()?;
-        let host = uri.host().unwrap_or("web.whatsapp.com").to_owned();
-        let port = uri.port_u16().unwrap_or(443);
-        // Resolved here, on every dial, so a reconnect after the network
-        // changed does not go back to the addresses the link came up with.
-        let addrs = interleave(
-            tokio::net::lookup_host((host.as_str(), port))
+    async fn create_transport(&self) -> Result<Link, whatsapp_rust::transport::TransportError> {
+        // The library takes a boxed error; the dial itself speaks anyhow.
+        let dial: anyhow::Result<Link> = async {
+            let uri: http::Uri = self.url.parse()?;
+            let host = uri.host().unwrap_or("web.whatsapp.com").to_owned();
+            let port = uri.port_u16().unwrap_or(443);
+            // Resolved here, on every dial, so a reconnect after the network
+            // changed does not go back to the addresses the link came up with.
+            let addrs = interleave(
+                tokio::net::lookup_host((host.as_str(), port))
+                    .await
+                    .map_err(|error| anyhow::anyhow!("Could not resolve {host}: {error}"))?
+                    .collect(),
+            );
+            if addrs.is_empty() {
+                anyhow::bail!("{host} resolved to no address");
+            }
+            let (stream, addr) = dial(addrs)
                 .await
-                .map_err(|error| anyhow::anyhow!("Could not resolve {host}: {error}"))?
-                .collect(),
-        );
-        if addrs.is_empty() {
-            anyhow::bail!("{host} resolved to no address");
+                .map_err(|error| anyhow::anyhow!("Could not reach {host}: {error}"))?;
+            websocket(&self.connector, uri, &host, stream, &format!("to {addr}")).await
         }
-        let (stream, addr) = dial(addrs)
-            .await
-            .map_err(|error| anyhow::anyhow!("Could not reach {host}: {error}"))?;
-        websocket(&self.connector, uri, &host, stream, &format!("to {addr}")).await
+        .await;
+        dial.map_err(Into::into)
     }
 }
 

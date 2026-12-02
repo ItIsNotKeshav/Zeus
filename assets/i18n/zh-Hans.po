@@ -3018,6 +3018,32 @@ msgstr "没有可与新成员分享的最近文字消息。"
 msgid "The new members were added, but the recent messages could not be shared."
 msgstr "已添加新成员，但无法分享最近的消息。"
 
+#: src/ui/labels.rs
+msgid "Labels marked with a phone are your WhatsApp lists and stay in step with your phone. The others stay on this computer. Nobody you chat with sees either."
+msgstr "带手机标记的标签是你的 WhatsApp 列表，会与手机保持同步。其他标签只保存在这台电脑上。和你聊天的人都看不到。"
+
+#: src/ui/labels.rs
+msgid "Also on my phone"
+msgstr "同时保存在我的手机上"
+
+#: src/ui/labels.rs
+msgid "Syncs with your phone"
+msgstr "与手机同步"
+
+#: src/app.rs src/ui/labels.rs
+#, rust-format
+msgid "Your phone has {limit} labels, the most WhatsApp allows."
+msgstr "你的手机已有 {limit} 个标签，已达 WhatsApp 上限。"
+
+#: src/app.rs
+msgid "Connect to WhatsApp to change labels that sync with your phone."
+msgstr "连接 WhatsApp 后才能更改与手机同步的标签。"
+
+#: src/app.rs
+msgid "Your phone didn't take the label change. Zeus shows what your phone has."
+msgstr "手机没有接受这次标签更改。Zeus 显示的是手机上的内容。"
+
+
 #~ msgid "Back to the chats"
 #~ msgstr "返回聊天"
 

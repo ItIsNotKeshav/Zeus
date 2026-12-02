@@ -3123,6 +3123,32 @@ msgstr "Non c'erano messaggi di testo recenti da condividere con i nuovi membri.
 msgid "The new members were added, but the recent messages could not be shared."
 msgstr "I nuovi membri sono stati aggiunti, ma non è stato possibile condividere i messaggi recenti."
 
+#: src/ui/labels.rs
+msgid "Labels marked with a phone are your WhatsApp lists and stay in step with your phone. The others stay on this computer. Nobody you chat with sees either."
+msgstr "Le etichette con un telefono sono le tue liste WhatsApp e restano sincronizzate con il telefono. Le altre restano su questo computer. Nessuno con cui chatti le vede."
+
+#: src/ui/labels.rs
+msgid "Also on my phone"
+msgstr "Anche sul mio telefono"
+
+#: src/ui/labels.rs
+msgid "Syncs with your phone"
+msgstr "Sincronizzata con il telefono"
+
+#: src/app.rs src/ui/labels.rs
+#, rust-format
+msgid "Your phone has {limit} labels, the most WhatsApp allows."
+msgstr "Il tuo telefono ha {limit} etichette, il massimo consentito da WhatsApp."
+
+#: src/app.rs
+msgid "Connect to WhatsApp to change labels that sync with your phone."
+msgstr "Connettiti a WhatsApp per modificare le etichette sincronizzate con il telefono."
+
+#: src/app.rs
+msgid "Your phone didn't take the label change. Zeus shows what your phone has."
+msgstr "Il telefono non ha accettato la modifica dell’etichetta. Zeus mostra ciò che ha il telefono."
+
+
 #~ msgid "Back to the chats"
 #~ msgstr "Torna alle chat"
 
