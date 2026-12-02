@@ -212,8 +212,11 @@ impl ChatKind {
     }
 }
 
-/// A local chat label: a name, a colour, and nothing that leaves this computer.
-/// Not a WhatsApp Business label; ZapFast neither reads nor syncs those.
+/// A chat label: a name, a colour, and the chats that wear it.
+///
+/// A local label stays on this computer. A synced one is a WhatsApp list
+/// (a Business label) that Zeus keeps in step with the phone; its id starts
+/// with [`crate::archive::SYNCED_PREFIX`].
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Label {
     pub id: String,
@@ -221,6 +224,9 @@ pub struct Label {
     /// `#rrggbb`, lower case.
     pub color_hex: String,
     pub created_at: i64,
+    /// Kept in step with the phone.
+    #[serde(default)]
+    pub synced: bool,
 }
 
 /// Chat-list filter chosen from the chips under the search field.
@@ -409,7 +415,8 @@ pub struct Chat {
     /// WhatsApp turned off, which is not the same as never having heard about
     /// it: `None` means nobody has said.
     pub ephemeral_expiration: Option<u32>,
-    /// Labels worn by this chat, in creation order. Local to this computer.
+    /// Labels worn by this chat: local ones in creation order, then the
+    /// phone's.
     pub labels: Vec<String>,
     /// This chat's own notification sound; `None` follows Settings.
     pub notification_sound: Option<crate::settings::NotificationSound>,
@@ -3587,10 +3594,12 @@ pub enum Action {
         chat: ChatId,
         labels: Vec<String>,
     },
-    /// Creates a label from the name and colour in the manager dialog.
+    /// Creates a label from the name and colour in the manager dialog;
+    /// `synced` makes it a WhatsApp list on the phone too.
     CreateLabel {
         name: String,
         color_hex: String,
+        synced: bool,
     },
     /// Renames and recolours a label.
     UpdateLabel {

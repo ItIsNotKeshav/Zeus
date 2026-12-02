@@ -47,7 +47,7 @@ impl Worker {
                     let Ok(message) = wa::Message::decode_from_slice(&raw) else {
                         continue;
                     };
-                    let base = message.get_base_message();
+                    let base = message.base_message();
                     if definition(base).is_none() {
                         continue;
                     }
@@ -98,7 +98,7 @@ impl Worker {
 }
 
 fn secret(message: &wa::Message) -> Option<&[u8]> {
-    let base = message.get_base_message();
+    let base = message.base_message();
     message
         .message_context_info
         .as_option()
@@ -343,7 +343,7 @@ impl Worker {
         };
         let definition = raw
             .as_ref()
-            .and_then(|raw| definition(raw.get_base_message()));
+            .and_then(|raw| definition(raw.base_message()));
         if let Some(poll) = definition {
             state.selectable = poll.selectable_options_count.unwrap_or(0) as usize;
             state.hide_voter_names = poll.hide_participant_name.unwrap_or(false);
@@ -1320,7 +1320,7 @@ mod tests {
             poll
         });
         // The secret lives on the outer wrapper, as with ephemeral polls.
-        // get_base_message unwraps ephemeral_message, so definition(base)
+        // base_message unwraps ephemeral_message, so definition(base)
         // resolves; a V4 wrapper would not be unwrapped here.
         let mut wrapper = wa::message::FutureProofMessage::default();
         wrapper.message = MessageField::some(inner);

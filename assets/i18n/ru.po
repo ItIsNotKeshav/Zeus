@@ -3140,6 +3140,32 @@ msgstr "Нет недавних текстовых сообщений, кото�
 msgid "The new members were added, but the recent messages could not be shared."
 msgstr "Новые участники добавлены, но поделиться недавними сообщениями не удалось."
 
+#: src/ui/labels.rs
+msgid "Labels marked with a phone are your WhatsApp lists and stay in step with your phone. The others stay on this computer. Nobody you chat with sees either."
+msgstr "Метки с телефоном — это ваши списки WhatsApp, они синхронизируются с телефоном. Остальные остаются на этом компьютере. Ваши собеседники их не видят."
+
+#: src/ui/labels.rs
+msgid "Also on my phone"
+msgstr "Также на моём телефоне"
+
+#: src/ui/labels.rs
+msgid "Syncs with your phone"
+msgstr "Синхронизируется с телефоном"
+
+#: src/app.rs src/ui/labels.rs
+#, rust-format
+msgid "Your phone has {limit} labels, the most WhatsApp allows."
+msgstr "На телефоне {limit} меток — это максимум WhatsApp."
+
+#: src/app.rs
+msgid "Connect to WhatsApp to change labels that sync with your phone."
+msgstr "Подключитесь к WhatsApp, чтобы менять метки, синхронизируемые с телефоном."
+
+#: src/app.rs
+msgid "Your phone didn't take the label change. Zeus shows what your phone has."
+msgstr "Телефон не принял изменение метки. Zeus показывает то, что есть на телефоне."
+
+
 #~ msgid "Back to the chats"
 #~ msgstr "Вернуться к чатам"
 
