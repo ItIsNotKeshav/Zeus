@@ -416,6 +416,29 @@ pub fn day_label(locale: Locale, unix_seconds: i64) -> String {
     }
 }
 
+/// The line in the transcript that says when the messages under it began:
+/// the day and the time on one line, as "Today 9:11 AM", "Monday 21:14",
+/// "23 Sep 9:14 AM", or "23 Sep 2025 9:14 AM" in another year.
+pub fn separator_stamp(locale: Locale, unix_seconds: i64) -> String {
+    let Some(when) = zoned(unix_seconds) else {
+        return String::new();
+    };
+    let date = when.date();
+    let today = today();
+    let days = today
+        .since(date)
+        .map(|span| span.get_days())
+        .unwrap_or(i32::MAX);
+    let day = match days {
+        ..=0 => crate::i18n::gettext(locale, "Today").into_owned(),
+        1 => crate::i18n::gettext(locale, "Yesterday").into_owned(),
+        2..=6 => weekday_name(locale, date.weekday()),
+        _ if date.year() == today.year() => day_and_month(locale, date),
+        _ => short_date(locale, date),
+    };
+    format!("{day} {}", hour_minute(&when))
+}
+
 /// Local calendar day used to group messages.
 pub fn day_key(unix_seconds: i64) -> Option<Date> {
     zoned(unix_seconds).map(|when| when.date())
@@ -1430,6 +1453,35 @@ mod tests {
                 assert!(!line.contains('{'), "{locale:?} {days}: {line}");
             }
         }
+    }
+
+    #[test]
+    fn separator_stamps_put_the_day_and_time_on_one_line() {
+        // Wednesday 2 December 2026, 15:00 UTC.
+        let now = 1_796_223_600;
+        let _clock = fixed_clock::set(fixed_clock::Clock {
+            now,
+            zone: jiff::tz::TimeZone::UTC,
+            twelve_hour: true,
+        });
+        let hours = |hours: i64| now - hours * 3600;
+        assert_eq!(separator_stamp(Locale::English, hours(6)), "Today 9:00 AM");
+        assert_eq!(
+            separator_stamp(Locale::English, hours(24)),
+            "Yesterday 3:00 PM"
+        );
+        assert_eq!(
+            separator_stamp(Locale::English, hours(48)),
+            "Monday 3:00 PM"
+        );
+        assert_eq!(
+            separator_stamp(Locale::English, hours(24 * 10)),
+            "22 Nov 3:00 PM"
+        );
+        assert_eq!(
+            separator_stamp(Locale::English, hours(24 * 365)),
+            "2 Dec 2025 3:00 PM"
+        );
     }
 
     #[test]

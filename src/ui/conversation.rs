@@ -2995,8 +2995,12 @@ fn estimated_height(
     // chip above the first message of a day, the time line after a pause,
     // and any pin notice this row carries.
     40.0 + body
-        + if new_day { 36.0 } else { 0.0 }
-        + if time_line { TIME_LINE_HEIGHT } else { 0.0 }
+        + if new_day { 44.0 } else { 0.0 }
+        + if time_line && !new_day {
+            TIME_LINE_HEIGHT
+        } else {
+            0.0
+        }
         + notices as f32 * PIN_NOTICE_HEIGHT
 }
 
@@ -3127,7 +3131,7 @@ fn sticky_date<R>(
     );
     overlay.set_clip_rect(viewport);
     overlay.multiply_opacity(opacity);
-    widgets::chip(
+    widgets::date_chip(
         &mut overlay,
         palette,
         &crate::util::day_label(locale, timestamp),
@@ -3855,15 +3859,19 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                         }
                         let ui = &mut row_ui;
                         if new_day {
+                            // The day and the time its first message came,
+                            // on one line. With every bubble saying its own
+                            // time, the day alone.
+                            let label = if view.time_inside {
+                                crate::util::day_label(app.locale, message.timestamp)
+                            } else {
+                                crate::util::separator_stamp(app.locale, message.timestamp)
+                            };
                             ui.add_space(crate::theme::SPACE_S);
                             ui.vertical_centered(|ui| {
-                                widgets::chip(
-                                    ui,
-                                    &palette,
-                                    &crate::util::day_label(app.locale, message.timestamp),
-                                );
+                                widgets::date_chip(ui, &palette, &label);
                             });
-                            ui.add_space(crate::theme::SPACE_XS);
+                            ui.add_space(crate::theme::SPACE_S);
                         }
                         for _ in 0..here {
                             let Some(notice) = notices.get(placed) else {
@@ -3935,8 +3943,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                         } else {
                             first_in_run
                         };
-                        if time_line {
-                            time_line_row(ui, &palette, message.timestamp, new_day);
+                        if time_line && !new_day {
+                            time_line_row(ui, &palette, app.locale, message.timestamp);
                         } else if first_in_run && !new_day && previous.is_some() {
                             ui.add_space(if palette.bubbles == theme::BubbleStyle::Nothing {
                                 12.0
@@ -5938,12 +5946,23 @@ fn bubble_frame(
             ui.spacing_mut().item_spacing.y = 4.0;
             if show_sender && view.chat.is_group() {
                 let name = (view.names_or)(&message.sender, message.sender_name.as_deref());
-                let response = widgets::rich_text(
-                    ui,
-                    &name,
-                    theme::semibold(theme::TEXT_CONTROL),
-                    palette.sender(crate::util::hue(&message.sender)),
-                );
+                // Over a file card, lined up with the card's contents.
+                let room = attachment_text_margin(&palette, message);
+                let response = Frame::new()
+                    .inner_margin(Margin {
+                        bottom: 0,
+                        right: 0,
+                        ..room
+                    })
+                    .show(ui, |ui| {
+                        widgets::rich_text(
+                            ui,
+                            &name,
+                            theme::semibold(theme::TEXT_CONTROL),
+                            palette.sender(crate::util::hue(&message.sender)),
+                        )
+                    })
+                    .inner;
                 let response = ui
                     .interact(
                         response.rect,
@@ -7852,7 +7871,7 @@ pub(crate) fn still_transcript(
             first_in_run
         };
         if time_line {
-            time_line_row(ui, &palette, message.timestamp, false);
+            time_line_row(ui, &palette, view.locale, message.timestamp);
         } else if first_in_run && previous.is_some() {
             ui.add_space(if palette.bubbles == theme::BubbleStyle::Nothing {
                 12.0
@@ -8866,16 +8885,26 @@ fn content(
                 actions,
             );
             caption.as_ref().and_then(|caption| {
-                rich_body(
-                    ui,
-                    view,
-                    message,
-                    caption,
-                    width,
-                    footer_reserve,
-                    Some(width),
-                    actions,
-                )
+                // Under the card, lined up with its icon and with the words
+                // of the text bubbles around it, with a text bubble's room
+                // below.
+                let room = attachment_text_margin(&view.palette, message);
+                let width = (width - room.sum().x).max(0.0);
+                Frame::new()
+                    .inner_margin(Margin { top: 0, ..room })
+                    .show(ui, |ui| {
+                        rich_body(
+                            ui,
+                            view,
+                            message,
+                            caption,
+                            width,
+                            footer_reserve,
+                            Some(width),
+                            actions,
+                        )
+                    })
+                    .inner
             })
         }
         Content::Location {
