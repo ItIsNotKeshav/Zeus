@@ -33,6 +33,43 @@ pub struct PhoneView {
     pub memberships: Vec<(String, String)>,
 }
 
+/// What a change made here looked like before, put back when the phone
+/// refused it and its view could not be read either.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PhoneUndo {
+    /// A renamed or recoloured list, as it was.
+    Label(PhoneLabel),
+    /// A deleted list and the chats that wore it, as `(chat, wire chat)`.
+    Deleted {
+        label: PhoneLabel,
+        chats: Vec<(String, String)>,
+    },
+    /// One chat's label changes, to be reversed.
+    Chat {
+        chat: String,
+        changes: crate::archive::PhoneLabelChanges,
+    },
+}
+
+/// What a write to the phone, or a reading of its lists, came back with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PhoneAnswer {
+    /// A list the phone took, filed before the view.
+    pub written: Option<PhoneLabel>,
+    /// The library's complete view, when it has one; it replaces what is
+    /// filed.
+    pub view: Option<PhoneView>,
+    /// The phone did not take the change.
+    pub failed: bool,
+    /// The one-time rebuild was asked for.
+    pub rebuilt: bool,
+    /// The account session the work started in: an answer from before a
+    /// logout or account switch is dropped.
+    pub session: u64,
+    /// Put back when the change failed and no view came.
+    pub undo: Option<PhoneUndo>,
+}
+
 /// What one list edit from the phone does here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PhoneEdit {
@@ -201,17 +238,21 @@ impl Worker {
         }
     }
 
-    /// The answer to a write, or to a reading of the view.
-    pub(super) async fn phone_labels_answered(
-        &mut self,
-        written: Option<PhoneLabel>,
-        view: Option<PhoneView>,
-        failed: bool,
-    ) {
-        if failed {
+    /// The answer to a write, or to a reading of the view. One that started
+    /// before a logout or account switch is dropped: it would bring the old
+    /// account's lists back into the archive.
+    pub(super) async fn phone_labels_answered(&mut self, answer: PhoneAnswer) {
+        if answer.session != self.account_session {
+            log::info!("phone labels: dropped an answer from an earlier session");
+            return;
+        }
+        if answer.rebuilt {
+            self.phone_labels_rebuilt();
+        }
+        if answer.failed {
             self.emit(Event::Error(NOT_WRITTEN.to_owned()));
         }
-        if let Some(label) = written
+        if let Some(label) = answer.written
             && self
                 .archive
                 .upsert_phone_label(&label, crate::util::now())
@@ -219,8 +260,52 @@ impl Worker {
         {
             self.emit_labels();
         }
-        if let Some(view) = view {
-            self.apply_phone_view(view).await;
+        match (answer.view, answer.undo) {
+            (Some(view), _) => self.apply_phone_view(view).await,
+            // Without a view, nothing says what the phone has: put back what
+            // was there before the change, so it does not pass for the phone's.
+            (None, Some(undo)) if answer.failed => self.undo_phone_change(undo),
+            (None, _) => {}
+        }
+    }
+
+    /// Reverses a change made here that the phone refused.
+    fn undo_phone_change(&mut self, undo: PhoneUndo) {
+        match undo {
+            PhoneUndo::Label(label) => {
+                if let Err(error) = self.archive.upsert_phone_label(&label, crate::util::now()) {
+                    log::warn!("could not put a phone label back: {error}");
+                }
+                self.emit_labels();
+            }
+            PhoneUndo::Deleted { label, chats } => {
+                if let Err(error) = self.archive.upsert_phone_label(&label, crate::util::now()) {
+                    log::warn!("could not put a phone label back: {error}");
+                    return;
+                }
+                for (chat, wire_chat) in &chats {
+                    let _ =
+                        self.archive
+                            .set_phone_membership(chat, &label.wire_id, wire_chat, true);
+                }
+                self.emit_labels();
+                for (chat, _) in chats {
+                    self.emit_chat(&chat);
+                }
+            }
+            PhoneUndo::Chat { chat, changes } => {
+                for label in &changes.added {
+                    let _ = self
+                        .archive
+                        .set_phone_membership(&chat, label, &chat, false);
+                }
+                for (label, wire_chat) in &changes.removed {
+                    let _ = self
+                        .archive
+                        .set_phone_membership(&chat, label, wire_chat, true);
+                }
+                self.emit_chat(&chat);
+            }
         }
     }
 
@@ -233,6 +318,7 @@ impl Worker {
         };
         let rebuild = !matches!(self.archive.meta(REBUILT_META), Ok(Some(_)));
         let commands = self.commands.clone();
+        let session = self.account_session;
         tokio::spawn(async move {
             let labels = client.labels();
             let mut view = match labels.view().await {
@@ -252,17 +338,19 @@ impl Worker {
                     Err(error) => log::warn!("could not rebuild the phone's labels: {error}"),
                 }
             }
-            let _ = commands.send(Command::PhoneLabels {
-                written: None,
+            let _ = commands.send(Command::PhoneLabels(PhoneAnswer {
                 view: phone_view(&view),
-                failed: false,
                 rebuilt,
-            });
+                session,
+                ..PhoneAnswer::default()
+            }));
         });
     }
 
-    /// Runs one write against the phone, then reads the view back.
-    fn write_phone_labels<F, Fut>(&self, write: F)
+    /// Runs one write against the phone, then reads the view back. `undo`
+    /// puts back a change already filed here if the write fails and the view
+    /// cannot be read.
+    fn write_phone_labels<F, Fut>(&self, undo: Option<PhoneUndo>, write: F)
     where
         F: FnOnce(Arc<Client>) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = WriteResult> + Send + 'static,
@@ -272,6 +360,7 @@ impl Worker {
             return;
         };
         let commands = self.commands.clone();
+        let session = self.account_session;
         tokio::spawn(async move {
             let (written, failed) = match write(client.clone()).await {
                 Ok(written) => (written, false),
@@ -284,12 +373,14 @@ impl Worker {
                 Ok(view) => phone_view(&view),
                 Err(_) => None,
             };
-            let _ = commands.send(Command::PhoneLabels {
+            let _ = commands.send(Command::PhoneLabels(PhoneAnswer {
                 written,
                 view,
                 failed,
                 rebuilt: false,
-            });
+                session,
+                undo,
+            }));
         });
     }
 
@@ -297,7 +388,7 @@ impl Worker {
     /// since only then is its id known.
     pub(super) fn create_phone_label(&mut self, name: String, color_hex: String) {
         let color = phone_color_index(&color_hex);
-        self.write_phone_labels(move |client| async move {
+        self.write_phone_labels(None, move |client| async move {
             let labels = client.labels();
             let guard = labels.guard().map_err(|error| error.to_string())?;
             let view = guard.view().await.map_err(|error| error.to_string())?;
@@ -332,6 +423,7 @@ impl Worker {
             self.emit(Event::Error(OFFLINE.to_owned()));
             return;
         }
+        let before = self.archive.phone_label(&wire_id).ok().flatten();
         match self.archive.update_label(id, name, color_hex) {
             Ok(true) => self.emit_labels(),
             Ok(false) => {
@@ -346,7 +438,7 @@ impl Worker {
         let Ok(Some(filed)) = self.archive.phone_label(&wire_id) else {
             return;
         };
-        self.write_phone_labels(move |client| async move {
+        self.write_phone_labels(before.map(PhoneUndo::Label), move |client| async move {
             let labels = client.labels();
             let guard = labels.guard().map_err(|error| error.to_string())?;
             let view = guard.view().await.map_err(|error| error.to_string())?;
@@ -372,6 +464,13 @@ impl Worker {
             self.emit(Event::Error(OFFLINE.to_owned()));
             return;
         }
+        let undo = match (
+            self.archive.phone_label(&wire_id),
+            self.archive.phone_label_memberships(&wire_id),
+        ) {
+            (Ok(Some(label)), Ok(chats)) => Some(PhoneUndo::Deleted { label, chats }),
+            _ => None,
+        };
         match self.archive.remove_phone_label(&wire_id) {
             Ok(chats) => {
                 self.emit_labels();
@@ -384,7 +483,7 @@ impl Worker {
                 return;
             }
         }
-        self.write_phone_labels(move |client| async move {
+        self.write_phone_labels(undo, move |client| async move {
             let labels = client.labels();
             let guard = labels.guard().map_err(|error| error.to_string())?;
             guard
@@ -441,7 +540,11 @@ impl Worker {
             return;
         }
         let chat = chat.to_owned();
-        self.write_phone_labels(move |client| async move {
+        let undo = PhoneUndo::Chat {
+            chat: chat.clone(),
+            changes: changes.clone(),
+        };
+        self.write_phone_labels(Some(undo), move |client| async move {
             let chat_jid: Jid = chat.parse().map_err(|_| "bad chat id".to_owned())?;
             let removed: Vec<(String, Jid)> = changes
                 .removed
@@ -695,7 +798,14 @@ mod tests {
             }],
             memberships: vec![("10".to_owned(), PEER_LID.to_owned())],
         };
-        worker.phone_labels_answered(None, Some(view), false).await;
+        let session = worker.account_session;
+        worker
+            .phone_labels_answered(PhoneAnswer {
+                view: Some(view),
+                session,
+                ..PhoneAnswer::default()
+            })
+            .await;
         let labels = worker.archive.labels().unwrap();
         assert_eq!(
             labels
@@ -707,6 +817,108 @@ mod tests {
         assert_eq!(
             worker.archive.chat_labels(PEER).unwrap(),
             vec!["wa:10".to_owned()]
+        );
+    }
+
+    fn failed(undo: PhoneUndo, session: u64) -> PhoneAnswer {
+        PhoneAnswer {
+            failed: true,
+            session,
+            undo: Some(undo),
+            ..PhoneAnswer::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_change_without_a_view_is_put_back() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        worker.archive.ensure_chat(PEER, "Ana").unwrap();
+        worker
+            .handle_wa_event(edit_event("2", edit("Clients")))
+            .await;
+        worker
+            .archive
+            .set_phone_membership(PEER, "2", PEER_LID, true)
+            .unwrap();
+        let before = worker.archive.phone_label("2").unwrap().unwrap();
+        let session = worker.account_session;
+
+        // A rename the phone refused, with no view to say what it has.
+        worker
+            .archive
+            .update_label("wa:2", "Renamed", "#000000")
+            .unwrap();
+        worker
+            .phone_labels_answered(failed(PhoneUndo::Label(before.clone()), session))
+            .await;
+        assert_eq!(
+            worker.archive.phone_label("2").unwrap(),
+            Some(before.clone())
+        );
+
+        // A delete the phone refused brings the list and its chat back.
+        let chats = worker.archive.phone_label_memberships("2").unwrap();
+        worker.archive.remove_phone_label("2").unwrap();
+        worker
+            .phone_labels_answered(failed(
+                PhoneUndo::Deleted {
+                    label: before.clone(),
+                    chats,
+                },
+                session,
+            ))
+            .await;
+        assert_eq!(
+            worker.archive.chat_labels(PEER).unwrap(),
+            vec!["wa:2".to_owned()]
+        );
+
+        // A chat taken off the list goes back on, under the phone's chat id.
+        let changes = worker.archive.set_chat_labels(PEER, &[]).unwrap();
+        worker
+            .phone_labels_answered(failed(
+                PhoneUndo::Chat {
+                    chat: PEER.to_owned(),
+                    changes,
+                },
+                session,
+            ))
+            .await;
+        assert_eq!(
+            worker.archive.phone_label_memberships("2").unwrap(),
+            vec![(PEER.to_owned(), PEER_LID.to_owned())]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_from_an_earlier_session_is_dropped() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let stale = worker.account_session;
+        worker.account_session = worker.account_session.wrapping_add(1);
+        worker
+            .phone_labels_answered(PhoneAnswer {
+                view: Some(PhoneView {
+                    labels: vec![PhoneLabel {
+                        wire_id: "4".to_owned(),
+                        name: "Old account".to_owned(),
+                        color: None,
+                        order_index: None,
+                    }],
+                    memberships: Vec::new(),
+                }),
+                written: Some(PhoneLabel {
+                    wire_id: "5".to_owned(),
+                    name: "Also old".to_owned(),
+                    color: None,
+                    order_index: None,
+                }),
+                session: stale,
+                ..PhoneAnswer::default()
+            })
+            .await;
+        assert!(
+            worker.archive.labels().unwrap().is_empty(),
+            "a logout's late answer leaves the archive alone"
         );
     }
 

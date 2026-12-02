@@ -1180,15 +1180,8 @@ pub enum Command {
         kind: crate::privacy::PrivacyKind,
     },
     /// Internal: the answer to a label write on the phone, or a reading of
-    /// the phone's lists. `written` is a list the phone took; `view` is the
-    /// library's complete view, when it has one, which replaces what is
-    /// filed; `rebuilt` means the one-time rebuild was asked for.
-    PhoneLabels {
-        written: Option<crate::archive::PhoneLabel>,
-        view: Option<worker::PhoneView>,
-        failed: bool,
-        rebuilt: bool,
-    },
+    /// the phone's lists.
+    PhoneLabels(worker::PhoneAnswer),
     /// Internal: followed channels and whether each is muted on the server.
     ChannelMutes(Vec<(String, bool)>),
     /// Internal: every followed channel and the name the server gives it

@@ -387,6 +387,15 @@ impl Archive {
         rows.collect()
     }
 
+    /// The chats wearing a phone label, each with the chat id the phone used.
+    pub fn phone_label_memberships(&self, wire_id: &str) -> Result<Vec<(String, String)>> {
+        let mut statement = self.connection.prepare(
+            "SELECT chat, wire_chat FROM synced_chat_labels WHERE label = ?1 ORDER BY chat",
+        )?;
+        let rows = statement.query_map(params![wire_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect()
+    }
+
     /// The chats wearing a phone label.
     pub fn phone_label_chats(&self, wire_id: &str) -> Result<Vec<String>> {
         let mut statement = self

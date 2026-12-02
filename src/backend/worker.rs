@@ -57,7 +57,7 @@ mod link_preview_setting;
 mod link_watch;
 mod new_group;
 mod phone_labels;
-pub(crate) use phone_labels::PhoneView;
+pub(crate) use phone_labels::PhoneAnswer;
 mod poll_history;
 mod polls;
 mod prefetch;
@@ -8866,17 +8866,7 @@ impl Worker {
             Command::DeleteLabel(id) if crate::archive::synced_wire_id(&id).is_some() => {
                 self.delete_phone_label(&id)
             }
-            Command::PhoneLabels {
-                written,
-                view,
-                failed,
-                rebuilt,
-            } => {
-                if rebuilt {
-                    self.phone_labels_rebuilt();
-                }
-                self.phone_labels_answered(written, view, failed).await;
-            }
+            Command::PhoneLabels(answer) => self.phone_labels_answered(answer).await,
             Command::UpdateLabel {
                 id,
                 name,

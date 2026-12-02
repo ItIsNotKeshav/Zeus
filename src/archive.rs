@@ -22,8 +22,8 @@ pub use favorites::Favorite;
 mod labels;
 pub use labels::{
     DEFAULT_COLOR, LABEL_LIMIT, NAME_LIMIT, PHONE_LABELS_NOT_WRITTEN, PHONE_LABELS_OFFLINE,
-    PhoneLabel, SYNCED_LABEL_LIMIT, SYNCED_PREFIX, phone_color_hex, phone_color_index,
-    synced_wire_id,
+    PhoneLabel, PhoneLabelChanges, SYNCED_LABEL_LIMIT, SYNCED_PREFIX, phone_color_hex,
+    phone_color_index, synced_wire_id,
 };
 mod pins;
 pub use pins::{Pinned, Pinner};
