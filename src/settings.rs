@@ -1008,7 +1008,14 @@ pub struct Settings {
     pub keep_chats_archived: bool,
     /// Proxy for WhatsApp, media, and updates, such as
     /// `socks5h://127.0.0.1:9050`. Empty follows `ALL_PROXY` / `HTTPS_PROXY`.
+    /// Only the address: its sign-in lives in the OS keyring, and is here
+    /// only where the keyring could not keep it. Connections and the
+    /// Settings field use [`Settings::proxy_url`].
     pub proxy: String,
+    /// The proxy's sign-in, read from the OS keyring; never written to
+    /// settings.json.
+    #[serde(skip)]
+    pub proxy_credentials: Option<crate::proxy::Credentials>,
     /// Ask GitHub whether a newer release exists. Settings no longer shows
     /// it: every copy checks, and the field stays so older files still load.
     pub check_for_updates: bool,
@@ -1165,6 +1172,7 @@ impl Default for Settings {
             cache_limit: CacheLimit::default(),
             keep_chats_archived: true,
             proxy: String::new(),
+            proxy_credentials: None,
             check_for_updates: true,
             update_channel: crate::updates::Channel::Stable,
             split_view: false,
@@ -1429,6 +1437,91 @@ impl Settings {
                 .map(<[f32; 2]>::from),
             position: self.window_x.zip(self.window_y).map(<[f32; 2]>::from),
             maximized: self.window_maximized,
+        }
+    }
+
+    /// The proxy as connections use it and the Settings field shows it: the
+    /// address in the file, with the sign-in from the OS keyring put back.
+    pub fn proxy_url(&self) -> String {
+        match &self.proxy_credentials {
+            Some(credentials) if !self.proxy.trim().is_empty() => {
+                crate::proxy::join(&self.proxy, credentials).unwrap_or_else(|| self.proxy.clone())
+            }
+            _ => self.proxy.clone(),
+        }
+    }
+
+    /// Chooses the proxy. Its sign-in goes to the OS keyring and only the
+    /// address stays in the settings. Where the keyring cannot keep it, the
+    /// whole URL stays in the settings, as before, rather than the sign-in
+    /// being lost.
+    pub fn set_proxy(&mut self, value: &str, keyring: &crate::proxy::Keyring) {
+        let value = value.trim();
+        let split = (!value.is_empty())
+            .then(|| crate::proxy::split(value).ok())
+            .flatten();
+        if let Some((address, Some(credentials))) = split {
+            match keyring.save(&credentials) {
+                Ok(()) => {
+                    self.proxy = address;
+                    self.proxy_credentials = Some(credentials);
+                }
+                Err(error) => {
+                    log::warn!(
+                        "the OS keyring could not keep the proxy sign-in, so the settings keep it: {error}"
+                    );
+                    self.proxy = value.to_owned();
+                    self.proxy_credentials = None;
+                }
+            }
+            return;
+        }
+        // No sign-in now, so none stays behind in the keyring.
+        if self.proxy_credentials.take().is_some()
+            && let Err(error) = keyring.forget()
+        {
+            log::warn!("could not remove the proxy sign-in from the OS keyring: {error}");
+        }
+        self.proxy = value.to_owned();
+    }
+
+    /// Moves a proxy sign-in that an older release wrote into settings.json
+    /// to the OS keyring, or reads the keyring's back for the address the
+    /// file keeps. Returns whether the file should be written again, without
+    /// the sign-in. Without a proxy, the keyring is never opened; where it
+    /// is unavailable, the file is left as it is and the next launch tries
+    /// again.
+    pub fn load_proxy_credentials(&mut self, keyring: &crate::proxy::Keyring) -> bool {
+        let value = self.proxy.trim().to_owned();
+        if value.is_empty() {
+            return false;
+        }
+        let Ok((address, credentials)) = crate::proxy::split(&value) else {
+            return false;
+        };
+        match credentials {
+            Some(credentials) => match keyring.save(&credentials) {
+                Ok(()) => {
+                    self.proxy = address;
+                    self.proxy_credentials = Some(credentials);
+                    true
+                }
+                Err(error) => {
+                    log::warn!(
+                        "the OS keyring could not take the proxy sign-in, so settings.json keeps it for now: {error}"
+                    );
+                    false
+                }
+            },
+            None => {
+                match keyring.load() {
+                    Ok(found) => self.proxy_credentials = found,
+                    Err(error) => {
+                        log::warn!("could not read the proxy sign-in from the OS keyring: {error}");
+                    }
+                }
+                false
+            }
         }
     }
 
@@ -1765,6 +1858,86 @@ impl AccountRoster {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn proxy_keyring() -> crate::proxy::Keyring {
+        crate::proxy::Keyring::in_store(keyring_core::mock::Store::new().unwrap())
+    }
+
+    /// An older release wrote the sign-in into settings.json; the next
+    /// launch moves it to the keyring and writes only the address.
+    #[test]
+    fn a_proxy_sign_in_moves_from_the_file_to_the_keyring() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        std::fs::write(
+            &path,
+            r#"{"version": 7, "proxy": "socks5h://me:hunter2@127.0.0.1:9050"}"#,
+        )
+        .unwrap();
+        let keyring = proxy_keyring();
+        let mut settings = Settings::load(&path);
+        assert!(settings.load_proxy_credentials(&keyring));
+        assert_eq!(settings.proxy, "socks5h://127.0.0.1:9050");
+        assert_eq!(settings.proxy_url(), "socks5h://me:hunter2@127.0.0.1:9050");
+        settings.save(&path).unwrap();
+        let file = std::fs::read_to_string(&path).unwrap();
+        assert!(!file.contains("hunter2"), "{file}");
+        assert!(!format!("{settings:?}").contains("hunter2"));
+
+        // The next launch finds the address and reads the sign-in back.
+        let mut again = Settings::load(&path);
+        assert_eq!(again.proxy, "socks5h://127.0.0.1:9050");
+        assert!(!again.load_proxy_credentials(&keyring));
+        assert_eq!(again.proxy_url(), "socks5h://me:hunter2@127.0.0.1:9050");
+    }
+
+    /// Without a keyring, the sign-in stays where it was rather than being
+    /// lost, and nothing panics.
+    #[test]
+    fn without_a_keyring_the_proxy_sign_in_stays_in_the_file() {
+        let keyring = crate::proxy::Keyring::unavailable();
+        let mut settings = Settings {
+            proxy: "http://me:hunter2@proxy.example:3128".into(),
+            ..Settings::default()
+        };
+        assert!(!settings.load_proxy_credentials(&keyring));
+        assert_eq!(settings.proxy, "http://me:hunter2@proxy.example:3128");
+        assert_eq!(settings.proxy_url(), settings.proxy);
+
+        let mut chosen = Settings::default();
+        chosen.set_proxy("http://you:pass@proxy.example:3128", &keyring);
+        assert_eq!(chosen.proxy, "http://you:pass@proxy.example:3128");
+        assert_eq!(chosen.proxy_credentials, None);
+    }
+
+    #[test]
+    fn choosing_a_proxy_keeps_its_sign_in_out_of_the_file() {
+        let keyring = proxy_keyring();
+        let mut settings = Settings::default();
+        settings.set_proxy(" http://me:hunter2@proxy.example:3128 ", &keyring);
+        assert_eq!(settings.proxy, "http://proxy.example:3128");
+        assert_eq!(settings.proxy_url(), "http://me:hunter2@proxy.example:3128");
+        let file = settings.contents().unwrap();
+        assert!(!file.contains("hunter2"), "{file}");
+        assert!(keyring.load().unwrap().is_some());
+
+        // A proxy without a sign-in leaves none behind in the keyring.
+        settings.set_proxy("socks5://127.0.0.1:1080", &keyring);
+        assert_eq!(settings.proxy, "socks5://127.0.0.1:1080");
+        assert_eq!(settings.proxy_url(), "socks5://127.0.0.1:1080");
+        assert_eq!(keyring.load().unwrap(), None);
+
+        settings.set_proxy("", &keyring);
+        assert_eq!(settings.proxy_url(), "");
+    }
+
+    /// No proxy, no keyring: a copy without one never opens it.
+    #[test]
+    fn without_a_proxy_the_keyring_is_left_alone() {
+        let mut settings = Settings::default();
+        assert!(!settings.load_proxy_credentials(&crate::proxy::Keyring::unavailable()));
+        assert_eq!(settings.proxy_credentials, None);
+    }
 
     #[test]
     fn auto_lock_offers_the_new_intervals_at_the_right_length() {

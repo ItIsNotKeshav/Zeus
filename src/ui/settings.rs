@@ -1263,7 +1263,7 @@ fn sections(app: &App) -> Vec<Section> {
         let id = egui::Id::new("settings-proxy-draft");
         let mut draft = ui
             .data(|data| data.get_temp::<String>(id))
-            .unwrap_or_else(|| app.settings.proxy.clone());
+            .unwrap_or_else(|| app.settings.proxy_url());
         let response = controls::Field::new(&mut draft)
             .hint("socks5h://127.0.0.1:9050")
             .show(ui, &palette);

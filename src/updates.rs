@@ -15,6 +15,27 @@ use std::time::Duration;
 /// How often a running copy asks GitHub for a newer release.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
 
+/// Backup publisher keys for rotating Zeus's Ed25519 update key without
+/// stranding installed copies. Each is 64 hexadecimal characters, like
+/// `assets/zeus-update-public-key.hex`; a release signed with any of them or
+/// with [`UpdateConfig::publisher_key`] is accepted. Empty until a rotation
+/// starts.
+///
+/// To rotate:
+/// 1. Make the new key pair and keep the private key safe beside the old
+///    one (`~/.zeus/`), never in the repository.
+/// 2. Add the new public key here, as an `include_str!` of its own file in
+///    `assets/`, and ship releases still signed with the old key, until most
+///    copies run one that trusts the new key.
+/// 3. Sign releases with the new key (the `ZEUS_UPDATE_SIGNING_KEY` secret),
+///    move its public key to `assets/zeus-update-public-key.hex`, and keep
+///    the old one here for a while so a copy signed either way still checks.
+/// 4. Drop the old key from this list once nothing needs it.
+///
+/// Losing the private key is what this guards against too: with a backup
+/// key's private half kept apart, releases can switch to it.
+pub const NEXT_PUBLISHER_KEYS: &[&str] = &[];
+
 /// Zeus's releases, signed with Zeus's own key, so a Zeus copy never takes a
 /// ZapFast release or the other way round. The repository is its name as
 /// GitHub has it now: download links must match it exactly, so a rename
@@ -27,6 +48,7 @@ pub const CONFIG: UpdateConfig = UpdateConfig {
         legacy_bundle_names: &[],
     },
     publisher_key: Some(include_str!("../assets/zeus-update-public-key.hex")),
+    additional_publisher_keys: NEXT_PUBLISHER_KEYS,
     ..UpdateConfig::new(
         "ItIsNotKeshav/Zeus",
         crate::brand::NAME,
@@ -82,6 +104,23 @@ mod tests {
         CONFIG.validate().unwrap();
         assert_eq!(CONFIG.current_version, env!("CARGO_PKG_VERSION"));
         assert_eq!(CONFIG.slug, "zeus");
+    }
+
+    /// The rotation slot is wired, and a key placed in it passes the same
+    /// checks as the publisher key.
+    #[test]
+    fn a_backup_publisher_key_is_accepted() {
+        assert_eq!(CONFIG.additional_publisher_keys, NEXT_PUBLISHER_KEYS);
+        const ROTATING: UpdateConfig = UpdateConfig {
+            additional_publisher_keys: &[include_str!("../assets/zeus-update-public-key.hex")],
+            ..CONFIG
+        };
+        ROTATING.validate().unwrap();
+        const BROKEN: UpdateConfig = UpdateConfig {
+            additional_publisher_keys: &["not a key"],
+            ..CONFIG
+        };
+        assert!(BROKEN.validate().is_err());
     }
 
     #[test]
