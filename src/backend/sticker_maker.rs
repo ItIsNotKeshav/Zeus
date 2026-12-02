@@ -134,7 +134,7 @@ pub fn open(path: &Path) -> Result<Source, String> {
             if preview.frames.is_empty() {
                 return Err("This file has no frames to show".to_owned());
             }
-            let duration_ms = length.min(MAX_SOURCE_MS).max(1);
+            let duration_ms = length.clamp(1, MAX_SOURCE_MS);
             Ok(Source {
                 kind,
                 width: size.0,

@@ -2072,8 +2072,8 @@ fn sound_section(
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if draft.sound_loading {
                 theme::spinner(ui, 14.0, palette.accent);
-            } else if draft.sound.is_some() {
-                if theme::icon_button(
+            } else if draft.sound.is_some()
+                && theme::icon_button(
                     ui,
                     Icon::Trash,
                     15.0,
@@ -2082,9 +2082,8 @@ fn sound_section(
                     &crate::i18n::gettext(locale, "Remove the sound"),
                 )
                 .clicked()
-                {
-                    app.actions.push(Action::RemoveStickerSound);
-                }
+            {
+                app.actions.push(Action::RemoveStickerSound);
             }
             if theme::soft_button(
                 ui,
