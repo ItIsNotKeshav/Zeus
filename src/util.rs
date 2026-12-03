@@ -889,7 +889,6 @@ pub fn hue(seed: &str) -> f32 {
 const MARK: &[u8] = include_bytes!("../packaging/icons/zeus.svg");
 /// The same mark without its rim and shading, which blur below this size.
 const SMALL_MARK: &[u8] = include_bytes!("../packaging/icons/zeus-small.svg");
-use crate::app_icons::SMALL_BELOW;
 
 /// Rasterizes the logo to straight-alpha RGBA.
 pub fn app_icon_rgba(size: usize) -> Vec<u8> {
@@ -901,7 +900,7 @@ pub fn app_icon_rgba(size: usize) -> Vec<u8> {
 }
 
 /// The artwork of the icon the app wears, its small version below
-/// [`SMALL_BELOW`] pixels.
+/// [`SMALL_BELOW`](crate::app_icons::SMALL_BELOW) pixels.
 fn current_mark(size: usize) -> &'static [u8] {
     crate::app_icons::current().svg_for(size)
 }
