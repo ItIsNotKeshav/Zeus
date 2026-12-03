@@ -304,8 +304,10 @@ mod tests {
         jiff::tz::TimeZone::UTC
     }
 
+    /// New York's rules since 2007, from a POSIX string rather than the time
+    /// zone database, which the Nix build's sandbox does not have.
     fn new_york() -> jiff::tz::TimeZone {
-        jiff::tz::TimeZone::get("America/New_York").unwrap()
+        jiff::tz::TimeZone::posix("EST5EDT,M3.2.0,M11.1.0").unwrap()
     }
 
     /// 2026-11-28 12:00:00 UTC.
