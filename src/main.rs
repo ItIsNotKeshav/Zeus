@@ -779,9 +779,9 @@ struct Shell {
     transparent: bool,
     update_receipt: Option<fastframe_update::Receipt>,
     app: fastframe_shell::Held<app::App>,
-    /// This window's unread count, drawn on its taskbar button.
+    /// This window's unread overlay on its taskbar button.
     #[cfg(target_os = "windows")]
-    taskbar: TaskbarBadge,
+    taskbar: zeus::notify::Taskbar,
     /// Starts each frame in step with the display, where the swap does not
     /// wait for it (macOS 13 and later).
     #[cfg(target_os = "macos")]
@@ -922,29 +922,6 @@ impl eframe::App for Shell {
     }
 }
 
-/// The taskbar button's icon: the logo, with the unread count drawn on it
-/// as a badge, redrawn only when the count changes. It replaces the
-/// pixel-font overlay, which Windows draws far smaller.
-#[cfg(target_os = "windows")]
-#[derive(Default)]
-struct TaskbarBadge(Option<(u32, zeus::app_icons::AppIcon)>);
-
-#[cfg(target_os = "windows")]
-impl TaskbarBadge {
-    fn show(&mut self, window: &winit::window::Window, count: u32) {
-        use winit::platform::windows::WindowExtWindows;
-        // A new app icon redraws it too: the taskbar button wears the icon.
-        let shown = (count, zeus::app_icons::current());
-        if self.0 == Some(shown) {
-            return;
-        }
-        self.0 = Some(shown);
-        const SIZE: u32 = 64;
-        let rgba = zeus::util::badged_icon_rgba(SIZE as usize, count);
-        window.set_taskbar_icon(winit::window::Icon::from_rgba(rgba, SIZE, SIZE).ok());
-    }
-}
-
 impl Shell {
     fn window_logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if !std::mem::replace(&mut self.window_recovery_checked, true) {
@@ -991,8 +968,14 @@ impl Shell {
             None => {}
         }
         #[cfg(target_os = "windows")]
-        if let (Some(window), Some(count)) = (frame.winit_window(), app.taskbar_badge_count()) {
-            self.taskbar.show(window, count);
+        if let (Some(window), Some(count)) = (frame.winit_window(), app.taskbar_badge_count())
+            && let Some(at) = self.taskbar.show(
+                window,
+                count,
+                &zeus::notify::badge_description(count, app.locale),
+            )
+        {
+            ctx.request_repaint_after(at.saturating_duration_since(std::time::Instant::now()));
         }
         // The chat header is 60 points and zooms; the linking screen keeps
         // AppKit's own 28-point strip.
