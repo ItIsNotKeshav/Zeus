@@ -192,6 +192,9 @@ rows sits in its own white rounded card.
   shows the chat that was already open.
 - **Shortcut to send message**: **Enter to send**, or **Ctrl+Enter to send**
   (Command+Enter on macOS), where Enter adds a line.
+- **Mention people with**: **@ only**, or `@` plus `/`, `+`, `#` or `&` to
+  open a group's member list. The extra key counts at the start of the
+  message or after a space; the message goes out with a normal mention.
 - **Download files automatically**: attachments up to 64 MiB download as they
   come into view. When off, click one to download it. Visible stickers still
   download automatically. Larger attachments download only when clicked.

@@ -3754,6 +3754,32 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.mention_selected = 0;
                 app.focus_composer = true;
             }
+            // Settings' other mention trigger opens the same list.
+            "mention-slash" => {
+                let group = SAMPLES[1].id;
+                app.settings.mention_trigger = crate::settings::MentionTrigger::Slash;
+                app.open_chat = Some(group.to_owned());
+                app.composer = "thanks /ol".to_owned();
+                app.mention_start = Some(7);
+                app.mention_selected = 0;
+                app.focus_composer = true;
+            }
+            // A picked person, drawn bold in the composer as the sent
+            // message shows them.
+            "mention-picked" => {
+                let group = SAMPLES[1].id;
+                app.open_chat = Some(group.to_owned());
+                if let Some(chat) = app.chat(group).cloned()
+                    && let Some((id, name)) = app
+                        .mention_candidates(&chat, "ol")
+                        .into_iter()
+                        .find(|(id, _)| id != crate::mentions::ALL_ID)
+                {
+                    app.composer = format!("thanks @{name} for the notes");
+                    app.demo_pick_mention(id, name);
+                }
+                app.focus_composer = true;
+            }
             "mention-everyone" => {
                 let group = SAMPLES[1].id;
                 app.open_chat = Some(group.to_owned());
@@ -6935,6 +6961,8 @@ mod tests {
             "typing",
             "composer-tools",
             "mention",
+            "mention-slash",
+            "mention-picked",
             "mention-everyone",
             "emoji-complete",
             "reply",

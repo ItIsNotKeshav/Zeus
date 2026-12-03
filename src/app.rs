@@ -6920,6 +6920,46 @@ impl App {
         self.follow_outgoing(quoted.as_ref());
     }
 
+    /// Byte ranges of the composer's picked mentions (`@Name`, and `@all`
+    /// where the chat can mention everyone), which the composer draws bold
+    /// as the sent message will show them.
+    pub(crate) fn composer_mention_ranges(&self) -> Vec<std::ops::Range<usize>> {
+        let text = self.composer.as_str();
+        let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
+        for mention in &self.composer_mentions {
+            let shown = format!("@{}", mention.name);
+            for (at, _) in text.match_indices(&shown) {
+                let end = at + shown.len();
+                let whole = text[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(|character| !character.is_alphanumeric());
+                if whole
+                    && !ranges
+                        .iter()
+                        .any(|known| known.start < end && at < known.end)
+                {
+                    ranges.push(at..end);
+                }
+            }
+        }
+        if self.current_chat().is_some_and(Chat::can_mention_everyone) {
+            for (at, _) in text.match_indices('@') {
+                if let Some(end) = crate::mentions::everyone_token_end(text, at) {
+                    ranges.push(at..end);
+                }
+            }
+        }
+        ranges.sort_by_key(|range| range.start);
+        ranges
+    }
+
+    /// Files a picked mention for the demo's composer pages.
+    #[cfg(feature = "demo")]
+    pub(crate) fn demo_pick_mention(&mut self, id: String, name: String) {
+        self.composer_mentions.push(ComposerMention { id, name });
+    }
+
     /// Snapshots selected mentions before the view queues an attachment send.
     pub(crate) fn composer_mentions(&self) -> Vec<ComposerMention> {
         self.composer_mentions.clone()
@@ -9365,9 +9405,15 @@ impl App {
                 let member = chat.is_some_and(|chat| {
                     chat.is_group() && chat.participants.iter().any(|known| known == &id)
                 });
-                let mention_at = start
-                    .checked_add(1)
-                    .is_some_and(|after| self.composer.get(start..after) == Some("@"));
+                // The list opens on `@` or on the trigger Settings picked;
+                // either way the person goes in as `@Name`, the form
+                // `encode_composer_mentions` turns into WhatsApp's token.
+                let trigger = self.settings.mention_trigger;
+                let mention_at = self.composer.get(start..).is_some_and(|rest| {
+                    rest.chars()
+                        .next()
+                        .is_some_and(|first| first.is_ascii() && trigger.starts_mention(first))
+                });
                 if (member || everyone)
                     && start <= end
                     && self.composer.is_char_boundary(start)
@@ -25610,6 +25656,52 @@ mod tests {
 
         let direct = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
         assert!(app.mention_candidates(&direct, "").is_empty());
+    }
+
+    #[test]
+    fn a_member_picked_after_another_trigger_goes_out_as_a_mention() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.settings.mention_trigger = crate::settings::MentionTrigger::Slash;
+        app.chats.push(group_chat(3));
+        app.open_chat("123@g.us".into());
+        app.composer = "hi /mi".into();
+
+        app.apply(
+            Action::InsertMention {
+                id: "1@s.whatsapp.net".into(),
+                name: "Mira".into(),
+                start: 3,
+                end: app.composer.len(),
+            },
+            &ctx,
+        );
+        assert_eq!(app.composer, "hi @Mira ");
+        assert_eq!(app.composer_mention_ranges(), vec![3..8]);
+
+        let (text, mentions) = app.encode_composer_mentions("123@g.us", app.composer.clone());
+        assert_eq!(text, "hi @1 ");
+        assert_eq!(mentions, vec!["1@s.whatsapp.net".to_owned()]);
+    }
+
+    #[test]
+    fn a_trigger_settings_did_not_pick_inserts_nothing() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.chats.push(group_chat(3));
+        app.open_chat("123@g.us".into());
+        app.composer = "hi /mi".into();
+        app.apply(
+            Action::InsertMention {
+                id: "1@s.whatsapp.net".into(),
+                name: "Mira".into(),
+                start: 3,
+                end: app.composer.len(),
+            },
+            &ctx,
+        );
+        assert_eq!(app.composer, "hi /mi");
+        assert!(app.composer_mentions.is_empty());
     }
 
     #[test]
