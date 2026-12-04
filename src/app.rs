@@ -8776,10 +8776,12 @@ impl App {
                 }
                 // Recheck the complete selection before dispatch. A destination may
                 // have become locked or read-only while the review was open.
+                // Locked chats are writable, but, as in the picker, never a
+                // forwarding destination.
                 let writable: std::collections::HashSet<_> = self
                     .chats
                     .iter()
-                    .filter(|chat| chat.can_send())
+                    .filter(|chat| chat.can_send() && !chat.locked)
                     .map(|chat| chat.id.clone())
                     .collect();
                 let count = self.forward_recipients.len();
