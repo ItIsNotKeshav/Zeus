@@ -521,8 +521,10 @@ impl Chat {
     }
 
     /// Newsletter publishing permissions are not supported by this client.
+    /// A locked chat is written to like any other once the locked folder is
+    /// open: it is only shown then, so the lock is the folder's, not ours.
     pub fn can_send(&self) -> bool {
-        !self.locked && !self.read_only && !self.left && self.kind != ChatKind::Broadcast
+        !self.read_only && !self.left && self.kind != ChatKind::Broadcast
     }
 
     /// A followed WhatsApp channel (newsletter).
