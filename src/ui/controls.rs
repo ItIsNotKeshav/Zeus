@@ -283,10 +283,15 @@ impl<'a> Field<'a> {
         if let Some(limit) = self.char_limit {
             edit = edit.char_limit(limit);
         }
-        let response = child.add_enabled(enabled, edit);
         // The padding is part of the field: pressing it focuses the text. It
         // is no stop of its own for Tab, which goes on to the next control.
-        if enabled && ui.interact(rect, id.with("pad"), Sense::CLICK).clicked() {
+        // It is laid down before the text, so the text is on top of it: the
+        // other way round the pad took every click on the text too, the text
+        // gave its focus up as "clicked elsewhere", and a field nothing
+        // focused for it (Settings' locked chats code) took no typing.
+        let pad = enabled.then(|| ui.interact(rect, id.with("pad"), Sense::CLICK));
+        let response = child.add_enabled(enabled, edit);
+        if pad.is_some_and(|pad| pad.clicked()) {
             ui.memory_mut(|memory| memory.request_focus(response.id));
         }
         theme::focus_outline(ui, response.id, rect, HEIGHT / 2.0);

@@ -1011,13 +1011,22 @@ fn sections(app: &App) -> Vec<Section> {
             // stored form, so there is nothing to read it back from.
             let code_id = egui::Id::new("settings-chat-lock-code");
             let mut code: String = ui.data_mut(|data| data.get_temp(code_id).unwrap_or_default());
-            let hint = crate::i18n::gettext(app.locale, "Secret code");
+            let hint = if app.settings.chat_lock_code_hash.is_some() {
+                crate::i18n::gettext(app.locale, "New secret code")
+            } else {
+                crate::i18n::gettext(app.locale, "Secret code")
+            };
             let response = controls::Field::new(&mut code)
+                .id(code_id)
                 .hint(&hint)
                 .password()
                 .show(ui, &palette);
-            if response.changed() {
+            // Saved once typing is done (Enter, Tab or a click elsewhere), not
+            // on every key: each save runs the slow code hash, and half a code
+            // would briefly be the one that opens the folder.
+            if response.lost_focus() && !code.trim().is_empty() {
                 let trimmed = code.trim().to_owned();
+                code.clear();
                 app.actions.push(Action::SetChatLockCode(Some(trimmed)));
             }
             if app.settings.chat_lock_code_hash.is_some()

@@ -148,6 +148,12 @@ const STARRED_LIMIT: usize = 200;
 const STICKER_SOUND_MIME: &str = "audio/ogg; codecs=opus";
 const ATTACHMENT_LIMIT_ERROR: &str =
     "This attachment is larger than the 64 MiB automatic download limit";
+/// The phone answered a re-upload request but no longer has the file.
+const REUPLOAD_REFUSED_ERROR: &str = "No longer available on WhatsApp's servers";
+/// A re-upload request went unanswered: the phone may be offline, so the
+/// file is not called gone and a tap tries again.
+const REUPLOAD_UNANSWERED_ERROR: &str =
+    "Your phone did not send this file again. Keep it online and tap to retry";
 /// The deadline of a download of unknown or small size.
 const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(120);
 /// The slowest transfer the deadline allows for beyond that: 128 KiB/s, so a
@@ -230,6 +236,39 @@ async fn download_attachment(
     fetch_attachment(client, downloadable, dir, path, limit, false).await
 }
 
+/// A failed attachment fetch, and whether the phone re-uploading the file
+/// could bring it back.
+struct FetchFailure {
+    text: String,
+    /// The CDN refused the reference, served something that did not decrypt,
+    /// or there was no usable reference at all: what an old file from history
+    /// sync looks like once its link has expired (#162). Not a transfer that
+    /// lost its network, a local write, or the size limit.
+    stale: bool,
+}
+
+/// Whether `error` is the kind of failure a media re-upload can fix.
+fn reupload_may_help(error: &whatsapp_rust::download::ClientDownloadError) -> bool {
+    use whatsapp_rust::ErrorChainExt;
+    use whatsapp_rust::download::{ClientDownloadError as E, MediaDecryptionError};
+    match error {
+        E::ReferenceRejected(_) | E::NoHosts | E::NoHostsAfterRefresh(_) | E::Preparation(_) => {
+            true
+        }
+        // Every host failed: with an HTTP answer or a file that did not
+        // verify, the reference is stale; with only a broken connection, a
+        // re-upload request would fail the same way and count toward the
+        // server's limit for nothing.
+        E::HostsUnreachable(_) => {
+            error.http_status().is_some_and(|status| status < 500)
+                || error
+                    .sources()
+                    .any(|cause| cause.is::<MediaDecryptionError>())
+        }
+        _ => false,
+    }
+}
+
 /// [`download_attachment`], and with `keep_others` a file already at `path`
 /// stays: the download takes the first free `name (n).ext` instead, as in
 /// the reader's own download folder. Returns where the file landed.
@@ -241,13 +280,29 @@ async fn fetch_attachment(
     limit: u64,
     keep_others: bool,
 ) -> Result<PathBuf, String> {
+    fetch_attachment_checked(client, downloadable, dir, path, limit, keep_others)
+        .await
+        .map_err(|failure| failure.text)
+}
+
+/// [`fetch_attachment`], saying whether a failure looks like an expired
+/// reference that a re-upload could replace.
+async fn fetch_attachment_checked(
+    client: &Client,
+    downloadable: &dyn Downloadable,
+    dir: &Path,
+    path: &Path,
+    limit: u64,
+    keep_others: bool,
+) -> Result<PathBuf, FetchFailure> {
+    let plain = |text: String| FetchFailure { text, stale: false };
     if downloadable.file_length().is_some_and(|size| size > limit) {
-        return Err(ATTACHMENT_LIMIT_ERROR.to_owned());
+        return Err(plain(ATTACHMENT_LIMIT_ERROR.to_owned()));
     }
     tokio::fs::create_dir_all(dir)
         .await
-        .map_err(|error| error.to_string())?;
-    let (temporary, file) = temporary_attachment_file(path)?;
+        .map_err(|error| plain(error.to_string()))?;
+    let (temporary, file) = temporary_attachment_file(path).map_err(plain)?;
     let _staged = Staged(temporary.clone());
     let result = client
         .download_to_writer(
@@ -265,19 +320,21 @@ async fn fetch_attachment(
             if keep_others {
                 publish_beside(&temporary, path)
                     .await
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| plain(error.to_string()))
             } else {
                 publish_attachment(&temporary, path)
                     .await
                     .map(|()| path.to_path_buf())
+                    .map_err(plain)
             }
         }
         Err(error) => {
-            let error = error.to_string();
-            if error.contains(ATTACHMENT_LIMIT_ERROR) {
-                Err(ATTACHMENT_LIMIT_ERROR.to_owned())
+            let stale = reupload_may_help(&error);
+            let text = error.to_string();
+            if text.contains(ATTACHMENT_LIMIT_ERROR) {
+                Err(plain(ATTACHMENT_LIMIT_ERROR.to_owned()))
             } else {
-                Err(error)
+                Err(FetchFailure { text, stale })
             }
         }
     }
@@ -10784,14 +10841,22 @@ impl Worker {
                         }
                     }
                 }
-                match fetch_attachment(&client, &*downloadable, &dir, &path, limit, keep_others)
-                    .await
+                match fetch_attachment_checked(
+                    &client,
+                    &*downloadable,
+                    &dir,
+                    &path,
+                    limit,
+                    keep_others,
+                )
+                .await
                 {
                     Ok(path) => Ok(path),
-                    Err(error) => {
-                        let text = error.to_string();
-                        let expired = ["403", "404", "410"].iter().any(|code| text.contains(code));
-                        match (&jid, expired && reupload && !media_key.is_empty()) {
+                    Err(FetchFailure { text, stale }) => {
+                        // Old media from history sync usually fails this way:
+                        // its CDN link expired weeks ago. Only the phone can
+                        // put it back, so it is asked to re-upload, once.
+                        match (&jid, stale && reupload && !media_key.is_empty()) {
                             (Some(jid), true) => {
                                 // Ask the phone to re-upload expired media, then retry once.
                                 let target = whatsapp_rust::MessageId::new(&id).and_then(|id| {
@@ -10825,12 +10890,17 @@ impl Worker {
                                             None => Err(text),
                                         }
                                     }
-                                    Ok(_) => {
-                                        Err("No longer available on WhatsApp's servers".to_owned())
+                                    Ok(outcome) => {
+                                        log::info!("media re-upload refused: {outcome:?}");
+                                        Err(REUPLOAD_REFUSED_ERROR.to_owned())
                                     }
-                                    Err(_error) => {
-                                        log::info!("media re-upload was not granted");
-                                        Err("No longer available on WhatsApp's servers".to_owned())
+                                    Err(error) => {
+                                        // Usually the phone is offline or
+                                        // slow to answer: a later try can
+                                        // still work, so it is not called gone.
+                                        let _ = error;
+                                        log::info!("media re-upload got no answer");
+                                        Err(REUPLOAD_UNANSWERED_ERROR.to_owned())
                                     }
                                 }
                             }
@@ -20708,11 +20778,11 @@ mod receipt_tests {
         assert!(queue.remaining.is_empty());
     }
 
-    /// A later lock, departure, or privacy reset prevents a queued send and
+    /// A later departure, read-only change, or privacy reset prevents a queued send and
     /// leaves an explicit failure, without blocking other authorized recipients.
     #[test]
     fn queued_forwards_recheck_destination_authority_before_starting() {
-        for unavailable in ["locked", "left", "read-only", "privacy"] {
+        for unavailable in ["left", "read-only", "privacy"] {
             let (mut worker, _events, _inbox, _wa) = worker();
             worker.privacy_ready = true;
             let chat = Chat::new(PEER.to_owned(), "Fixture".to_owned());
@@ -20735,7 +20805,6 @@ mod receipt_tests {
                 None,
             );
             match unavailable {
-                "locked" => worker.archive.set_locked(PEER, true).unwrap(),
                 "left" => worker.archive.set_left(PEER, true).unwrap(),
                 "read-only" => worker
                     .archive
@@ -20764,7 +20833,7 @@ mod receipt_tests {
         let blocked = "blocked@s.whatsapp.net".to_owned();
         let chat = Chat::new(blocked.clone(), "Fixture".to_owned());
         worker.archive.upsert_chat(&chat).unwrap();
-        worker.archive.set_locked(&blocked, true).unwrap();
+        worker.archive.set_left(&blocked, true).unwrap();
         queue
             .push(vec![
                 (

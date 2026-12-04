@@ -1813,12 +1813,6 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                     });
                     return;
                 }
-                if chat.locked {
-                    ui.vertical_centered(|ui| {
-                        theme::text(ui, "Locked chats are read-only in Zeus", theme::regular(theme::TEXT_BODY), palette.secondary);
-                    });
-                    return;
-                }
                 ui.vertical_centered(|ui| {
                     ui.add_space(crate::theme::SPACE_S);
                     // A group we left says so instead of blaming the admins:

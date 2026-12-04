@@ -26,8 +26,20 @@ use crate::theme::{self, Palette};
 /// The notice a failed attachment download shows, in the chat bubble and in
 /// the viewer alike: an expired file has a name of its own.
 fn download_notice(error: String) -> String {
-    if error.contains("403") || error.contains("404") {
+    if error.contains("403") || error.contains("404") || error.contains("410") {
         "No longer available on WhatsApp's servers".to_owned()
+    } else if [
+        "the CDN rejected",
+        "every media host failed",
+        "media route names no hosts",
+        "could not prepare the media",
+    ]
+    .iter()
+    .any(|raw| error.contains(raw))
+    {
+        // The library's own wording is a diagnostic, not a sentence for the
+        // bubble; what the reader can do about it is try again.
+        "Could not download. Tap to retry".to_owned()
     } else {
         error
     }
@@ -10404,6 +10416,12 @@ impl App {
             }
             Action::SetChatLockCode(code) => {
                 self.settings.set_chat_lock_code(code.as_deref());
+                let saved = if self.settings.chat_lock_code_hash.is_some() {
+                    "Locked chats code saved"
+                } else {
+                    "Locked chats code removed"
+                };
+                self.toast(crate::i18n::gettext(self.locale, saved).into_owned());
                 self.close_locked_folder();
                 self.search.clear();
                 self.search_hits.clear();

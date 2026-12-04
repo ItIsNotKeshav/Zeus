@@ -47,6 +47,26 @@ pub fn copy_file(path: &Path) -> Result<(), String> {
     platform::copy_file(path)
 }
 
+/// `path` without the verbatim prefix `canonicalize` adds on Windows:
+/// `\\?\C:\x` becomes `C:\x` and `\\?\UNC\server\share` becomes
+/// `\\server\share`. The shell's path parser, unlike the file system, does
+/// not take the verbatim form. Other paths come back as they are.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn shell_path(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        // Only a drive path: other verbatim forms (volume GUIDs) have no
+        // plain spelling, so they are left for the shell to refuse.
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
 #[cfg(windows)]
 mod platform {
     use std::path::PathBuf;
@@ -109,7 +129,12 @@ mod platform {
     }
 
     pub fn copy_file(path: &std::path::Path) -> Result<(), String> {
+        // `canonicalize` gives a verbatim `\\?\` path on Windows, which the
+        // shell cannot parse: `ILCreateFromPathW` returned null for every
+        // document, so Copy file always failed (issue #161). The shell wants
+        // the plain absolute form, as Explorer itself shows it.
         let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let canonical = super::shell_path(&canonical);
         // SAFETY: shell and OLE calls run on the window's STA thread; the id
         // list is freed once the shell item array has copied it.
         unsafe {
@@ -232,5 +257,29 @@ mod platform {
                 Err(xclip_err)
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn the_shell_gets_plain_paths_not_verbatim_ones() {
+        for (given, shown) in [
+            (
+                r"\\?\C:\Users\Ada\media\Notes.pdf",
+                r"C:\Users\Ada\media\Notes.pdf",
+            ),
+            (
+                r"\\?\UNC\server\share\Notes.pdf",
+                r"\\server\share\Notes.pdf",
+            ),
+            (r"C:\Users\Ada\Notes.pdf", r"C:\Users\Ada\Notes.pdf"),
+            (r"\\?\Volume{0b1c}\Notes.pdf", r"\\?\Volume{0b1c}\Notes.pdf"),
+            ("/home/ada/Notes.pdf", "/home/ada/Notes.pdf"),
+        ] {
+            assert_eq!(super::shell_path(Path::new(given)), PathBuf::from(shown));
+        }
     }
 }
