@@ -33,8 +33,18 @@ use std::time::{Duration, Instant, SystemTime};
 pub(super) const SLEEP_GAP: Duration = Duration::from_secs(30);
 
 /// Longest a connected link may go without receiving a single frame. A
-/// working one answers a keepalive at least every minute or so.
-pub(super) const SILENCE_LIMIT: Duration = Duration::from_secs(120);
+/// working one answers a keepalive every 15 to 30 seconds, so 60 seconds of
+/// total silence catches a wedged Windows Modern Standby socket twice as fast.
+pub(super) const SILENCE_LIMIT: Duration = Duration::from_secs(60);
+
+/// Longest a link may stay `Connecting` or `Disconnected` before the worker
+/// redials at once instead of waiting out the library's backoff, which grows
+/// to 15 minutes after the failed dials of a sleep.
+pub(super) const RECOVERY_LIMIT: Duration = Duration::from_secs(45);
+
+/// A wake and the network coming back usually arrive seconds apart; within
+/// this window they share one redial.
+pub(super) const RESUME_DEBOUNCE: Duration = Duration::from_secs(3);
 
 /// Check the link every five seconds, without another delay after socket loss.
 pub(super) const CHECK_INTERVAL: Duration = Duration::from_secs(5);
@@ -74,6 +84,12 @@ impl Default for LinkWatch {
 const RESUME_REPORTED: bool = cfg!(any(target_os = "linux", target_os = "windows"));
 
 impl LinkWatch {
+    /// Clears cached tick and frame state after an explicit resume reconnect.
+    pub fn reset(&mut self) {
+        self.last_tick = None;
+        self.frames = None;
+    }
+
     /// Checks the link at a tick. `frames_received` is the library's
     /// cumulative received-frame count while the link is connected, `None`
     /// otherwise. `socket_connected` is the client's current transport state,
@@ -279,6 +295,26 @@ mod tests {
         clocks.suspend(Duration::from_secs(1_560));
         assert_eq!(clocks.check(&mut watch, Some(2)), Verdict::Healthy);
         assert_eq!(LinkWatch::default().clock_check, !RESUME_REPORTED);
+    }
+
+    /// After a reconnect the worker asked for, neither the old tick nor the
+    /// old frame count carries over: no stale sleep, and a full silence limit.
+    #[test]
+    fn a_reset_forgets_the_previous_tick_and_frame_count() {
+        let mut clocks = Clocks::new();
+        let mut watch = watch();
+        assert_eq!(clocks.check(&mut watch, Some(7)), Verdict::Healthy);
+        clocks.awake(SILENCE_LIMIT);
+        clocks.suspend(Duration::from_secs(1_560));
+        watch.reset();
+        assert_eq!(clocks.check(&mut watch, Some(7)), Verdict::Healthy);
+        clocks.awake(SILENCE_LIMIT - TICK);
+        assert_eq!(clocks.check(&mut watch, Some(7)), Verdict::Healthy);
+        clocks.awake(TICK);
+        assert_eq!(
+            clocks.check(&mut watch, Some(7)),
+            Verdict::Silent(SILENCE_LIMIT)
+        );
     }
 
     #[test]
