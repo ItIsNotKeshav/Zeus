@@ -965,6 +965,9 @@ pub async fn run(
         receipts_pruned: Instant::now(),
         early: Default::default(),
         link_watch: Default::default(),
+        last_resume_reconnect: None,
+        recovering_since: None,
+        last_watch: None,
         forward_queue: None,
     };
     worker.load_state();
@@ -1403,6 +1406,16 @@ struct Worker {
     early: early_events::EarlyEvents,
     /// Notices a link that stays open after a sleep but carries nothing.
     link_watch: link_watch::LinkWatch,
+    /// Debounces back-to-back wake and network-online reconnect nudges.
+    last_resume_reconnect: Option<Instant>,
+    /// When the link last entered `Connecting` or `Disconnected`, or was
+    /// last nudged there, so a reconnect stuck in the library's backoff
+    /// (up to 15 minutes) is retried at once.
+    recovering_since: Option<Instant>,
+    /// The previous link check, so a tick that arrives far too late reads as
+    /// a sleep: on Windows `Instant` keeps counting while the process is
+    /// frozen, including Modern Standby wakes the system never reports.
+    last_watch: Option<Instant>,
     /// Serial background phone-history prefetch.
     prefetch: prefetch::State,
     /// Numbers phone-history requests, so a send result or a late answer is
@@ -2450,6 +2463,7 @@ impl Worker {
                     blocks_changed |= self.blocklist.ids.take().is_some();
                 }
             }
+            self.recovering_since = status.is_recovering().then(Instant::now);
             self.status = status.clone();
             self.emit(Event::Link(status));
             if blocks_changed {
@@ -2458,19 +2472,28 @@ impl Worker {
         }
     }
 
-    /// Reconnects a connected link after the machine woke up, as the system
-    /// reports it (fastframe-power's `Resumed`, on Linux and Windows). See
-    /// `link_watch`.
+    /// Reconnects at once after the machine woke up, as the system reports it
+    /// (fastframe-power's `Resumed`, on Linux and Windows), or the network
+    /// came back. A link already dropped or still dialing is redialed too, so
+    /// it does not wait out the library's backoff. Back-to-back nudges within
+    /// `link_watch::RESUME_DEBOUNCE` dial once. See `link_watch`.
     fn resumed(&mut self) {
-        let Some(client) = self
-            .client
-            .clone()
-            .filter(|_| matches!(self.status, LinkStatus::Connected))
-        else {
+        let recoverable = self.status.is_connected() || self.status.is_recovering();
+        let Some(client) = self.client.clone().filter(|_| recoverable) else {
             return;
         };
-        log::info!("link: the machine woke up, reconnecting");
+        let now = Instant::now();
+        if self
+            .last_resume_reconnect
+            .is_some_and(|last| now.saturating_duration_since(last) < link_watch::RESUME_DEBOUNCE)
+        {
+            return;
+        }
+        self.last_resume_reconnect = Some(now);
+        self.link_watch.reset();
+        log::info!("link: the machine woke up or the network returned, reconnecting");
         self.set_status(LinkStatus::Connecting);
+        self.recovering_since = Some(now);
         tokio::spawn(async move { client.reconnect_immediately().await });
     }
 
@@ -2479,6 +2502,34 @@ impl Worker {
     /// for longer than a working one can, or whose socket was lost without a
     /// matching disconnect event. See `link_watch`.
     fn watch_link(&mut self) {
+        let now = Instant::now();
+        let paused = self
+            .last_watch
+            .replace(now)
+            .map(|then| now.saturating_duration_since(then))
+            .filter(|gap| *gap >= link_watch::CHECK_INTERVAL + link_watch::SLEEP_GAP);
+        if self.status.is_recovering() {
+            if let Some(gap) = paused {
+                log::info!(
+                    "link: checks resumed after {} s (sleep), reconnecting",
+                    gap.as_secs()
+                );
+                self.resumed();
+                return;
+            }
+            if let Some(since) = self.recovering_since
+                && now.saturating_duration_since(since) >= link_watch::RECOVERY_LIMIT
+                && let Some(client) = self.client.clone()
+            {
+                log::warn!(
+                    "link: not connected for {} s, retrying immediately",
+                    now.saturating_duration_since(since).as_secs()
+                );
+                self.recovering_since = Some(now);
+                tokio::spawn(async move { client.reconnect_immediately().await });
+                return;
+            }
+        }
         let client = self
             .client
             .clone()
@@ -15648,6 +15699,90 @@ mod tests {
         assert!(events.try_recv().is_err(), "only one recovery is requested");
     }
 
+    /// A client that never dials out, and the folder its session lives in.
+    async fn offline_client() -> (Arc<Client>, tempfile::TempDir) {
+        let directory = tempfile::tempdir().unwrap();
+        let store = whatsapp_rust::store::SqliteStore::open(
+            directory.path().join("session.db").to_str().unwrap(),
+        )
+        .await
+        .unwrap();
+        let bot = Bot::builder().with_backend(store).build().await.unwrap();
+        (bot.client(), directory)
+    }
+
+    fn ago(by: Duration) -> Instant {
+        Instant::now().checked_sub(by).unwrap()
+    }
+
+    /// A wake redials a link that already dropped or is stuck dialing, not
+    /// only a connected one, and a second nudge right after dials nothing.
+    #[tokio::test]
+    async fn a_wake_redials_a_dropped_or_dialing_link_once_per_debounce() {
+        let (mut worker, events, _commands, _wa) = super::receipt_tests::worker();
+        let (client, _directory) = offline_client().await;
+        worker.client = Some(client);
+        worker.status = LinkStatus::Disconnected {
+            reason: "asleep".into(),
+        };
+        worker.resumed();
+        assert!(matches!(worker.status, LinkStatus::Connecting));
+        assert!(matches!(
+            events.try_recv().unwrap(),
+            Event::Link(LinkStatus::Connecting)
+        ));
+        let first = worker.last_resume_reconnect.expect("redialed");
+
+        // The network returning a second later shares the same redial.
+        worker.status = LinkStatus::Disconnected {
+            reason: "offline".into(),
+        };
+        worker.resumed();
+        assert_eq!(worker.last_resume_reconnect, Some(first));
+        assert!(matches!(worker.status, LinkStatus::Disconnected { .. }));
+        assert!(events.try_recv().is_err(), "debounced");
+
+        // Past the debounce, a link still dialing is redialed.
+        worker.last_resume_reconnect = Some(ago(link_watch::RESUME_DEBOUNCE));
+        worker.status = LinkStatus::Connecting;
+        worker.resumed();
+        assert!(worker.last_resume_reconnect.unwrap().elapsed() < link_watch::RESUME_DEBOUNCE);
+
+        // A logged-out account is left alone.
+        worker.last_resume_reconnect = None;
+        worker.status = LinkStatus::LoggedOut;
+        worker.resumed();
+        assert!(worker.last_resume_reconnect.is_none());
+        assert!(matches!(worker.status, LinkStatus::LoggedOut));
+    }
+
+    /// A reconnect parked in the library's backoff is redialed after
+    /// `RECOVERY_LIMIT`, and a check arriving far too late (the process was
+    /// frozen through a sleep the system did not report) redials at once.
+    #[tokio::test]
+    async fn a_link_stuck_reconnecting_is_redialed_and_a_late_check_reads_as_a_wake() {
+        let (mut worker, events, _commands, _wa) = super::receipt_tests::worker();
+        let (client, _directory) = offline_client().await;
+        worker.client = Some(client);
+        worker.status = LinkStatus::Disconnected {
+            reason: "backoff".into(),
+        };
+        worker.recovering_since = Some(ago(link_watch::RECOVERY_LIMIT - Duration::from_secs(1)));
+        worker.watch_link();
+        assert!(worker.recovering_since.unwrap().elapsed() >= Duration::from_secs(30));
+
+        worker.recovering_since = Some(ago(link_watch::RECOVERY_LIMIT));
+        worker.watch_link();
+        assert!(worker.recovering_since.unwrap().elapsed() < Duration::from_secs(5));
+        assert!(matches!(worker.status, LinkStatus::Disconnected { .. }));
+        assert!(events.try_recv().is_err());
+
+        worker.last_watch = Some(ago(link_watch::CHECK_INTERVAL + link_watch::SLEEP_GAP));
+        worker.watch_link();
+        assert!(matches!(worker.status, LinkStatus::Connecting));
+        assert!(worker.last_resume_reconnect.is_some());
+    }
+
     /// A failed number check leaves contacts and conversation state unchanged.
     #[tokio::test]
     async fn failed_number_check_never_saves_a_contact_or_opens_a_chat() {
@@ -21155,6 +21290,9 @@ mod receipt_tests {
             receipts_pruned: Instant::now(),
             early: Default::default(),
             link_watch: Default::default(),
+            last_resume_reconnect: None,
+            recovering_since: None,
+            last_watch: None,
             forward_queue: None,
         };
         worker.archive.set_meta("me_pn", ME).unwrap();
