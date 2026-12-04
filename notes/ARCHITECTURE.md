@@ -40,9 +40,17 @@ reimplements it. No browser engine, telemetry or hosted backend. About
 - `src/archive.rs` is SQLite encrypted with SQLCipher; the key is in the OS
   keyring. It keeps each message's raw protobuf because attachment keys live
   there.
-- On Windows the folders are `%LOCALAPPDATA%\paolino\zapfast\data` (state and
-  the per-run `zapfast.log`), `%LOCALAPPDATA%\paolino\zapfast\cache`, and
-  `%APPDATA%\paolino\zapfast\config`.
+- On Windows the folders are `%LOCALAPPDATA%\Zeus\data` (state and the
+  per-run `zeus.log`), `%LOCALAPPDATA%\Zeus\cache`, and `%APPDATA%\Zeus\config`;
+  on macOS `~/Library/Application Support/Zeus` and `~/Library/Caches/Zeus`.
+  Zeus 0.45 and earlier used ZapFast's `me.paolino` identity
+  (`%LOCALAPPDATA%\paolino\zeus`, `me.paolino.zeus`). `AppDirs::discover`
+  keeps using an old folder until `AppDirs::move_to_own_folder` has moved it,
+  under the instance guard: keyring entries named after the folder (archive
+  keys, proxy sign-in) are copied and read back first, then each folder is
+  renamed whole, and settings paths into it are re-pointed. Attachment paths
+  in the archive are re-pointed by `relocate_media` via
+  `paths::moved_from_legacy`. Linux paths never changed.
 
 ## Startup and the window
 

@@ -358,6 +358,16 @@ impl Keyring {
         }
     }
 
+    /// Copies the proxy sign-in saved for the profile in `from` to the
+    /// profile in `to`, and reads it back, for when the profile's folder
+    /// moves. Nothing to copy is not an error.
+    pub fn copy_profile(from: &Path, to: &Path) -> Result<(), String> {
+        match Self::for_profile(from).load()? {
+            Some(credentials) => Self::for_profile(to).save(&credentials),
+            None => Ok(()),
+        }
+    }
+
     /// A keyring that is never there, for demos and tests: a sign-in then
     /// stays in the settings, as it would on a system without a keyring.
     pub fn unavailable() -> Self {

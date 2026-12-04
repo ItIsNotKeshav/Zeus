@@ -2658,15 +2658,20 @@ impl Worker {
                 return;
             }
         };
-        // A clip lives only in the cache: one that is gone downloads again.
+        // A clip lives only in the cache: one that is gone downloads again,
+        // unless it moved with the cache to Zeus's own folder.
         for (chat, id, path) in self.archive.motion_paths().unwrap_or_default() {
             if !path.exists() {
-                let _ = self.archive.put_motion_path(&chat, &id, None);
+                let moved = crate::paths::moved_from_legacy(&path).filter(|path| path.exists());
+                let _ = self.archive.put_motion_path(&chat, &id, moved.as_deref());
             }
         }
         for (chat, id, path) in self.archive.sticker_sound_paths().unwrap_or_default() {
             if !path.exists() {
-                let _ = self.archive.put_sticker_sound_path(&chat, &id, None);
+                let moved = crate::paths::moved_from_legacy(&path).filter(|path| path.exists());
+                let _ = self
+                    .archive
+                    .put_sticker_sound_path(&chat, &id, moved.as_deref());
             }
         }
         let (mut moved, mut forgotten) = (0, 0);
@@ -2674,7 +2679,11 @@ impl Worker {
             if path.exists() {
                 continue;
             }
-            let candidate = path.file_name().map(|name| dir.join(name));
+            // Where the cache moved, sub-folders such as `edited` included,
+            // or else a file of the same name in the cache.
+            let candidate = crate::paths::moved_from_legacy(&path)
+                .filter(|candidate| candidate.exists())
+                .or_else(|| path.file_name().map(|name| dir.join(name)));
             match candidate.filter(|candidate| candidate.exists()) {
                 Some(candidate) => {
                     if self
@@ -10730,8 +10739,11 @@ impl Worker {
             None
         };
         let dir = self.download_dir(&chat);
-        // In the reader's own folder a document keeps the name it was sent
-        // with (#363); the cache keeps names unique by message.
+        // A document keeps the name it was sent with, in the reader's own
+        // folder (#363) and in the cache alike, taking `name (2).pdf` beside
+        // another of the same name: the archive, not the name, ties the file
+        // to its message. Pictures and voice notes, which have no name of
+        // their own, stay named after their message.
         let own_folder = dir != self.dirs.media_cache_dir();
         let commands = self.commands.clone();
         // Automatic downloads take turns, so a screenful of pictures does not
@@ -10759,7 +10771,6 @@ impl Worker {
             let cache_id = card.map_or_else(|| id.clone(), |index| format!("{id}-card-{index}"));
             let named = file_name
                 .as_deref()
-                .filter(|_| own_folder)
                 .and_then(|name| named_media_path(&dir, &mime, name));
             let keep_others = named.is_some();
             let path = named

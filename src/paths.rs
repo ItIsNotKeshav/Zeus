@@ -9,6 +9,201 @@ use directories::ProjectDirs;
 
 use crate::model::AccountId;
 
+/// The name of Zeus's own folders. Linux keeps the lower-case `zeus` it has
+/// always had there, which ZapFast's identity never changed.
+#[cfg(any(windows, target_os = "macos"))]
+const OWN_FOLDER: &str = crate::brand::NAME;
+#[cfg(not(any(windows, target_os = "macos")))]
+const OWN_FOLDER: &str = crate::brand::ID;
+
+/// Which keyring entries named after a folder go with it when it moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Secrets {
+    /// The archive keys of `archive.db` and `accounts/<id>/archive.db`.
+    archives: bool,
+    /// The proxy sign-in, named after the settings folder.
+    proxy: bool,
+}
+
+/// What a keyring entry is, for [`KeyCopy`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Secret {
+    /// An archive's key: from one `archive.db` path to another.
+    Archive,
+    /// The proxy sign-in: from one settings folder to another.
+    Proxy,
+}
+
+/// Copies a keyring entry from the old path's name to the new one's and
+/// reads it back. Both paths' parents exist while it runs.
+type KeyCopy<'a> = dyn Fn(Secret, &Path, &Path) -> std::io::Result<()> + 'a;
+
+fn platform_key_copy(secret: Secret, from: &Path, to: &Path) -> std::io::Result<()> {
+    match secret {
+        Secret::Archive => crate::archive::copy_archive_key(from, to)
+            .map_err(|error| std::io::Error::other(format!("{error:#}"))),
+        Secret::Proxy => {
+            crate::proxy::Keyring::copy_profile(from, to).map_err(std::io::Error::other)
+        }
+    }
+}
+
+/// Whether anything is at `path`, a link or an unreadable entry included.
+fn present(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+/// Moves one folder whole to `to`, after copying the keyring entries named
+/// after it. Fails, leaving `from` as it was, when anything is already at
+/// `to`, when a key cannot be copied, or when the rename is refused.
+fn move_folder(
+    from: &Path,
+    to: &Path,
+    secrets: Secrets,
+    copy_key: &KeyCopy<'_>,
+) -> std::io::Result<()> {
+    if present(to) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} already exists", to.display()),
+        ));
+    }
+    // The keys are named after the folders they sit in, which must exist to
+    // be named: an empty outline of the destination stands in for it, and is
+    // removed again before the rename.
+    let copied = copy_keys(from, to, secrets, copy_key);
+    let cleared = remove_empty_tree(to);
+    copied?;
+    cleared?;
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    if let Err(error) = std::fs::rename(from, to) {
+        if let Some(parent) = to.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+        return Err(error);
+    }
+    #[cfg(unix)]
+    for dir in [from.parent(), to.parent()].into_iter().flatten() {
+        if let Ok(dir) = std::fs::File::open(dir) {
+            let _ = dir.sync_all();
+        }
+    }
+    Ok(())
+}
+
+fn copy_keys(
+    from: &Path,
+    to: &Path,
+    secrets: Secrets,
+    copy_key: &KeyCopy<'_>,
+) -> std::io::Result<()> {
+    if secrets.archives {
+        let mut archives = vec![PathBuf::from("archive.db")];
+        if let Ok(entries) = std::fs::read_dir(from.join("accounts")) {
+            for entry in entries.flatten() {
+                archives.push(
+                    PathBuf::from("accounts")
+                        .join(entry.file_name())
+                        .join("archive.db"),
+                );
+            }
+        }
+        for relative in archives {
+            let (old, new) = (from.join(&relative), to.join(&relative));
+            if !old.is_file() {
+                continue;
+            }
+            if let Some(parent) = new.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            copy_key(Secret::Archive, &old, &new)?;
+        }
+    }
+    if secrets.proxy {
+        std::fs::create_dir_all(to)?;
+        copy_key(Secret::Proxy, from, to)?;
+    }
+    Ok(())
+}
+
+/// Removes `root` and the folders under it, all of which must be empty: a
+/// file anywhere stops it with an error and is left alone.
+fn remove_empty_tree(root: &Path) -> std::io::Result<()> {
+    if !present(root) {
+        return Ok(());
+    }
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("{} appeared during the move", entry.path().display()),
+            ));
+        }
+        remove_empty_tree(&entry.path())?;
+    }
+    std::fs::remove_dir(root)
+}
+
+/// Where `path`, under one of the folders Zeus used before 0.46, is now.
+/// `None` for any other path. For attachments and wallpapers recorded
+/// before the move.
+pub fn moved_from_legacy(path: &Path) -> Option<PathBuf> {
+    let (legacy, own) = (AppDirs::of(crate::brand::ID)?, AppDirs::own()?);
+    rebase(
+        path,
+        &[
+            (legacy.state, own.state),
+            (legacy.cache, own.cache),
+            (legacy.config, own.config),
+        ],
+    )
+}
+
+fn rebase(path: &Path, moved: &[(PathBuf, PathBuf)]) -> Option<PathBuf> {
+    moved.iter().find_map(|(from, to)| {
+        (from != to)
+            .then(|| path.strip_prefix(from).ok())
+            .flatten()
+            .map(|rest| to.join(rest))
+    })
+}
+
+/// Re-points every string in a settings file that names a path under a
+/// moved folder, and writes the file back in one rename.
+fn repoint_settings(file: &Path, moved: &[(PathBuf, PathBuf)]) -> std::io::Result<()> {
+    fn walk(value: &mut serde_json::Value, moved: &[(PathBuf, PathBuf)]) -> bool {
+        match value {
+            serde_json::Value::String(text) => match rebase(Path::new(text.as_str()), moved) {
+                Some(path) => {
+                    *text = path.to_string_lossy().into_owned();
+                    true
+                }
+                None => false,
+            },
+            serde_json::Value::Array(items) => items
+                .iter_mut()
+                .fold(false, |changed, item| walk(item, moved) | changed),
+            serde_json::Value::Object(map) => map
+                .values_mut()
+                .fold(false, |changed, item| walk(item, moved) | changed),
+            _ => false,
+        }
+    }
+    let text = std::fs::read_to_string(file)?;
+    let mut value: serde_json::Value = serde_json::from_str(&text)?;
+    if !walk(&mut value, moved) {
+        return Ok(());
+    }
+    let mut name = file.file_name().unwrap_or_default().to_os_string();
+    name.push(".moving");
+    let temporary = file.with_file_name(name);
+    std::fs::write(&temporary, serde_json::to_vec_pretty(&value)?)?;
+    std::fs::rename(&temporary, file)
+}
+
 #[derive(Clone, Debug)]
 pub struct AppDirs {
     pub config: PathBuf,
@@ -20,34 +215,213 @@ pub struct AppDirs {
 
 impl AppDirs {
     pub fn discover() -> Self {
+        let Some(own) = Self::own() else {
+            let fallback = std::env::current_dir().unwrap_or_default();
+            let id = crate::brand::ID;
+            return Self {
+                config: fallback.join(format!("{id}-config")),
+                state: fallback.join(format!("{id}-state")),
+                cache: fallback.join(format!("{id}-cache")),
+                runtime: fallback.join(format!("{id}-run")),
+            };
+        };
         match Self::of(crate::brand::ID) {
-            Some(dirs) => dirs,
-            None => {
-                let fallback = std::env::current_dir().unwrap_or_default();
-                let id = crate::brand::ID;
-                Self {
-                    config: fallback.join(format!("{id}-config")),
-                    state: fallback.join(format!("{id}-state")),
-                    cache: fallback.join(format!("{id}-cache")),
-                    runtime: fallback.join(format!("{id}-run")),
-                }
-            }
+            Some(legacy) => own.or_legacy(&legacy),
+            None => own,
         }
     }
 
-    /// Standard platform directories for the app.
+    /// Zeus's own folders: `%APPDATA%\Zeus` and `%LOCALAPPDATA%\Zeus` on
+    /// Windows, `~/Library/.../Zeus` on macOS, and the same `zeus` folders as
+    /// always on Linux and the BSDs.
+    fn own() -> Option<Self> {
+        ProjectDirs::from_path(PathBuf::from(OWN_FOLDER)).map(|project| Self::of_project(&project))
+    }
+
+    /// The folders an app called `name` had under ZapFast's `me.paolino`
+    /// identity: where Zeus kept its files before 0.46, and where ZapFast
+    /// keeps its own.
     fn of(name: &str) -> Option<Self> {
-        let project = ProjectDirs::from("me", "paolino", name)?;
+        ProjectDirs::from("me", "paolino", name).map(|project| Self::of_project(&project))
+    }
+
+    fn of_project(project: &ProjectDirs) -> Self {
         let state = project
             .state_dir()
             .map(|path| path.to_path_buf())
             .unwrap_or_else(|| project.data_local_dir().to_path_buf());
-        Some(Self {
+        Self {
             config: project.config_dir().to_path_buf(),
-            runtime: runtime_dir(&project, &state),
+            runtime: runtime_dir(project, &state),
             state,
             cache: project.cache_dir().to_path_buf(),
-        })
+        }
+    }
+
+    /// Each folder at Zeus's own place, unless only the old one exists yet:
+    /// that one is used until [`Self::move_to_own_folder`] has moved it, so a
+    /// move that could not finish leaves Zeus working where it was.
+    fn or_legacy(self, legacy: &Self) -> Self {
+        let pick = |own: PathBuf, old: &Path| {
+            if !present(&own) && present(old) {
+                old.to_path_buf()
+            } else {
+                own
+            }
+        };
+        let state = pick(self.state, &legacy.state);
+        // The instance lock goes with the state, so a copy of an older Zeus
+        // still running on the old folders is found, and nothing moves under it.
+        let runtime = if state == legacy.state {
+            legacy.runtime.clone()
+        } else {
+            self.runtime
+        };
+        Self {
+            config: pick(self.config, &legacy.config),
+            cache: pick(self.cache, &legacy.cache),
+            state,
+            runtime,
+        }
+    }
+
+    /// Moves every folder still at the old `paolino` place to Zeus's own,
+    /// once, and returns the folders to use with what happened, for the log.
+    ///
+    /// Nothing is lost or unlinked on the way. A folder is renamed whole, so
+    /// the session, the archive and their SQLite side files travel together;
+    /// a folder already at the new place is never merged into; and the OS
+    /// keyring entries that are named after a folder (the archive keys, the
+    /// proxy sign-in) are copied to the new folder's names and read back
+    /// before anything moves. A folder that cannot move (a file open in
+    /// another program, a locked keyring) stays where it is and is used from
+    /// there; the next start tries again. Paths that settings files hold into
+    /// the moved folders, such as wallpapers, are re-pointed.
+    ///
+    /// Call only while holding the instance guard taken at `self.runtime`,
+    /// and never for demo or `--profile` runs.
+    pub fn move_to_own_folder(&self) -> (Self, Vec<String>) {
+        match Self::own() {
+            Some(own) => self.move_into(&own, &platform_key_copy),
+            None => (self.clone(), Vec::new()),
+        }
+    }
+
+    fn move_into(&self, own: &Self, copy_key: &KeyCopy<'_>) -> (Self, Vec<String>) {
+        let mut notes = Vec::new();
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut failed: Vec<PathBuf> = Vec::new();
+        // On macOS the settings and the state share one folder: it moves once.
+        let pairs = [
+            (&self.config, &own.config),
+            (&self.state, &own.state),
+            (&self.cache, &own.cache),
+        ];
+        for (from, to) in pairs {
+            if from == to || moved.iter().any(|(done, _)| done == from) || failed.contains(from) {
+                continue;
+            }
+            let secrets = Secrets {
+                archives: from == &self.state,
+                proxy: from == &self.config,
+            };
+            match move_folder(from, to, secrets, copy_key) {
+                Ok(()) => {
+                    notes.push(format!("moved {} to {}", from.display(), to.display()));
+                    moved.push((from.clone(), to.clone()));
+                }
+                Err(error) => {
+                    notes.push(format!(
+                        "{} stays where it is for now, and is used from there: {error}",
+                        from.display()
+                    ));
+                    failed.push(from.clone());
+                }
+            }
+        }
+        let place = |dir: &PathBuf| {
+            moved
+                .iter()
+                .find(|(from, _)| from == dir)
+                .map_or_else(|| dir.clone(), |(_, to)| to.clone())
+        };
+        let state = place(&self.state);
+        let dirs = Self {
+            config: place(&self.config),
+            runtime: if state == self.state {
+                self.runtime.clone()
+            } else {
+                own.runtime.clone()
+            },
+            state,
+            cache: place(&self.cache),
+        };
+        if !moved.is_empty() {
+            for file in dirs.settings_files() {
+                if let Err(error) = repoint_settings(&file, &moved) {
+                    notes.push(format!(
+                        "could not update the paths in {}: {error}",
+                        file.display()
+                    ));
+                }
+            }
+        }
+        (dirs, notes)
+    }
+
+    /// Removes what is left of the old `paolino` folders once Zeus has moved
+    /// out of them: the old instance lock's folder and empty parents. Call
+    /// after the old instance guard is dropped. Anything holding a file,
+    /// ZapFast's own folders for one, keeps its parent.
+    pub fn tidy_legacy(&self) {
+        let Some(legacy) = Self::of(crate::brand::ID) else {
+            return;
+        };
+        if legacy.state != self.state
+            && legacy.runtime != self.runtime
+            && legacy.runtime.parent() == legacy.state.parent()
+            && legacy
+                .runtime
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().ends_with(".run"))
+        {
+            let _ = std::fs::remove_dir_all(&legacy.runtime);
+        }
+        for (old, used) in [
+            (&legacy.config, &self.config),
+            (&legacy.state, &self.state),
+            (&legacy.cache, &self.cache),
+        ] {
+            if old == used {
+                continue;
+            }
+            // Only the `paolino` and `zeus` levels, and only when empty.
+            let mut dir = old.parent();
+            while let Some(path) = dir {
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                if !name.contains("paolino") && !name.eq_ignore_ascii_case(crate::brand::ID) {
+                    break;
+                }
+                if std::fs::remove_dir(path).is_err() {
+                    break;
+                }
+                dir = path.parent();
+            }
+        }
+    }
+
+    /// Settings files that may hold paths into the app's folders.
+    fn settings_files(&self) -> Vec<PathBuf> {
+        let mut files = vec![self.settings_file()];
+        if let Ok(entries) = std::fs::read_dir(self.state.join("accounts")) {
+            files.extend(
+                entries
+                    .flatten()
+                    .map(|entry| entry.path().join("settings.json")),
+            );
+        }
+        files.retain(|file| file.is_file());
+        files
     }
 
     /// Copies the previous app's settings once, the first time this one
@@ -637,5 +1011,176 @@ mod tests {
         );
         assert!(!account.session_db().exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The old and new places of one app, under `root`.
+    fn places(root: &Path) -> (AppDirs, AppDirs) {
+        let old = AppDirs {
+            config: root.join("Roaming/paolino/zeus/config"),
+            state: root.join("Local/paolino/zeus/data"),
+            cache: root.join("Local/paolino/zeus/cache"),
+            runtime: root.join("Local/paolino/zeus/data.run"),
+        };
+        let own = AppDirs {
+            config: root.join("Roaming/Zeus/config"),
+            state: root.join("Local/Zeus/data"),
+            cache: root.join("Local/Zeus/cache"),
+            runtime: root.join("Local/Zeus/data.run"),
+        };
+        (old, own)
+    }
+
+    fn linked_setup(old: &AppDirs) {
+        let account = old.account(&AccountId::first());
+        account.ensure().unwrap();
+        std::fs::create_dir_all(&old.config).unwrap();
+        std::fs::write(account.session_db(), b"session").unwrap();
+        std::fs::write(account.archive_db(), b"encrypted pages").unwrap();
+        std::fs::write(account.state.join("archive.db-wal"), b"committed").unwrap();
+        std::fs::create_dir_all(account.media_cache_dir().join("edited")).unwrap();
+        std::fs::write(account.media_cache_dir().join("edited/a.jpg"), b"a").unwrap();
+        let wallpaper = account.wallpaper_file("png");
+        std::fs::write(&wallpaper, b"wall").unwrap();
+        std::fs::write(
+            account.settings_file(),
+            serde_json::to_vec(&serde_json::json!({ "wallpaper_image": wallpaper })).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(old.settings_file(), b"{\"theme\":\"dark\"}").unwrap();
+    }
+
+    #[test]
+    fn the_old_folders_are_used_until_they_move() {
+        let root = root("or-legacy");
+        let (old, own) = places(&root);
+        linked_setup(&old);
+        let picked = own.clone().or_legacy(&old);
+        assert_eq!(picked.state, old.state);
+        assert_eq!(picked.runtime, old.runtime);
+        assert_eq!(picked.config, old.config);
+        // Nothing old at all: a new install starts at its own place.
+        let fresh = root.join("fresh");
+        let (none, own_fresh) = places(&fresh);
+        let picked = own_fresh.clone().or_legacy(&none);
+        assert_eq!(picked.state, own_fresh.state);
+        assert_eq!(picked.runtime, own_fresh.runtime);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_linked_setup_moves_whole_with_its_keys_copied_first() {
+        let root = root("move-own");
+        let (old, own) = places(&root);
+        linked_setup(&old);
+        let copied = std::cell::RefCell::new(Vec::new());
+        let (dirs, notes) = old.move_into(&own, &|secret, from: &Path, to: &Path| {
+            // The key is copied while the history is still at its old place.
+            assert!(from.exists());
+            assert!(to.parent().unwrap().is_dir());
+            copied
+                .borrow_mut()
+                .push((secret, from.to_path_buf(), to.to_path_buf()));
+            Ok(())
+        });
+        assert_eq!(dirs.state, own.state, "{notes:?}");
+        assert_eq!(dirs.config, own.config);
+        assert_eq!(dirs.cache, own.cache);
+        assert_eq!(dirs.runtime, own.runtime);
+        let account = own.account(&AccountId::first());
+        assert_eq!(
+            copied.into_inner(),
+            vec![
+                (Secret::Proxy, old.config.clone(), own.config.clone()),
+                (
+                    Secret::Archive,
+                    old.account(&AccountId::first()).archive_db(),
+                    account.archive_db()
+                ),
+            ]
+        );
+        assert_eq!(std::fs::read(account.session_db()).unwrap(), b"session");
+        assert_eq!(
+            std::fs::read(account.state.join("archive.db-wal")).unwrap(),
+            b"committed"
+        );
+        assert_eq!(
+            std::fs::read(account.media_cache_dir().join("edited/a.jpg")).unwrap(),
+            b"a"
+        );
+        assert_eq!(
+            std::fs::read(own.settings_file()).unwrap(),
+            b"{\"theme\":\"dark\"}",
+            "a file without paths is left byte for byte"
+        );
+        let settings: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(account.settings_file()).unwrap()).unwrap();
+        assert_eq!(
+            settings["wallpaper_image"].as_str().map(PathBuf::from),
+            Some(account.wallpaper_file("png"))
+        );
+        assert!(!old.state.exists() && !old.cache.exists() && !old.config.exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_key_that_cannot_be_copied_keeps_the_folder_where_it_is() {
+        let root = root("move-refused");
+        let (old, own) = places(&root);
+        linked_setup(&old);
+        let (dirs, notes) = old.move_into(&own, &|secret, _: &Path, _: &Path| match secret {
+            Secret::Archive => Err(std::io::Error::other("keyring locked")),
+            Secret::Proxy => Ok(()),
+        });
+        assert_eq!(dirs.state, old.state);
+        assert_eq!(dirs.runtime, old.runtime);
+        assert!(
+            notes.iter().any(|note| note.contains("keyring locked")),
+            "{notes:?}"
+        );
+        assert!(
+            !own.state.exists(),
+            "the outline made for the keys is removed"
+        );
+        let account = old.account(&AccountId::first());
+        assert_eq!(std::fs::read(account.session_db()).unwrap(), b"session");
+        // The other folders, which hold no archive key, moved.
+        assert_eq!(dirs.cache, own.cache);
+        assert_eq!(dirs.config, own.config);
+        // The next start finds the state still at the old place, and moves it.
+        let picked = own.clone().or_legacy(&old);
+        assert_eq!(picked.state, old.state);
+        assert_eq!(picked.cache, own.cache);
+        let (dirs, _) = picked.move_into(&own, &|_, _: &Path, _: &Path| Ok(()));
+        assert_eq!(dirs.state, own.state);
+        assert_eq!(
+            std::fs::read(own.account(&AccountId::first()).session_db()).unwrap(),
+            b"session"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_folder_already_at_the_new_place_is_never_merged_into() {
+        let root = root("move-occupied");
+        let (old, own) = places(&root);
+        linked_setup(&old);
+        std::fs::create_dir_all(&own.state).unwrap();
+        std::fs::write(own.state.join("other"), b"other").unwrap();
+        let (dirs, _) = old.move_into(&own, &|_, _: &Path, _: &Path| Ok(()));
+        assert_eq!(dirs.state, old.state);
+        assert_eq!(std::fs::read(own.state.join("other")).unwrap(), b"other");
+        assert!(old.account(&AccountId::first()).session_db().exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn paths_under_a_moved_folder_are_rebased() {
+        let moved = [(PathBuf::from("/old/cache"), PathBuf::from("/new/cache"))];
+        assert_eq!(
+            rebase(Path::new("/old/cache/accounts/1/media/a.pdf"), &moved),
+            Some(PathBuf::from("/new/cache/accounts/1/media/a.pdf"))
+        );
+        assert_eq!(rebase(Path::new("/old/cachet/a.pdf"), &moved), None);
+        assert_eq!(rebase(Path::new("/home/me/a.pdf"), &moved), None);
     }
 }
