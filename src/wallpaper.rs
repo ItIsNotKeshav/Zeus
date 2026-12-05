@@ -98,7 +98,8 @@ pub fn paint(ui: &egui::Ui, look: &Look, radius: impl Into<CornerRadius>) {
 
 /// Paint the wallpaper into `rect` rounded by `radius`: the image
 /// cover-fitted if there is one, otherwise the colour with the SVG's
-/// intrinsic 374 x 666 logical-pixel doodle tile repeated in both axes.
+/// doodle tile (a 352 x 686 logical-pixel lattice at the default density)
+/// repeated in both axes.
 pub fn paint_in(ui: &egui::Ui, rect: Rect, look: &Look, radius: impl Into<CornerRadius>) {
     let radius = radius.into();
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
@@ -166,8 +167,10 @@ fn doodle_shape(
     let texture = texture_at(ctx, style, level(density))?;
 
     // Past the default, the same tile is drawn smaller: more doodles to a
-    // screenful, each a little smaller than before.
-    let tile = texture.size_vec2() * tile_scale(density);
+    // screenful, each a little smaller than before. Below it, the tile for
+    // the nearest level is stretched the last percent or so to the exact
+    // density, so a gliding density spreads the lattice smoothly.
+    let tile = texture.size_vec2() * tile_scale(density) * level_fit(density);
     if tile.x <= 0.0 || tile.y <= 0.0 || !rect.is_positive() {
         return None;
     }
@@ -245,16 +248,26 @@ fn clamp_density(density: f32) -> f32 {
     }
 }
 
-/// How many twentieths of a tile's doodles a full tile has: all of them.
-const FULL: u8 = 20;
+/// The level of the default density, and of every density past it.
+const FULL: u8 = 40;
 
-/// How much of the tile `density` draws, in twentieths of its doodles. Up to
-/// the default the tile is thinned, and `FULL` is every doodle; past it the
-/// tile keeps them all and shrinks instead ([`tile_scale`]). Twentieths keep
-/// the textures to a few, as moving the slider makes a new one for each.
+/// Which tile `density` draws, in fortieths of the default density. Up to the
+/// default the tile's lattice is spread apart, so the same doodles sit
+/// further from each other (`tile_svg`), and `FULL` is the default spacing;
+/// past it the tile keeps that spacing and shrinks instead ([`tile_scale`]).
+/// Fortieths keep the textures to a few, as moving the slider makes a new one
+/// for each.
 pub fn level(density: f32) -> u8 {
     let kept = clamp_density(density).min(1.0) * f32::from(FULL);
     (kept.round() as u8).clamp(1, FULL)
+}
+
+/// How much the tile of [`level`] is stretched to show `density` exactly: the
+/// level rounds the density to a fortieth, and this makes up the rest.
+fn level_fit(density: f32) -> f32 {
+    let density = clamp_density(density).min(1.0);
+    let rounded = f32::from(level(density)) / f32::from(FULL);
+    (rounded / density).sqrt()
 }
 
 /// How large a tile is drawn, against its own size: the default, and any
@@ -433,10 +446,10 @@ pub fn texture(ctx: &egui::Context, style: DoodleStyle) -> Option<TextureHandle>
     texture_at(ctx, style, FULL)
 }
 
-/// The tile of `style` with `level` twentieths of its doodles, rendered when
-/// first asked for. A window keeps every style's whole tile, for the cards
-/// that show them, and the one thinned tile the chat draws now: a density
-/// that moves on lets go of the one it leaves.
+/// The tile of `style` spread for `level` fortieths of the default density,
+/// rendered when first asked for. A window keeps every style's default tile,
+/// for the cards that show them, and the one spread tile the chat draws now:
+/// a density that moves on lets go of the one it leaves.
 pub fn texture_at(ctx: &egui::Context, style: DoodleStyle, level: u8) -> Option<TextureHandle> {
     let level = level.clamp(1, FULL);
     let cache = ctx.data_mut(|data| {
@@ -468,7 +481,7 @@ fn rasterize(style: DoodleStyle, level: u8) -> Option<ColorImage> {
     // The source uses currentColor. Render a white mask once, then use the
     // painter tint to adapt the line colour and opacity to the active theme.
     let source = String::from_utf8_lossy(svg(style)).replace("currentColor", "#ffffff");
-    let source = thinned(&source, level);
+    let source = tile_svg(&source, level)?;
     let tree =
         resvg::usvg::Tree::from_data(source.as_bytes(), &resvg::usvg::Options::default()).ok()?;
     let size = tree.size();
@@ -494,113 +507,176 @@ fn rasterize(style: DoodleStyle, level: u8) -> Option<ColorImage> {
     ))
 }
 
-/// One doodle of a tile's SVG, which is a `<use>` line placing an icon. An
-/// icon that crosses the tile's edge is placed again a tile away, so that the
-/// pattern repeats without a seam: those copies are one doodle.
-struct Doodle {
-    /// The lines of the SVG that place it.
-    lines: Vec<usize>,
-    /// Where it sits in the tile, wrapped into it.
-    at: (f32, f32),
+/// Columns and rows of the doodle lattice in one tile. Rows are an even
+/// number so the half-step offset of every other row wraps without a seam.
+const COLUMNS: usize = 8;
+const ROWS: usize = 18;
+
+/// How far apart neighbouring doodles sit at the default density, in
+/// logical pixels.
+const SPACING: f32 = 44.0;
+
+/// Seed for the doodles' small turns, nudges and picks, so every window and
+/// every density draws the same picture in the same spot.
+const SEED: u64 = 0x05ee_dd00_d1e5;
+
+/// A number in `0..1` that depends only on `parts`, for the doodles' small
+/// variations: the same lattice spot gets the same turn, nudge and picture
+/// at every density, so the pattern spreads out or closes up as one piece.
+fn hashed(parts: &[u64]) -> f32 {
+    let mut x = SEED;
+    for part in parts {
+        x ^= part.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        x ^= x >> 31;
+    }
+    (x >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// `svg` with only `level` twentieths of its doodles, as even a spread of
-/// them as the tile has: the first doodle, then each time the one furthest
-/// from all those taken (the tile wraps, so distances do too). A thinner
-/// tile always holds the doodles of a fuller one and none besides, so moving
-/// the density only ever adds or removes some. The whole tile is returned
-/// untouched when `level` is `FULL`, or the SVG is not laid out as ours.
-fn thinned(svg: &str, level: u8) -> std::borrow::Cow<'_, str> {
-    if level >= FULL {
-        return svg.into();
-    }
-    let lines: Vec<&str> = svg.split_inclusive('\n').collect();
-    let tile = tile_size(svg).unwrap_or((374.0, 666.0));
-    let mut doodles: Vec<Doodle> = Vec::new();
-    let mut keys: Vec<String> = Vec::new();
-    for (index, line) in lines.iter().enumerate() {
-        let Some((key, at)) = placement(line) else {
+/// The tile's width and height for `level`: the lattice spread so that
+/// `level` fortieths of the default density's doodles fill the same area,
+/// rounded to whole pixels so the tile repeats without a seam.
+fn tile_pixels(level: u8) -> (u32, u32) {
+    let density = f32::from(level.clamp(1, FULL)) / f32::from(FULL);
+    let spacing = SPACING / density.sqrt();
+    let width = (COLUMNS as f32 * spacing).round();
+    let height = (ROWS as f32 * spacing * 3f32.sqrt() / 2.0).round();
+    (width as u32, height as u32)
+}
+
+/// The doodle tile of `style` at `level`, as SVG: the style's icons placed on
+/// an even triangular lattice, one per spot, with a small mark in the middle
+/// of every other gap. Lower densities spread the same lattice apart instead
+/// of leaving holes in it, so the spacing stays even at every setting.
+fn tile_svg(source: &str, level: u8) -> Option<String> {
+    let defs_start = source.find("<defs>")?;
+    let defs_end = source.find("</defs>")? + "</defs>".len();
+    let defs = &source[defs_start..defs_end];
+
+    // One entry per picture: a themed set can carry the same icon under
+    // several ids, and neighbours should differ in what they show.
+    let mut pictures: Vec<(&str, &str)> = Vec::new();
+    for line in defs.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("<g id=\"") else {
             continue;
         };
-        let at = (at.0.rem_euclid(tile.0), at.1.rem_euclid(tile.1));
-        match keys.iter().position(|known| *known == key) {
-            Some(found) => doodles[found].lines.push(index),
-            None => {
-                keys.push(key);
-                doodles.push(Doodle {
-                    lines: vec![index],
-                    at,
-                });
+        let Some((id, inner)) = rest.split_once("\">") else {
+            continue;
+        };
+        if id.starts_with('i') && !pictures.iter().any(|(_, known)| *known == inner) {
+            pictures.push((id, inner));
+        }
+    }
+    let marks: Vec<&str> = ["m0", "m1", "m1", "m2", "m3", "m4"]
+        .into_iter()
+        .filter(|id| defs.contains(&format!("<g id=\"{id}\">")))
+        .collect();
+    if pictures.is_empty() {
+        return None;
+    }
+
+    let (width, height) = tile_pixels(level);
+    let (w, h) = (width as f32, height as f32);
+    let step_x = w / COLUMNS as f32;
+    let step_y = h / ROWS as f32;
+    let spot = |column: usize, row: usize| {
+        let shift = if row % 2 == 1 { 0.5 } else { 0.0 };
+        ((column as f32 + shift) * step_x, row as f32 * step_y)
+    };
+    let wrapped_gap = |a: (f32, f32), b: (f32, f32)| {
+        let (dx, dy) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
+        let (dx, dy) = (dx.min(w - dx), dy.min(h - dy));
+        (dx * dx + dy * dy).sqrt()
+    };
+
+    // Pictures, spot by spot: the one used least so far among those not
+    // already on a spot within two steps, so no picture sits beside itself.
+    let mut uses = vec![0usize; pictures.len()];
+    let mut placed: Vec<((usize, usize), usize)> = Vec::new();
+    for row in 0..ROWS {
+        for column in 0..COLUMNS {
+            let here = spot(column, row);
+            let near: Vec<usize> = placed
+                .iter()
+                .filter(|((c, r), _)| wrapped_gap(here, spot(*c, *r)) < step_x * 2.1)
+                .map(|(_, picture)| *picture)
+                .collect();
+            let free: Vec<usize> = (0..pictures.len())
+                .filter(|picture| !near.contains(picture))
+                .collect();
+            let free = if free.is_empty() {
+                (0..pictures.len()).collect()
+            } else {
+                free
+            };
+            let least = free.iter().map(|picture| uses[*picture]).min().unwrap_or(0);
+            let ties: Vec<usize> = free
+                .into_iter()
+                .filter(|picture| uses[*picture] == least)
+                .collect();
+            let pick = hashed(&[column as u64, row as u64, 1]);
+            let picture = ties[((pick * ties.len() as f32) as usize).min(ties.len() - 1)];
+            uses[picture] += 1;
+            placed.push(((column, row), picture));
+        }
+    }
+
+    let mut body = String::new();
+    let mut place = |id: &str, at: (f32, f32), turn: f32, scale: f32| {
+        // Most of an icon sits within 10 of the middle of its 24-unit box;
+        // a doodle near an edge is drawn again a tile away.
+        let reach = 13.0 * scale;
+        let stroke = 1.0 / scale;
+        for dx in [0.0, -w, w] {
+            for dy in [0.0, -h, h] {
+                let (x, y) = (at.0 + dx, at.1 + dy);
+                if (dx != 0.0 || dy != 0.0)
+                    && !(-reach < x && x < w + reach && -reach < y && y < h + reach)
+                {
+                    continue;
+                }
+                body.push_str(&format!(
+                    "<use xlink:href=\"#{id}\" stroke-width=\"{stroke:.3}\" \
+                     transform=\"translate({x:.2} {y:.2}) rotate({turn:.1}) \
+                     scale({scale:.3}) translate(-12 -12)\"/>\n"
+                ));
             }
         }
-    }
-    if doodles.is_empty() {
-        return svg.into();
-    }
-    let keep = (doodles.len() * usize::from(level)).div_ceil(usize::from(FULL));
-    let distance = |a: (f32, f32), b: (f32, f32)| {
-        let (dx, dy) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
-        let (dx, dy) = (dx.min(tile.0 - dx), dy.min(tile.1 - dy));
-        dx * dx + dy * dy
     };
-    let mut taken = vec![0];
-    let mut gap: Vec<f32> = doodles
-        .iter()
-        .map(|doodle| distance(doodle.at, doodles[0].at))
-        .collect();
-    while taken.len() < keep {
-        let next = (0..doodles.len())
-            .filter(|index| !taken.contains(index))
-            .fold(None::<usize>, |best, index| match best {
-                Some(best) if gap[best] >= gap[index] => Some(best),
-                _ => Some(index),
-            });
-        let Some(next) = next else { break };
-        taken.push(next);
-        for (index, gap) in gap.iter_mut().enumerate() {
-            *gap = gap.min(distance(doodles[index].at, doodles[next].at));
+    for ((column, row), picture) in &placed {
+        let (column, row) = (*column, *row);
+        let (x, y) = spot(column, row);
+        let (c, r) = (column as u64, row as u64);
+        // A nudge of a few pixels and a slight turn keep the lattice from
+        // reading as a grid, without letting neighbours crowd each other.
+        let nudge = SPACING * 0.07;
+        let at = (
+            x + (hashed(&[c, r, 2]) - 0.5) * 2.0 * nudge,
+            y + (hashed(&[c, r, 3]) - 0.5) * 2.0 * nudge,
+        );
+        let turn = (hashed(&[c, r, 4]) - 0.5) * 44.0;
+        let scale = 1.4 + hashed(&[c, r, 5]) * 0.2;
+        place(pictures[*picture].0, at, turn, scale);
+
+        // A small mark in the middle of the gap below and to the right.
+        if !marks.is_empty() {
+            let pick = hashed(&[c, r, 6]);
+            let mark = marks[((pick * marks.len() as f32) as usize).min(marks.len() - 1)];
+            let at = (x + step_x / 2.0, y + step_y / 3.0);
+            let turn = (hashed(&[c, r, 7]) - 0.5) * 60.0;
+            let scale = 0.85 + hashed(&[c, r, 8]) * 0.2;
+            place(mark, at, turn, scale);
         }
     }
-    let dropped: std::collections::HashSet<usize> = doodles
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !taken.contains(index))
-        .flat_map(|(_, doodle)| doodle.lines.iter().copied())
-        .collect();
-    lines
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !dropped.contains(index))
-        .map(|(_, line)| *line)
-        .collect::<String>()
-        .into()
-}
 
-/// What a `<use>` line places: the icon with its turn and size, the same for
-/// a doodle's copies, and the point it is moved to.
-fn placement(line: &str) -> Option<(String, (f32, f32))> {
-    let line = line.trim_start().strip_prefix("<use ")?;
-    let attribute = |name: &str| {
-        let start = line.find(name)? + name.len();
-        line[start..].split('"').next()
-    };
-    let icon = attribute("xlink:href=\"")?;
-    let transform = attribute("transform=\"")?;
-    let moved = transform.strip_prefix("translate(")?;
-    let (point, rest) = moved.split_once(')')?;
-    let (x, y) = point.split_once(' ')?;
-    Some((format!("{icon}{rest}"), (x.parse().ok()?, y.parse().ok()?)))
-}
-
-/// The tile's width and height as its SVG says.
-fn tile_size(svg: &str) -> Option<(f32, f32)> {
-    let root = &svg[svg.find("<svg")?..];
-    let root = &root[..root.find('>')?];
-    let attribute = |name: &str| {
-        let start = root.find(name)? + name.len();
-        root[start..].split('"').next()?.parse::<f32>().ok()
-    };
-    Some((attribute("width=\"")?, attribute("height=\"")?))
+    Some(format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" \
+         xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"{width}\" \
+         height=\"{height}\" viewBox=\"0 0 {width} {height}\" fill=\"none\">\n\
+         {defs}\n<g stroke=\"#ffffff\" stroke-width=\"1.0\" \
+         stroke-linecap=\"round\" stroke-linejoin=\"round\">\n{body}</g></svg>\n"
+    ))
 }
 
 /// The wallpaper image named in the settings, decoded off the interface
@@ -857,10 +933,10 @@ mod tests {
     }
 
     #[test]
-    fn every_doodle_tile_keeps_its_intrinsic_dimensions() {
+    fn every_doodle_tile_keeps_its_lattice_dimensions() {
         for style in DoodleStyle::ALL {
             let image = rasterize(style, FULL).expect("doodle SVG renders");
-            assert_eq!(image.size, [374, 666], "{style:?}");
+            assert_eq!(image.size, [352, 686], "{style:?}");
             assert!(image.pixels.iter().any(|pixel| pixel.a() != 0), "{style:?}");
         }
     }
@@ -1033,10 +1109,17 @@ mod tests {
         );
     }
 
-    /// The `<use>` lines of a tile's SVG.
-    fn placed(svg: &str) -> Vec<&str> {
+    /// Where a tile's SVG places each doodle, wrapped into the tile.
+    fn placed(svg: &str) -> Vec<(String, (f32, f32))> {
         svg.lines()
-            .filter(|line| line.trim_start().starts_with("<use "))
+            .filter_map(|line| {
+                let line = line.trim_start().strip_prefix("<use ")?;
+                let id = line.split("xlink:href=\"#").nth(1)?.split('"').next()?;
+                let moved = line.split("transform=\"translate(").nth(1)?;
+                let (x, rest) = moved.split_once(' ')?;
+                let y = rest.split(')').next()?;
+                Some((id.to_owned(), (x.parse().ok()?, y.parse().ok()?)))
+            })
             .collect()
     }
 
@@ -1063,71 +1146,108 @@ mod tests {
     }
 
     #[test]
-    fn a_thinned_tile_keeps_an_even_share_of_whole_doodles() {
+    fn every_density_keeps_the_doodles_evenly_spaced() {
         for style in DoodleStyle::ALL {
-            let source = String::from_utf8_lossy(svg(style)).into_owned();
-            let all = placed(&source);
-            assert!(all.len() > 100, "{style:?}");
-            assert_eq!(thinned(&source, FULL), source, "{style:?}");
-
-            let mut before: Vec<String> = Vec::new();
-            for level in [1, 5, 10, 15, 19] {
-                let thin = thinned(&source, level);
-                let kept = placed(&thin);
-                // About `level` twentieths of the doodles; a doodle that
-                // wraps over the edge counts once, so the lines are close to
-                // that share, not exactly it.
-                let share = kept.len() as f32 / all.len() as f32;
-                let want = f32::from(level) / f32::from(FULL);
-                assert!((share - want).abs() < 0.1, "{style:?} {level}: {share}");
-                // Whatever the tile keeps of a doodle, it keeps all of: the
-                // copies a tile away carry the same icon, turn and size.
-                for line in &kept {
-                    let (key, _) = placement(line).unwrap();
-                    let copies = all
-                        .iter()
-                        .filter(|other| placement(other).unwrap().0 == key)
-                        .count();
-                    let there = kept
-                        .iter()
-                        .filter(|other| placement(other).unwrap().0 == key)
-                        .count();
-                    assert_eq!(copies, there, "{style:?} {level}");
+            let source = String::from_utf8_lossy(svg(style)).replace("currentColor", "#ffffff");
+            for level in [10, 15, 20, 30, FULL] {
+                let tile = tile_svg(&source, level).expect("lays out");
+                let (width, height) = tile_pixels(level);
+                let (w, h) = (width as f32, height as f32);
+                let icons: Vec<(f32, f32)> = placed(&tile)
+                    .into_iter()
+                    .filter(|(id, _)| id.starts_with('i'))
+                    .map(|(_, (x, y))| (x.rem_euclid(w), y.rem_euclid(h)))
+                    .collect();
+                // Copies a tile away land on the same spot once wrapped.
+                let mut spots: Vec<(f32, f32)> = Vec::new();
+                for at in icons {
+                    let gap = |b: &(f32, f32)| {
+                        let (dx, dy) = ((at.0 - b.0).abs(), (at.1 - b.1).abs());
+                        dx.min(w - dx).hypot(dy.min(h - dy))
+                    };
+                    if !spots.iter().any(|known| gap(known) < 1.0) {
+                        spots.push(at);
+                    }
                 }
-                // A thinner tile is a part of a fuller one, never another.
-                assert!(before.iter().all(|line| kept.contains(&line.as_str())));
-                before = kept.iter().map(|line| (*line).to_owned()).collect();
+                assert_eq!(spots.len(), COLUMNS * ROWS, "{style:?} {level}");
+                // Each doodle's nearest neighbour is about one step away:
+                // never crowded, never a hole.
+                let step = w / COLUMNS as f32;
+                for (index, at) in spots.iter().enumerate() {
+                    let nearest = spots
+                        .iter()
+                        .enumerate()
+                        .filter(|(other, _)| *other != index)
+                        .map(|(_, b)| {
+                            let (dx, dy) = ((at.0 - b.0).abs(), (at.1 - b.1).abs());
+                            dx.min(w - dx).hypot(dy.min(h - dy))
+                        })
+                        .fold(f32::MAX, f32::min);
+                    assert!(
+                        nearest > step * 0.75 && nearest < step * 1.1,
+                        "{style:?} {level}: {nearest} against {step}"
+                    );
+                }
             }
         }
     }
 
     #[test]
-    fn a_thinned_tile_is_drawn_with_fewer_doodles() {
-        let ink = |level| {
-            rasterize(DoodleStyle::Classic, level)
-                .expect("renders")
-                .pixels
+    fn a_lower_density_spreads_the_same_doodles_further_apart() {
+        let source = String::from_utf8_lossy(svg(DoodleStyle::Classic)).into_owned();
+        let full = placed(&tile_svg(&source, FULL).unwrap());
+        let half = placed(&tile_svg(&source, FULL / 2).unwrap());
+        // The same pictures in the same order, only further apart. Copies
+        // drawn a tile away follow their doodle, and how many there are
+        // depends on how near the edge it sits, so each run counts once:
+        // neighbouring spots never share a picture.
+        let ids = |tile: &[(String, (f32, f32))]| {
+            let mut ids: Vec<String> = tile
                 .iter()
-                .map(|pixel| u64::from(pixel.a()))
-                .sum::<u64>()
+                .filter(|(id, _)| id.starts_with('i'))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.dedup();
+            ids
+        };
+        assert_eq!(ids(&full).len(), COLUMNS * ROWS);
+        assert_eq!(ids(&full), ids(&half));
+        let (fw, fh) = tile_pixels(FULL);
+        let (hw, hh) = tile_pixels(FULL / 2);
+        let area = |w: u32, h: u32| (w * h) as f32;
+        assert!((area(hw, hh) / area(fw, fh) - 2.0).abs() < 0.02);
+
+        let ink = |level| {
+            let image = rasterize(DoodleStyle::Classic, level).expect("renders");
+            let sum: u64 = image.pixels.iter().map(|pixel| u64::from(pixel.a())).sum();
+            sum as f32 / (image.size[0] * image.size[1]) as f32
         };
         let (quarter, half, full) = (ink(FULL / 4), ink(FULL / 2), ink(FULL));
-        assert!(quarter > 0, "something is left of the thinnest tile");
+        assert!(quarter > 0.0, "something is left of the sparsest tile");
         assert!(quarter < half && half < full, "{quarter} {half} {full}");
+    }
+
+    #[test]
+    fn the_tile_is_stretched_to_the_exact_density() {
+        assert_eq!(level_fit(1.0), 1.0);
+        assert_eq!(level_fit(0.5), 1.0);
+        let fit = level_fit(0.51);
+        assert!(fit < 1.0 && fit > 0.98, "{fit}");
+        assert_eq!(level_fit(2.0), 1.0);
     }
 
     #[test]
     fn a_window_keeps_each_whole_tile_and_the_one_thinned_tile_in_use() {
         let ctx = egui::Context::default();
         let whole = texture(&ctx, DoodleStyle::Nature).expect("renders").id();
-        let thin = texture_at(&ctx, DoodleStyle::Nature, 8).expect("renders");
+        let thin = texture_at(&ctx, DoodleStyle::Nature, 16).expect("renders");
         assert_ne!(thin.id(), whole);
         assert_eq!(
-            texture_at(&ctx, DoodleStyle::Nature, 8).unwrap().id(),
+            texture_at(&ctx, DoodleStyle::Nature, 16).unwrap().id(),
             thin.id()
         );
         // Another density lets go of the one before it, but not the whole tile.
-        let other = texture_at(&ctx, DoodleStyle::Nature, 12).expect("renders");
+        let other = texture_at(&ctx, DoodleStyle::Nature, 24).expect("renders");
         assert_ne!(other.id(), thin.id());
         assert_eq!(texture(&ctx, DoodleStyle::Nature).unwrap().id(), whole);
         let cache = ctx.data_mut(|data| {
@@ -1135,8 +1255,8 @@ mod tests {
                 .clone()
         });
         let kept: Vec<TileKey> = cache.0.lock().unwrap().keys().copied().collect();
-        assert!(!kept.contains(&(DoodleStyle::Nature, 8)), "{kept:?}");
-        assert!(kept.contains(&(DoodleStyle::Nature, 12)));
+        assert!(!kept.contains(&(DoodleStyle::Nature, 16)), "{kept:?}");
+        assert!(kept.contains(&(DoodleStyle::Nature, 24)));
         assert!(kept.contains(&(DoodleStyle::Nature, FULL)));
     }
 
