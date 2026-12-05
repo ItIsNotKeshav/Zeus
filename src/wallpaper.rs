@@ -518,7 +518,7 @@ const SPACING: f32 = 44.0;
 
 /// Seed for the doodles' small turns, nudges and picks, so every window and
 /// every density draws the same picture in the same spot.
-const SEED: u64 = 0x5eed_d00d_1e5;
+const SEED: u64 = 0x05ee_dd00_d1e5;
 
 /// A number in `0..1` that depends only on `parts`, for the doodles' small
 /// variations: the same lattice spot gets the same turn, nudge and picture
