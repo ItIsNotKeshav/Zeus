@@ -3947,8 +3947,13 @@ pub enum Action {
         name: Option<String>,
         about: Option<String>,
     },
-    /// Asks for a picture and makes it our profile picture.
+    /// Asks for a picture and makes it our profile picture, once cropped.
     PickProfilePicture,
+    /// Makes the square in the open photo cropper the photo it was picked
+    /// for, and closes the cropper.
+    KeepPhotoCrop,
+    /// Closes the photo cropper without using the picture.
+    CancelPhotoCrop,
     /// Opens the group name editor in the group info dialog, starting from
     /// the current name.
     EditGroupName(String),

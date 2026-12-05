@@ -57,6 +57,7 @@ mod link_preview_setting;
 mod link_watch;
 mod new_group;
 mod phone_labels;
+mod photo_crop;
 pub(crate) use phone_labels::PhoneAnswer;
 mod poll_history;
 mod polls;
@@ -79,6 +80,7 @@ use crate::model::{
     GifError, LIVE_LOCATION_LIMIT, LinkPreview, Media, MentionRef, Message, Quoted, Reaction,
 };
 use crate::paths::AccountDirs;
+use crate::photo_crop::PhotoFor;
 use crate::privacy::{self, PrivacyChoice, PrivacyKind};
 
 /// Delay after the last history chunk before sync is complete.
@@ -131,8 +133,6 @@ const THUMBNAIL_SIDE: u32 = 96;
 /// phone that receives it, so at [`THUMBNAIL_SIDE`] it showed as a smear of
 /// blocks. This is as large as the frame read from the video for it.
 const VIDEO_THUMBNAIL_SIDE: u32 = 320;
-/// WhatsApp's profile pictures are 640 pixels square.
-const PROFILE_PICTURE_SIDE: u32 = 640;
 /// Sticker download batch size for the picker.
 const STICKER_FETCH_LIMIT: usize = 40;
 /// Picker stickers that arrive between two refreshes of its shelves while
@@ -8013,28 +8013,10 @@ impl Worker {
             }
             Command::SetProfile { name, about } => self.set_profile(name, about),
             Command::PickProfilePicture => {
-                let commands = self.commands.clone();
-                let events = self.events.clone();
-                let waker = self.waker.clone();
-                tokio::task::spawn_blocking(move || {
-                    let Some(path) = rfd::FileDialog::new()
-                        .set_title("Choose a profile picture")
-                        .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif"])
-                        .pick_file()
-                    else {
-                        return;
-                    };
-                    match profile_picture_jpeg(&path) {
-                        Ok(bytes) => {
-                            let _ = commands.send(Command::SetProfilePicture(bytes));
-                        }
-                        Err(error) => {
-                            let _ = events
-                                .send(Event::Error(format!("Could not use this picture: {error}")));
-                        }
-                    }
-                    waker.wake();
-                });
+                self.pick_photo_to_crop("Choose a profile picture", PhotoFor::Profile);
+            }
+            Command::SetCroppedPhoto { target, path, crop } => {
+                self.set_cropped_photo(target, path, crop)
             }
             Command::SetProfilePicture(bytes) => {
                 let Some(client) = self.client.clone() else {
@@ -8086,34 +8068,9 @@ impl Worker {
             } => self.change_group_member(chat, member, change),
             Command::GroupManaged { chat, answer } => self.group_managed(chat, answer),
             Command::PickGroupPicture(chat) => {
-                if !self.may_edit_group(&chat) {
-                    return;
+                if self.may_edit_group(&chat) {
+                    self.pick_photo_to_crop("Choose a group photo", PhotoFor::Group(chat));
                 }
-                let commands = self.commands.clone();
-                let events = self.events.clone();
-                let waker = self.waker.clone();
-                tokio::task::spawn_blocking(move || {
-                    let Some(path) = rfd::FileDialog::new()
-                        .set_title("Choose a group photo")
-                        .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif"])
-                        .pick_file()
-                    else {
-                        return;
-                    };
-                    match profile_picture_jpeg(&path) {
-                        Ok(jpeg) => {
-                            let _ = commands.send(Command::SetGroupPicture {
-                                chat,
-                                jpeg: Some(jpeg),
-                            });
-                        }
-                        Err(error) => {
-                            let _ = events
-                                .send(Event::Error(format!("Could not use this picture: {error}")));
-                        }
-                    }
-                    waker.wake();
-                });
             }
             Command::SetGroupPicture { chat, jpeg } => self.set_group_picture(chat, jpeg),
             Command::PickNewGroupPicture => self.pick_new_group_picture(),
@@ -14120,27 +14077,6 @@ async fn download_avatar(
         .await
         .map_err(|error| error.to_string())?;
     Ok(path)
-}
-
-/// Crops a picture file to a centred square and encodes it at the size
-/// WhatsApp uses for profile and group pictures.
-fn profile_picture_jpeg(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    square_picture_jpeg(&image::open(path).map_err(|error| error.to_string())?)
-}
-
-/// Crops a picture to a centred square, scales it down to 640 pixels (a
-/// smaller one keeps its size), and encodes it as JPEG.
-fn square_picture_jpeg(image: &image::DynamicImage) -> Result<Vec<u8>, String> {
-    let side = image.width().min(image.height());
-    let square = image.crop_imm(
-        (image.width() - side) / 2,
-        (image.height() - side) / 2,
-        side,
-        side,
-    );
-    let size = side.min(PROFILE_PICTURE_SIDE);
-    let resized = square.resize_exact(size, size, image::imageops::FilterType::Lanczos3);
-    encode_jpeg(&resized, 85)
 }
 
 /// What a refused change to a group's info says.
@@ -20604,36 +20540,6 @@ mod receipt_tests {
         assert!(!group_edit_refused(
             "received a server error response: code=500, text='internal-server-error'"
         ));
-    }
-
-    /// Pictures are cropped to their centred square and scaled down to the
-    /// size WhatsApp uses; smaller ones keep their size.
-    #[test]
-    fn group_photos_are_centre_cropped_squares_of_at_most_640_pixels() {
-        let wide = image::RgbImage::from_fn(1600, 1000, |x, _| {
-            // The centre is green, the sides that the crop drops are red.
-            if (300..1300).contains(&x) {
-                image::Rgb([0, 200, 0])
-            } else {
-                image::Rgb([200, 0, 0])
-            }
-        });
-        let jpeg = square_picture_jpeg(&image::DynamicImage::ImageRgb8(wide)).unwrap();
-        let decoded = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
-            .unwrap()
-            .to_rgb8();
-        assert_eq!(decoded.dimensions(), (640, 640));
-        for x in [2, 320, 637] {
-            let pixel = decoded.get_pixel(x, 320);
-            assert!(
-                pixel[1] > 150 && pixel[0] < 60,
-                "only the centre is kept: {pixel:?}"
-            );
-        }
-        let small = image::DynamicImage::ImageRgb8(image::RgbImage::new(300, 200));
-        let jpeg = square_picture_jpeg(&small).unwrap();
-        let decoded = image::load_from_memory(&jpeg).unwrap();
-        assert_eq!((decoded.width(), decoded.height()), (200, 200));
     }
 
     /// Creates a test worker with an in-memory archive and open channels.

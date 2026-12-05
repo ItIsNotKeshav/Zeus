@@ -30,6 +30,7 @@ pub mod new_group;
 pub(crate) mod overscroll;
 pub mod pane;
 pub mod pdf;
+pub mod photo_crop;
 pub mod picker;
 pub mod polls;
 pub mod rail;
@@ -85,6 +86,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.image_preview.is_none()
         && app.pdf_viewer.is_none()
         && app.picture_edit.is_none()
+        && app.photo_crop.is_none()
         && app.sticker_view.is_none()
         && app.emoji_start.is_none()
         && app.mention_start.is_none()
@@ -144,6 +146,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         picker::show(app, ctx);
     }
     dialogs::show(app, ctx);
+    // Over a dialog, as the New group and group info dialogs open it.
+    photo_crop::show(app, ctx);
     image_preview::show(app, ctx);
     image_preview::show_sticker(app, ctx);
     pdf::show(app, ctx);

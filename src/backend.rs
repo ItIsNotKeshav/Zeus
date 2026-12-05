@@ -718,10 +718,18 @@ pub enum Command {
         name: Option<String>,
         about: Option<String>,
     },
-    /// Asks for a picture and makes it our profile picture.
+    /// Asks for a picture for our profile photo, answered with
+    /// `Event::CropPhoto` so the person can crop it.
     PickProfilePicture,
     /// Internal: a picked picture, cropped and encoded as JPEG.
     SetProfilePicture(Vec<u8>),
+    /// Cuts a cropped square out of a picked picture, scales it to 640
+    /// pixels and makes it the photo it was picked for.
+    SetCroppedPhoto {
+        target: crate::photo_crop::PhotoFor,
+        path: PathBuf,
+        crop: crate::model::PictureCrop,
+    },
     /// Changes a group's description on WhatsApp; empty removes it.
     SetGroupDescription {
         chat: ChatId,
@@ -732,15 +740,17 @@ pub enum Command {
         chat: ChatId,
         name: String,
     },
-    /// Asks for a picture and makes it the group's photo.
+    /// Asks for a picture for the group's photo, answered with
+    /// `Event::CropPhoto` so the person can crop it.
     PickGroupPicture(ChatId),
     /// Sets the group's photo to a JPEG, or removes it with `None`.
     SetGroupPicture {
         chat: ChatId,
         jpeg: Option<Vec<u8>>,
     },
-    /// Asks for a picture for a group being created, and answers with
-    /// `Event::NewGroupPicture`: cropped and encoded as a group photo is.
+    /// Asks for a picture for a group being created, answered with
+    /// `Event::CropPhoto`; once cropped, `Event::NewGroupPicture` brings it
+    /// back encoded as a group photo is.
     PickNewGroupPicture,
     /// Creates a group with us as its admin, answered by `Event::GroupCreated`.
     /// `members` are canonical chat ids; `picture` a staged JPEG from
@@ -1623,6 +1633,14 @@ pub enum Event {
     },
     /// A picture picked for a group being created, staged as a JPEG.
     NewGroupPicture(Result<std::path::PathBuf, String>),
+    /// A picture picked for a profile or group photo, to be cropped before
+    /// it is used. Its size is as the file holds it.
+    CropPhoto {
+        target: crate::photo_crop::PhotoFor,
+        path: PathBuf,
+        width: u32,
+        height: u32,
+    },
     /// A group's invite link, or why it could not be had.
     GroupInviteLink {
         chat: ChatId,

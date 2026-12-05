@@ -4166,6 +4166,22 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     height,
                 ));
             }
+            // Settings with the round cropper open on a picture picked for
+            // our profile photo, zoomed in a little and moved off centre.
+            "photo-crop" => {
+                app.page = Page::Settings;
+                let (photo, _) = sample_files(app);
+                let (width, height) = image::image_dimensions(&photo).unwrap_or((4, 3));
+                let mut crop = crate::photo_crop::PhotoCrop::new(
+                    crate::photo_crop::PhotoFor::Profile,
+                    photo,
+                    width,
+                    height,
+                );
+                crop.set_zoom(1.4);
+                crop.pan([width as f32 / 10.0, 0.0]);
+                app.photo_crop = Some(crop);
+            }
             // The same editor with a pen line, a highlighter stroke and an
             // emoji laid on the picture; `draw-pen` opens it with the pen in
             // hand and its colours out, `draw-stickers` with the tray open.
@@ -6624,6 +6640,85 @@ mod tests {
         assert!(app.picture_edit.is_none(), "keeping the crop closes it");
     }
 
+    /// The round photo cropper moves with a drag, and keeping it sends the
+    /// square it shows; Escape closes it without sending anything.
+    #[test]
+    fn the_photo_cropper_drags_and_keeps_the_square_it_shows() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("photo-crop"));
+        render(&mut app, &ctx);
+        render(&mut app, &ctx);
+        let before = app.photo_crop.clone().expect("the cropper is open");
+        let canvas = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::photo_crop::canvas_note_id()))
+            .expect("the picture is drawn");
+        let from = canvas.center();
+        let to = from + egui::vec2(60.0, 0.0);
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(from), press(from, true)],
+        );
+        for step in 1..=6 {
+            let at = from + egui::vec2(10.0 * step as f32, 0.0);
+            frame_with(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        }
+        frame_with(&mut app, &ctx, vec![press(to, false)]);
+        let after = app.photo_crop.clone().expect("still open");
+        assert!(
+            after.centre[0] < before.centre[0],
+            "dragging the picture right shows more of its left: {:?} -> {:?}",
+            before.centre,
+            after.centre
+        );
+        app.backend.record_demo_commands();
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert!(app.photo_crop.is_none(), "keeping the crop closes it");
+        let commands = app.backend.take_demo_commands();
+        let sent = commands
+            .iter()
+            .find_map(|command| match command {
+                crate::backend::Command::SetCroppedPhoto { target, crop, .. } => {
+                    Some((target.clone(), *crop))
+                }
+                _ => None,
+            })
+            .expect("the crop is sent");
+        assert_eq!(sent.0, crate::photo_crop::PhotoFor::Profile);
+        assert_eq!(sent.1, after.crop());
+        assert_eq!(sent.1.width, sent.1.height, "a square");
+
+        apply_flags(&mut app, Some("photo-crop"));
+        render(&mut app, &ctx);
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::Escape, egui::Modifiers::NONE)],
+        );
+        render(&mut app, &ctx);
+        assert!(app.photo_crop.is_none(), "Escape closes the cropper");
+        assert!(
+            !app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(command, crate::backend::Command::SetCroppedPhoto { .. })),
+            "and sends nothing"
+        );
+    }
+
     #[test]
     fn reopening_a_cropped_pasted_picture_finds_its_pixels_again() {
         let mut app = app();
@@ -6962,6 +7057,7 @@ mod tests {
             "attachment-draft-away",
             "attachment-draft-return",
             "crop",
+            "photo-crop",
             "draw",
             "draw-pen",
             "draw-stickers",

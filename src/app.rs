@@ -887,6 +887,9 @@ pub struct App {
     sticker_preview_sound: Option<PathBuf>,
     /// The staged picture being cropped, while the cropper is open.
     pub picture_edit: Option<crate::model::PictureEdit>,
+    /// A picture picked for a profile or group photo, while its round
+    /// cropper is open.
+    pub photo_crop: Option<crate::photo_crop::PhotoCrop>,
     /// The staged picture whose size was asked for, and whose cropper that
     /// answer may still open. A size that arrives for anything else has been
     /// overtaken by a cancellation or by another picture, and opening the
@@ -1812,6 +1815,7 @@ impl App {
             sticker_clock_reset: false,
             sticker_preview_sound: None,
             picture_edit: None,
+            photo_crop: None,
             picture_inspecting: None,
             picture_applying: Default::default(),
             picture_origins: Default::default(),
@@ -4821,6 +4825,23 @@ impl App {
                             }
                         }
                     }
+                }
+            }
+            Event::CropPhoto {
+                target,
+                path,
+                width,
+                height,
+            } => {
+                // A picture for a group being made waits for that group; one
+                // picked on an account the window has left is dropped.
+                let wanted = live
+                    && (target != crate::photo_crop::PhotoFor::NewGroup
+                        || self.new_group.is_some());
+                if wanted {
+                    self.photo_crop = Some(crate::photo_crop::PhotoCrop::new(
+                        target, path, width, height,
+                    ));
                 }
             }
             Event::NewGroupPicture(result) => match result {
@@ -10443,6 +10464,20 @@ impl App {
                 self.backend.send(Command::SetProfile { name, about });
             }
             Action::PickProfilePicture => self.backend.send(Command::PickProfilePicture),
+            Action::KeepPhotoCrop => {
+                if let Some(crop) = self.photo_crop.take() {
+                    let new_group_gone = crop.target == crate::photo_crop::PhotoFor::NewGroup
+                        && self.new_group.is_none();
+                    if !new_group_gone {
+                        self.backend.send(Command::SetCroppedPhoto {
+                            crop: crop.crop(),
+                            target: crop.target,
+                            path: crop.path,
+                        });
+                    }
+                }
+            }
+            Action::CancelPhotoCrop => self.photo_crop = None,
             Action::EditGroupName(name) => self.group_name_edit = Some(name),
             Action::CloseGroupName => self.group_name_edit = None,
             Action::EditGroupDescription(text) => self.group_description_edit = Some(text),

@@ -671,8 +671,11 @@ To make a group, open **New chat** and choose **New group**. Each contact gets a
 check box: search for a name, check the person, and search for the next; the
 people you pick appear above the list, and clicking one there takes them off
 again. Choose **Next**, type the group's name (WhatsApp allows up to 100
-characters), optionally choose **Add group photo** (cropped to a centred
-square, as the group details' photo is), and choose **Create**. You are the
+characters), optionally choose **Add group photo**, and choose **Create**.
+Any new profile or group photo opens in a round cropper first: drag the
+picture to move it, zoom with the slider, a scroll or a pinch, and choose
+**Done**. What is inside the circle is saved as a 640-pixel square, and a
+picture smaller than 192 pixels on a side is refused. You are the
 group's admin, and the new group opens straight away. Some people's privacy
 settings only let certain contacts add them to groups: when WhatsApp does not
 add someone, Zeus names them after the group is created, and you can send

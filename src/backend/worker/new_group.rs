@@ -15,27 +15,10 @@ use crate::new_group::CreateFailure;
 use whatsapp_rust::{GroupCreateOptions, GroupError, GroupParticipant, GroupParticipantOptions};
 
 impl Worker {
-    /// Asks for a picture for a group being created and stages it as the
-    /// JPEG a group photo is (a centred square, 640 pixels at most).
+    /// Asks for a picture for a group being created, to be cropped and
+    /// then staged by [`Worker::set_cropped_photo`].
     pub(super) fn pick_new_group_picture(&mut self) {
-        let dir = self.dirs.media_cache_dir();
-        let events = self.events.clone();
-        let waker = self.waker.clone();
-        tokio::task::spawn_blocking(move || {
-            let Some(path) = rfd::FileDialog::new()
-                .set_title("Choose a group photo")
-                .add_filter("Images", &["jpg", "jpeg", "png", "webp", "gif"])
-                .pick_file()
-            else {
-                return;
-            };
-            let result = profile_picture_jpeg(&path).and_then(|jpeg| stage_picture(&dir, &jpeg));
-            if result.is_err() {
-                log::warn!("could not use a picture for a new group");
-            }
-            let _ = events.send(Event::NewGroupPicture(result));
-            waker.wake();
-        });
+        self.pick_photo_to_crop("Choose a group photo", PhotoFor::NewGroup);
     }
 
     /// Creates a group of `members` called `subject`, with us as its admin.
@@ -263,7 +246,7 @@ fn create_failure(error: &GroupError) -> CreateFailure {
 
 /// Writes a staged photo under its own bytes' name, so a second pick never
 /// shows the first one's cached texture.
-fn stage_picture(dir: &Path, jpeg: &[u8]) -> Result<PathBuf, String> {
+pub(super) fn stage_picture(dir: &Path, jpeg: &[u8]) -> Result<PathBuf, String> {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     jpeg.hash(&mut hasher);

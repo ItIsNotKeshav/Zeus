@@ -37,6 +37,13 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         editor_keys(app, ctx);
         return;
     }
+    // The photo cropper keeps the keys: Escape closes it, Enter keeps it.
+    if app.photo_crop.is_some() {
+        if ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+            app.actions.push(Action::CancelPhotoCrop);
+        }
+        return;
+    }
     if app.image_preview.is_some() {
         video_keys(app, ctx);
         preview_keys(app, ctx);
