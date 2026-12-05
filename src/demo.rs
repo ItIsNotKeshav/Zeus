@@ -18012,6 +18012,118 @@ mod tests {
         }
     }
 
+    /// The composer's pill and the rect its text was painted at, after
+    /// `frames` more frames.
+    fn composer_after(
+        app: &mut App,
+        ctx: &egui::Context,
+        events: Vec<egui::Event>,
+        frames: usize,
+    ) -> (egui::Rect, egui::Rect) {
+        frame_with(app, ctx, events);
+        for _ in 0..frames {
+            frame_with(app, ctx, Vec::new());
+        }
+        let (pill, text) = ctx.data(|data| {
+            (
+                data.get_temp::<egui::Rect>(crate::ui::conversation::composer_pill_id()),
+                data.get_temp::<egui::Rect>(crate::ui::conversation::composer_text_id()),
+            )
+        });
+        (
+            pill.expect("the composer is drawn"),
+            text.expect("the composer's text is drawn"),
+        )
+    }
+
+    fn twenty_lines() -> String {
+        (1..=20)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn composer_app(draft: &str) -> (App, egui::Context) {
+        let mut app = app();
+        app.settings.motion_preference = crate::motion::MotionPreference::Reduced;
+        app.composer = draft.into();
+        app.focus_composer = true;
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        (app, ctx)
+    }
+
+    /// A draft longer than six lines scrolls inside the field: the caret's
+    /// end is in view once it is focused, the wheel brings back the first
+    /// line and stays there, and moving the caret out of view follows it.
+    #[test]
+    fn a_long_draft_scrolls_inside_the_composer() {
+        let (mut app, ctx) = composer_app(&twenty_lines());
+        let (pill, text) = composer_after(&mut app, &ctx, Vec::new(), 5);
+        assert!(text.height() > pill.height() * 2.0, "{pill:?} {text:?}");
+        assert!(
+            text.bottom() <= pill.bottom() && text.bottom() > pill.bottom() - 20.0,
+            "the end of the draft is in view: {pill:?} {text:?}"
+        );
+        let wheel = |delta: f32| {
+            vec![
+                egui::Event::PointerMoved(pill.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, delta),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                },
+            ]
+        };
+        let mut top = text;
+        for _ in 0..3 {
+            (_, top) = composer_after(&mut app, &ctx, wheel(5.0), 30);
+        }
+        assert!(
+            top.top() >= pill.top(),
+            "the wheel scrolls back to the first line: {pill:?} {top:?}"
+        );
+        let (_, still) = composer_after(&mut app, &ctx, Vec::new(), 30);
+        assert_eq!(still, top, "the field does not pull the caret back");
+        // The caret is still on the last line, below the field: one line up
+        // is out of view too.
+        let up = egui::Event::Key {
+            key: egui::Key::ArrowUp,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (_, moved) = composer_after(&mut app, &ctx, vec![up], 5);
+        assert!(
+            moved.top() < top.top() - 100.0,
+            "moving the caret out of view scrolls to it: {top:?} {moved:?}"
+        );
+    }
+
+    /// Pasting many lines into the composer shows where the caret ended up,
+    /// the last pasted line, and typing on keeps it in view. The field used
+    /// to stay on the first six lines with the caret out of sight.
+    #[test]
+    fn pasting_a_long_draft_shows_its_end() {
+        let (mut app, ctx) = composer_app("");
+        composer_after(&mut app, &ctx, Vec::new(), 5);
+        let (pill, text) =
+            composer_after(&mut app, &ctx, vec![egui::Event::Paste(twenty_lines())], 3);
+        assert!(text.height() > pill.height() * 2.0, "{pill:?} {text:?}");
+        assert!(
+            text.bottom() <= pill.bottom() && text.bottom() > pill.bottom() - 20.0,
+            "the pasted end is in view: {pill:?} {text:?}"
+        );
+        let (_, typed) = composer_after(&mut app, &ctx, vec![egui::Event::Text("!".into())], 3);
+        assert!(
+            typed.bottom() <= pill.bottom() && typed.bottom() > pill.bottom() - 20.0,
+            "{pill:?} {typed:?}"
+        );
+    }
+
     /// A keystroke that wraps the draft onto another line, or joins it back,
     /// shows the grown field in that same frame: sizing it from the frame
     /// before made the field and its text jump while typing.
