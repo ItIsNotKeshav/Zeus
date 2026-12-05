@@ -1,13 +1,16 @@
 //! The window's side of scheduled messages (beta).
 //!
-//! A scheduled message is a reminder, never a send (see `crate::scheduled`).
-//! The worker keeps the list and fires it; here the window:
+//! A scheduled message is a reminder (see `crate::scheduled`), unless
+//! automatic sending is turned on, when the worker sends it itself. The
+//! worker keeps the list and fires it; here the window:
 //!
 //! - keeps the account's list for the dialogs (`Event::Scheduled`);
 //! - opens, saves and cancels reminders from the schedule dialog;
 //! - when one comes due (`Event::ScheduledDue`), puts its text in the chat's
 //!   composer or parked draft, and announces it with a notification whose
-//!   click opens the chat, ready for the person to press Send.
+//!   click opens the chat, ready for the person to press Send;
+//! - when one was sent on its own (`Event::ScheduledSent`), says so, and
+//!   when it went out late, when it was due.
 //!
 //! The worker has already written the text into the chat's stored draft, so
 //! a crash between the two loses nothing. The window then stores its own
@@ -61,7 +64,13 @@ impl App {
     /// is told.
     pub(super) fn scheduled_due(&mut self, message: Scheduled, late: bool) {
         self.place_reminder(&message);
-        self.announce_reminder(&message, late);
+        self.announce_scheduled(&message, late, false);
+    }
+
+    /// A scheduled message was sent on its own (automatic sending): the
+    /// person is told, with when it was due if it went out late.
+    pub(super) fn scheduled_sent(&mut self, message: Scheduled, late: bool) {
+        self.announce_scheduled(&message, late, true);
     }
 
     /// Puts a reminder's text where the chat's next words are written: the
@@ -100,10 +109,11 @@ impl App {
         }
     }
 
-    /// Shows a notification for a reminder (and a toast when its chat is on
-    /// screen). Behind the app lock, with notification content off, or for a
-    /// locked chat, it names neither the chat nor the text.
-    fn announce_reminder(&mut self, message: &Scheduled, late: bool) {
+    /// Shows a notification for a reminder, or for a message `sent` on its
+    /// own (and a toast when its chat is on screen). Behind the app lock,
+    /// with notification content off, or for a locked chat, it names
+    /// neither the chat nor the text.
+    fn announce_scheduled(&mut self, message: &Scheduled, late: bool, sent: bool) {
         let Some(chat) = self.chat(&message.chat) else {
             return;
         };
@@ -112,8 +122,13 @@ impl App {
         let name = self.chat_title(chat);
         let is_group = chat.is_group();
         let chat_sound = chat.notification_sound.clone();
+        let short = if sent {
+            "Scheduled message sent"
+        } else {
+            "Scheduled message ready to send"
+        };
         if !self.events_hidden && !self.window_hidden && self.on_screen(&message.chat) && !private {
-            let shown = crate::i18n::gettext(self.locale, "Scheduled message ready to send");
+            let shown = crate::i18n::gettext(self.locale, short);
             self.toast(shown.into_owned());
         }
         self.wants_attention = true;
@@ -122,15 +137,24 @@ impl App {
         }
         let (title, body, picture) = if private {
             let (title, _) = crate::notify::locked_lines(self.locale);
-            let body = crate::i18n::gettext(self.locale, "Scheduled message ready to send");
+            let body = crate::i18n::gettext(self.locale, short);
             (title, body.into_owned(), None)
         } else {
-            let title = crate::i18n::gettext(self.locale, "Scheduled message for {name}")
-                .replace("{name}", &name);
+            let title = if sent {
+                crate::i18n::gettext(self.locale, "Scheduled message sent to {name}")
+            } else {
+                crate::i18n::gettext(self.locale, "Scheduled message for {name}")
+            }
+            .replace("{name}", &name);
             let mut body = message.text.clone();
             if late {
                 let due = crate::util::moment_stamp(self.locale, message.due_at);
-                body = crate::i18n::gettext(self.locale, "Was due {time}. {text}")
+                let line = if sent {
+                    "Sent late, was due {time}. {text}"
+                } else {
+                    "Was due {time}. {text}"
+                };
+                body = crate::i18n::gettext(self.locale, line)
                     .replace("{time}", &due)
                     .replace("{text}", &body);
             }
@@ -307,6 +331,36 @@ mod tests {
             !std::iter::from_fn(|| commands.try_recv().ok())
                 .any(|command| matches!(command, Command::SendText { .. }))
         );
+    }
+
+    #[test]
+    fn a_sent_one_says_so_and_when_it_was_due_and_leaves_the_composer() {
+        let mut app = app();
+        let (backend, mut commands, events) = Backend::recording_with_events();
+        app.backend = backend;
+        app.chats = vec![Chat::new(ADA.into(), "Ada".into())];
+        app.account_mut().settings.notifications = true;
+        app.open_chat = Some(ADA.into());
+        app.composer = "half typed".into();
+        let mut message = reminder(1, ADA, "Happy birthday!");
+        message.due_at = 1_000_000;
+        events
+            .send(Event::ScheduledSent {
+                message,
+                late: true,
+            })
+            .unwrap();
+        app.handle_events();
+        let shown = app.notifications.shown.last().expect("a notification");
+        assert_eq!(shown.title, "Scheduled message sent to Ada");
+        assert!(
+            shown.body.starts_with("Sent late, was due "),
+            "{}",
+            shown.body
+        );
+        assert!(shown.body.ends_with("Happy birthday!"));
+        assert_eq!(app.composer, "half typed", "nothing comes back to type");
+        assert!(saved_drafts(&mut commands).is_empty());
     }
 
     #[test]

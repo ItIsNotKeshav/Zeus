@@ -352,8 +352,11 @@ Two features are in **Settings > Experimental**, and both are **off** by default
   a chat's menu.
 - **Scheduled messages (beta).** Write a message now and pick when it should
   come back: **+** in the composer, then **Schedule message**. At that time Zeus
-  puts it back in the text box and reminds you. You press Send; Zeus never sends
-  it on its own. **Scheduled** in the same menu lists, edits and cancels them.
+  puts it back in the text box and reminds you, and you press Send. **Scheduled**
+  in the same menu lists, edits and cancels them. Turn on **Send scheduled
+  messages automatically** as well to have Zeus send them itself at their time,
+  or as soon as it is next open and online. WhatsApp forbids automated sending
+  and may ban your account for it, so it is off by default.
 
 ## 13. Settings
 

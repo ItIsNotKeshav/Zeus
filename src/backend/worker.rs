@@ -903,6 +903,7 @@ pub async fn run(
         cleaned_download_folders: HashSet::new(),
         keep_chats_archived: true,
         scheduled_enabled: false,
+        scheduled_auto_send: false,
         scheduled_next: None,
         phone_unarchive_chats,
         phone_unarchive_unread,
@@ -1492,6 +1493,10 @@ struct Worker {
     /// Settings' scheduled messages beta (`Command::SetScheduledMessages`).
     /// Off, reminders stay stored and none fires.
     scheduled_enabled: bool,
+    /// Settings' automatic sending of scheduled messages
+    /// (`Command::SetScheduledAutoSend`). On, a due one is sent rather
+    /// than put back in its chat's draft.
+    scheduled_auto_send: bool,
     /// The earliest scheduled message's `due_at`, cached from the archive
     /// so the main loop's timer costs no query per pass.
     scheduled_next: Option<i64>,
@@ -1917,6 +1922,7 @@ impl Worker {
                     | Event::Drafts(_)
                     | Event::Scheduled(_)
                     | Event::ScheduledDue { .. }
+                    | Event::ScheduledSent { .. }
                     | Event::ChatHits { .. }
                     | Event::ChatUpdated(_)
                     | Event::Messages { .. }
@@ -7532,7 +7538,8 @@ impl Worker {
             command @ (Command::ScheduleMessage { .. }
             | Command::EditScheduled { .. }
             | Command::CancelScheduled(_)
-            | Command::SetScheduledMessages(_)) => self.scheduled_command(command),
+            | Command::SetScheduledMessages(_)
+            | Command::SetScheduledAutoSend(_)) => self.scheduled_command(command),
             // Stores the open chat's unsent text, or clears it when empty.
             Command::SaveDraft { chat, text } => {
                 let at = std::time::SystemTime::now()
@@ -21092,6 +21099,7 @@ mod receipt_tests {
             cleaned_download_folders: HashSet::new(),
             keep_chats_archived: true,
             scheduled_enabled: false,
+            scheduled_auto_send: false,
             scheduled_next: None,
             phone_unarchive_chats: None,
             phone_unarchive_unread: false,

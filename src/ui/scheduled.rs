@@ -3,8 +3,9 @@
 //!
 //! Both only push actions; `app/scheduled.rs` applies them. The dialog says
 //! plainly what happens at the time: the message comes back to the
-//! composer and Zeus reminds you, and you press Send. Nothing goes out on
-//! its own (see `crate::scheduled`).
+//! composer and Zeus reminds you, and you press Send; or, with automatic
+//! sending on (Settings > Experimental), Zeus sends it itself (see
+//! `crate::scheduled`).
 
 use egui::{Align, Layout};
 
@@ -134,8 +135,12 @@ pub fn compose(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     match valid {
         Ok(due) => {
             let when = crate::util::due_stamp(locale, due);
-            let line = crate::i18n::gettext(locale, "Comes back {time}, local time.")
-                .replace("{time}", &when);
+            let line = if app.settings.scheduled_auto_send {
+                crate::i18n::gettext(locale, "Sends {time}, local time.")
+            } else {
+                crate::i18n::gettext(locale, "Comes back {time}, local time.")
+            }
+            .replace("{time}", &when);
             theme::text(ui, line, theme::medium(theme::TEXT_CAPTION), palette.text);
         }
         Err(invalid) => {
@@ -149,10 +154,17 @@ pub fn compose(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     }
     ui.add(
         egui::Label::new(
-            egui::RichText::new(crate::i18n::gettext(
-                locale,
-                "Zeus puts the message back in the chat's text box at that time and reminds you. You press Send. If Zeus is closed then, it reminds you when it next opens.",
-            ))
+            egui::RichText::new(if app.settings.scheduled_auto_send {
+                crate::i18n::gettext(
+                    locale,
+                    "Zeus sends the message itself at that time. If Zeus is closed or offline then, it sends it as soon as it is next open and online, and tells you it went out late.",
+                )
+            } else {
+                crate::i18n::gettext(
+                    locale,
+                    "Zeus puts the message back in the chat's text box at that time and reminds you. You press Send. If Zeus is closed then, it reminds you when it next opens.",
+                )
+            })
             .font(theme::regular(theme::TEXT_CAPTION))
             .color(palette.secondary),
         )

@@ -2191,6 +2191,9 @@ impl App {
         account.backend.send(Command::SetScheduledMessages(
             self.settings.scheduled_messages,
         ));
+        account.backend.send(Command::SetScheduledAutoSend(
+            self.settings.scheduled_auto_send,
+        ));
         self.account_before_adding = Some(self.account().id.clone());
         self.park_composer();
         self.clear_account_ui();
@@ -3961,6 +3964,7 @@ impl App {
             }
             Event::Scheduled(list) => self.scheduled_list(list),
             Event::ScheduledDue { message, late } => self.scheduled_due(message, late),
+            Event::ScheduledSent { message, late } => self.scheduled_sent(message, late),
             Event::Drafts(drafts) => {
                 // Unsent text stored by an earlier session. Text typed in
                 // this session wins over the stored copy.
