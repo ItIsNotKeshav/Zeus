@@ -253,7 +253,7 @@ const FULL: u8 = 40;
 
 /// Which tile `density` draws, in fortieths of the default density. Up to the
 /// default the tile's lattice is spread apart, so the same doodles sit
-/// further from each other ([`tile_svg`]), and `FULL` is the default spacing;
+/// further from each other (`tile_svg`), and `FULL` is the default spacing;
 /// past it the tile keeps that spacing and shrinks instead ([`tile_scale`]).
 /// Fortieths keep the textures to a few, as moving the slider makes a new one
 /// for each.
