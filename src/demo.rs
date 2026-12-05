@@ -3119,8 +3119,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             // Scheduled messages (beta): the schedule dialog with a message
             // for tomorrow morning, and the open chat's list of reminders.
-            "schedule" | "scheduled" => {
+            // `schedule-auto` is the dialog with automatic sending on.
+            "schedule" | "scheduled" | "schedule-auto" => {
                 app.settings.scheduled_messages = true;
+                app.settings.scheduled_auto_send = part == "schedule-auto";
                 let chat = app
                     .open_chat
                     .clone()
@@ -3141,7 +3143,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         due_at: tomorrow + 3 * 86_400,
                     },
                 ];
-                if part == "schedule" {
+                if part != "scheduled" {
                     app.schedule_draft = crate::scheduled::Draft::new(
                         "See you at the station at 8 🚉".into(),
                         now,
@@ -6856,6 +6858,7 @@ mod tests {
             "poll-create",
             "schedule",
             "schedule,light",
+            "schedule-auto",
             "scheduled",
             "theme=Catppuccin.json",
             "theme=Catppuccin Latte.json",

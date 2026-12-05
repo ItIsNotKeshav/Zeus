@@ -710,6 +710,10 @@ reading files blindly:
   in system sleep), and fires nothing while off or while private content is
   withheld; missed ones fire late on the next start. `app/scheduled.rs` puts
   the text in the composer or parked draft and notifies; a click opens the chat.
+  `Settings::scheduled_auto_send` (off by default, against the product
+  boundary above, with a ban warning in Settings) has the worker send a due one
+  instead (`take_due_scheduled_to_send` deletes it first, so it goes once); it
+  waits for a connection and an unwritable chat gets a reminder.
 - Group delivery uses `archive::receipts`: save the recipients when filing an
   outgoing message, record each person's receipt, then take the least advanced
   recipient. Never promote a group from one reader, apply a receipt to earlier

@@ -305,6 +305,9 @@ pub enum Command {
     /// off they stay stored and none fires; turned on again, the ones whose
     /// time passed fire at once, marked late.
     SetScheduledMessages(bool),
+    /// Whether a due scheduled message is sent by the worker (Settings >
+    /// Experimental) rather than put back in the chat's draft as a reminder.
+    SetScheduledAutoSend(bool),
     /// Marks a visible chat read and optionally sends receipts.
     MarkRead {
         chat: ChatId,
@@ -1367,6 +1370,13 @@ pub enum Event {
     /// already; `late` says it fired more than
     /// [`crate::scheduled::LATE_AFTER`] past its time.
     ScheduledDue {
+        message: crate::scheduled::Scheduled,
+        late: bool,
+    },
+    /// A scheduled message came due with automatic sending on, and the
+    /// worker sent it as a message of its own. `late` as in
+    /// [`Event::ScheduledDue`].
+    ScheduledSent {
         message: crate::scheduled::Scheduled,
         late: bool,
     },

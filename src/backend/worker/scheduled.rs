@@ -3,10 +3,17 @@
 //! The worker owns the archive, so it keeps the reminders and decides when
 //! one is due. Its main loop sleeps for [`Worker::scheduled_wait`] (the time
 //! to the next reminder, at most [`crate::scheduled::MAX_SLEEP`]) and then
-//! calls [`Worker::fire_due_scheduled`]. Nothing here talks to WhatsApp: a
-//! due reminder only becomes the chat's draft, and the window announces it.
-//! That is also why there is no retry while offline, nor any duplicate send
-//! to guard against: there is no send.
+//! calls [`Worker::fire_due_scheduled`]. By default nothing here talks to
+//! WhatsApp: a due reminder only becomes the chat's draft, and the window
+//! announces it.
+//!
+//! With automatic sending on (`Command::SetScheduledAutoSend`, off by
+//! default; it goes against "Product boundaries" in `AGENTS.md`), a due
+//! message is sent like composed text instead. Nothing fires while the
+//! connection is down: the timer stops and the next `Connected` wakes the
+//! loop, so one that came due offline, or while Zeus was closed, goes out
+//! as soon as it is back, marked late. A chat that can no longer be written
+//! to (left group, admins-only) gets a reminder in its draft instead.
 
 use super::*;
 use crate::scheduled::{self, Clock};
@@ -18,6 +25,12 @@ impl Worker {
     /// scheduled.
     pub(super) fn scheduled_wait(&self) -> Option<std::time::Duration> {
         if !self.scheduled_enabled || !self.privacy_ready {
+            return None;
+        }
+        if self.scheduled_auto_send && self.connected_client().is_none() {
+            // Woken by the next connection instead (the loop recomputes
+            // this after every event), rather than spinning on a due
+            // message it cannot send.
             return None;
         }
         scheduled::wait(self.scheduled_next, scheduled::SystemClock.now_ms())
@@ -35,6 +48,10 @@ impl Worker {
             return;
         }
         let now = scheduled::now_seconds(clock);
+        if self.scheduled_auto_send {
+            self.send_due_scheduled(now);
+            return;
+        }
         let due = match self.archive.take_due_scheduled(now) {
             Ok(due) => due,
             Err(error) => {
@@ -57,6 +74,55 @@ impl Worker {
             );
             let late = scheduled::is_late(message.due_at, now);
             self.emit(Event::ScheduledDue { message, late });
+        }
+        self.emit_scheduled();
+    }
+
+    /// Automatic sending: sends every message due at `now` while connected,
+    /// each once (the archive deletes it first), and tells the window. One
+    /// whose chat cannot be written to becomes a reminder instead.
+    fn send_due_scheduled(&mut self, now: i64) {
+        if self.connected_client().is_none() {
+            return;
+        }
+        let taken = self
+            .archive
+            .take_due_scheduled_to_send(now, |chat| self.destination_writable(chat));
+        let taken = match taken {
+            Ok(taken) => taken,
+            Err(error) => {
+                log::warn!("scheduled messages not sent: {error}");
+                self.scheduled_next = Some(now + scheduled::MAX_SLEEP.as_secs() as i64);
+                return;
+            }
+        };
+        if taken.is_empty() {
+            return;
+        }
+        for (message, send) in taken {
+            let late = scheduled::is_late(message.due_at, now);
+            log::info!(
+                "scheduled message {} came due ({} s after its time), {}",
+                message.id,
+                now - message.due_at,
+                if send {
+                    "sending"
+                } else {
+                    "chat not writable, reminding"
+                }
+            );
+            if send {
+                self.send_text(
+                    message.chat.clone(),
+                    message.text.clone(),
+                    None,
+                    Vec::new(),
+                    None,
+                );
+                self.emit(Event::ScheduledSent { message, late });
+            } else {
+                self.emit(Event::ScheduledDue { message, late });
+            }
         }
         self.emit_scheduled();
     }
@@ -88,6 +154,10 @@ impl Worker {
             Command::CancelScheduled(id) => self.archive.cancel_scheduled(id),
             Command::SetScheduledMessages(enabled) => {
                 self.scheduled_enabled = enabled;
+                Ok(())
+            }
+            Command::SetScheduledAutoSend(enabled) => {
+                self.scheduled_auto_send = enabled;
                 Ok(())
             }
             _ => Ok(()),
@@ -203,5 +273,37 @@ mod tests {
             vec![vec!["one".to_owned()], vec!["two".to_owned()], vec![]]
         );
         assert_eq!(worker.scheduled_next, None);
+    }
+
+    #[tokio::test]
+    async fn auto_send_waits_for_a_connection_and_keeps_the_message() {
+        let (mut worker, events, _, _) = worker();
+        worker.privacy_ready = true;
+        worker.scheduled_enabled = true;
+        worker.scheduled_command(Command::SetScheduledAutoSend(true));
+        worker.archive.ensure_chat(ADA, "Ada").unwrap();
+        worker.archive.add_scheduled(ADA, "missed", 100, 0).unwrap();
+        worker.emit_scheduled();
+        let _ = std::iter::from_fn(|| events.try_recv().ok()).count();
+
+        // No connection: no timer to spin on, nothing sent or reminded, and
+        // the message stays scheduled for when the connection is back.
+        assert_eq!(worker.scheduled_wait(), None);
+        worker.fire_due_scheduled_at(&FakeClock::at(10_000));
+        let fired = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| {
+                matches!(
+                    event,
+                    Event::ScheduledDue { .. } | Event::ScheduledSent { .. }
+                )
+            })
+            .count();
+        assert_eq!(fired, 0);
+        assert_eq!(worker.archive.scheduled().unwrap().len(), 1);
+        assert!(worker.archive.drafts().unwrap().is_empty());
+
+        // Turned off again, it is a reminder as before.
+        worker.scheduled_command(Command::SetScheduledAutoSend(false));
+        assert_eq!(due_events(&events), [("missed".to_owned(), true)]);
     }
 }

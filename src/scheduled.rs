@@ -7,6 +7,11 @@
 //! into the chat's draft and the window announces it; the person reads it
 //! and presses Send, as with anything else they type.
 //!
+//! The one exception is opt-in: Settings > Experimental > "Send scheduled
+//! messages automatically" (`Settings::scheduled_auto_send`, off by default)
+//! has the worker send a due message itself, at its time or as soon as Zeus
+//! is next open and online. It warns of the ban risk where it is turned on.
+//!
 //! Where each piece lives:
 //!
 //! - This module is the pure logic: how long the worker may sleep, whether a

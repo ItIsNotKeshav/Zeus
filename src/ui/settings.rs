@@ -1423,6 +1423,14 @@ fn sections(app: &App) -> Vec<Section> {
         |settings| &mut settings.scheduled_messages,
     );
     experimental.toggle(
+        translated(locale, "Send scheduled messages automatically"),
+        translated(
+            locale,
+            "With scheduled messages on, Zeus sends each one itself at its time, or as soon as it is next open and online. WhatsApp's terms forbid automated sending and it may ban your account for it.",
+        ),
+        |settings| &mut settings.scheduled_auto_send,
+    );
+    experimental.toggle(
         translated(locale, "Your messages on the left in groups"),
         translated(
             locale,

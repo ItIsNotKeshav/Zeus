@@ -4,12 +4,15 @@
 //! it lives here beside the drafts and leaves with its chat. See
 //! `src/scheduled.rs` for what a scheduled message is: a reminder that puts
 //! the text back in the composer at its time, never a message sent on its
-//! own.
+//! own, unless automatic sending is turned on (Settings > Experimental).
 //!
 //! [`Archive::take_due_scheduled`] is the only way a reminder fires. It moves
 //! each due one into its chat's draft and deletes it in one savepoint, so a
 //! reminder fires once: a crash before the commit leaves it scheduled, one
-//! after leaves the text in the draft, and neither shows it twice.
+//! after leaves the text in the draft, and neither shows it twice. With
+//! automatic sending, [`Archive::take_due_scheduled_to_send`] deletes the
+//! ones to send in that same savepoint before the worker sends them, so
+//! none goes out twice.
 
 use rusqlite::{OptionalExtension, params};
 
@@ -86,10 +89,24 @@ impl Archive {
     /// draft ([`merge_into_draft`]) and the reminder is deleted, all in one
     /// savepoint. Returns them soonest first; each is returned once only.
     pub fn take_due_scheduled(&self, now: i64) -> Result<Vec<Scheduled>> {
+        let taken = self.take_due_scheduled_to_send(now, |_| false)?;
+        Ok(taken.into_iter().map(|(scheduled, _)| scheduled).collect())
+    }
+
+    /// [`Self::take_due_scheduled`] with automatic sending on: every due
+    /// message is deleted, and only those whose chat `sendable` refuses
+    /// join their draft as reminders. Each comes back with whether it is to
+    /// be sent (`true`) or became a reminder (`false`). The caller sends the
+    /// first kind; deleting them first means a crash never sends one twice.
+    pub fn take_due_scheduled_to_send(
+        &self,
+        now: i64,
+        sendable: impl Fn(&str) -> bool,
+    ) -> Result<Vec<(Scheduled, bool)>> {
         // A savepoint rather than a transaction: it nests inside a batch the
         // worker may have open, and commits with it.
         self.connection.execute_batch("SAVEPOINT scheduled_due")?;
-        let taken = self.take_due_inside_savepoint(now);
+        let taken = self.take_due_inside_savepoint(now, sendable);
         let end = match taken {
             Ok(_) => "RELEASE scheduled_due",
             Err(_) => "ROLLBACK TO scheduled_due; RELEASE scheduled_due",
@@ -98,7 +115,11 @@ impl Archive {
         taken
     }
 
-    fn take_due_inside_savepoint(&self, now: i64) -> Result<Vec<Scheduled>> {
+    fn take_due_inside_savepoint(
+        &self,
+        now: i64,
+        sendable: impl Fn(&str) -> bool,
+    ) -> Result<Vec<(Scheduled, bool)>> {
         let due: Vec<Scheduled> = {
             let mut statement = self.connection.prepare(
                 "SELECT id, chat, text, due_at FROM scheduled_messages
@@ -108,7 +129,16 @@ impl Archive {
                 .query_map(params![now], row)?
                 .collect::<Result<_>>()?
         };
-        for scheduled in &due {
+        let mut taken = Vec::with_capacity(due.len());
+        for scheduled in due {
+            if sendable(&scheduled.chat) {
+                self.connection.execute(
+                    "DELETE FROM scheduled_messages WHERE id = ?1",
+                    params![scheduled.id],
+                )?;
+                taken.push((scheduled, true));
+                continue;
+            }
             let draft: Option<String> = self
                 .connection
                 .query_row(
@@ -123,8 +153,9 @@ impl Archive {
                 "DELETE FROM scheduled_messages WHERE id = ?1",
                 params![scheduled.id],
             )?;
+            taken.push((scheduled, false));
         }
-        Ok(due)
+        Ok(taken)
     }
 }
 
@@ -167,6 +198,46 @@ mod tests {
             ]
         );
         assert_eq!(archive.next_scheduled_due().unwrap(), Some(100));
+    }
+
+    #[test]
+    fn to_send_ones_leave_the_draft_alone_and_unsendable_ones_remind() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = archive(&root);
+        archive.set_draft(ADA, "half typed", 1).unwrap();
+        archive
+            .add_scheduled(ADA, "Happy birthday!", 100, 1)
+            .unwrap();
+        archive.add_scheduled(BEA, "Call me", 100, 1).unwrap();
+        archive.add_scheduled(BEA, "Not yet", 200, 1).unwrap();
+
+        let taken = archive
+            .take_due_scheduled_to_send(150, |chat| chat == ADA)
+            .unwrap();
+        assert_eq!(
+            taken
+                .iter()
+                .map(|(s, send)| (s.text.as_str(), *send))
+                .collect::<Vec<_>>(),
+            [("Happy birthday!", true), ("Call me", false)]
+        );
+        let drafts = archive.drafts().unwrap();
+        let draft = |chat: &str| {
+            drafts
+                .iter()
+                .find(|(id, _, _)| id == chat)
+                .map(|(_, text, _)| text.clone())
+        };
+        assert_eq!(draft(ADA).as_deref(), Some("half typed"));
+        assert_eq!(draft(BEA).as_deref(), Some("Call me"));
+        assert!(
+            archive
+                .take_due_scheduled_to_send(150, |_| true)
+                .unwrap()
+                .is_empty(),
+            "never twice"
+        );
+        assert_eq!(archive.next_scheduled_due().unwrap(), Some(200));
     }
 
     #[test]

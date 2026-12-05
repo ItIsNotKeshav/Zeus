@@ -1031,8 +1031,14 @@ pub struct Settings {
     pub chat_bubbles: bool,
     /// Experimental: write a message now and have it put back in the
     /// composer, with a reminder, at a time picked (`crate::scheduled`).
-    /// Nothing is sent without the person pressing Send.
+    /// Nothing is sent without the person pressing Send, unless
+    /// [`Self::scheduled_auto_send`] is on too.
     pub scheduled_messages: bool,
+    /// Experimental, with [`Self::scheduled_messages`]: a scheduled message
+    /// is sent by Zeus at its time instead of coming back as a reminder.
+    /// Off by default: WhatsApp's terms forbid automated sending and it can
+    /// ban an account for it.
+    pub scheduled_auto_send: bool,
     /// Experimental: our own messages on the left in group chats, with
     /// everyone else's, instead of on the right.
     pub own_messages_left_in_groups: bool,
@@ -1178,6 +1184,7 @@ impl Default for Settings {
             split_view: false,
             chat_bubbles: false,
             scheduled_messages: false,
+            scheduled_auto_send: false,
             own_messages_left_in_groups: false,
             auto_bubble_chats: Vec::new(),
             download_updates_automatically: true,
@@ -2229,7 +2236,10 @@ mod tests {
         assert_eq!(beta.version, SETTINGS_VERSION);
         let (fresh, _) = load_from("{}");
         assert!(
-            !fresh.split_view && !fresh.chat_bubbles && !fresh.scheduled_messages,
+            !fresh.split_view
+                && !fresh.chat_bubbles
+                && !fresh.scheduled_messages
+                && !fresh.scheduled_auto_send,
             "experiments start off"
         );
     }

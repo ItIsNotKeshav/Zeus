@@ -323,8 +323,9 @@ used, and the cache size limit.
   `FASTSAPP_GIPHY_KEY` remains a fallback for existing builds.
 - **Log**: **Open** shows this run's log. See [The log](#the-log).
 
-*Experimental*: **Split view**, **Chat bubbles** and **Scheduled messages
-(beta)**, all off until turned on.
+*Experimental*: **Split view**, **Chat bubbles**, **Scheduled messages
+(beta)** and **Send scheduled messages automatically**, all off until turned
+on.
 
 **Scheduled messages (beta)** adds **Schedule message** to the composer's **+**
 menu. Pick a day and a time (local time) and the text waits in the encrypted
@@ -338,6 +339,14 @@ the time it shows, not when it comes. **Scheduled (N)** in the same menu lists a
 chat's reminders, to edit or cancel. With the setting off, nothing comes due and
 the reminders stay stored until it is on again. Deleting or clearing a chat, or
 unlinking, deletes its reminders.
+
+**Send scheduled messages automatically** changes that: Zeus sends each
+scheduled message itself at its time, with nothing to press. If Zeus is closed
+or offline then, it goes out as soon as Zeus is open and online again, and the
+notification says it was sent late and when it was due. A chat that can no
+longer be written to (a group you left, or admins only) gets a reminder in its
+text box instead. **This goes against WhatsApp's terms, which forbid automated
+sending, and WhatsApp may ban your account for it.** It is off by default.
 
 *About*: the version, **Keyboard shortcuts**, the source code, and the
 [performance benchmark](#performance-benchmark).
