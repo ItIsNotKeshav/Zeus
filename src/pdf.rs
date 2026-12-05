@@ -131,6 +131,32 @@ pub struct PageText {
     /// Each glyph's box in 65,536ths of the page, half the size of a `Rect`:
     /// a long document's text stays in memory while it is searched.
     boxes: Vec<[u16; 4]>,
+    /// Each glyph's text as the file gave it, unfolded, for copying: glyph
+    /// `g`'s runs to `ends[g]`, from where the one before it ended.
+    original: String,
+    ends: Vec<u32>,
+}
+
+/// What goes between two glyphs drawn one after the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Break {
+    None,
+    /// A gap wider than a thin space: the file placed the words apart
+    /// without a space between them.
+    Space,
+    /// A new line.
+    Line,
+}
+
+fn break_between(previous: Rect, rect: Rect) -> Break {
+    let height = previous.height().max(rect.height()).max(f32::EPSILON);
+    if (previous.center().y - rect.center().y).abs() >= height * 0.5 {
+        Break::Line
+    } else if rect.left() - previous.right() > height * 0.12 {
+        Break::Space
+    } else {
+        Break::None
+    }
 }
 
 const NONE: u32 = u32::MAX;
@@ -169,18 +195,15 @@ impl PageText {
         let mut text = Self::default();
         let mut last: Option<Rect> = None;
         for (unicode, rect) in glyphs {
-            if let Some(previous) = last {
-                let height = previous.height().max(rect.height()).max(f32::EPSILON);
-                let same_line = (previous.center().y - rect.center().y).abs() < height * 0.5;
-                let gap = rect.left() - previous.right();
-                // A new line, or a gap wider than a thin space: the file
-                // placed the words apart without a space between them.
-                if !same_line || gap > height * 0.12 {
-                    text.push_space();
-                }
+            if let Some(previous) = last
+                && break_between(previous, *rect) != Break::None
+            {
+                text.push_space();
             }
             let owner = text.boxes.len() as u32;
             text.boxes.push(pack(*rect));
+            text.original.push_str(unicode);
+            text.ends.push(text.original.len() as u32);
             for c in unicode.chars() {
                 if c.is_whitespace() {
                     text.push_space();
@@ -226,9 +249,14 @@ impl PageText {
 
     /// The boxes of the glyphs behind `range`, joined into one per line.
     fn rects(&self, range: std::ops::Range<usize>) -> Vec<Rect> {
+        self.line_rects(self.owners[range].iter().copied())
+    }
+
+    /// The boxes of `glyphs`, joined into one per line.
+    fn line_rects(&self, glyphs: impl Iterator<Item = u32>) -> Vec<Rect> {
         let mut rects: Vec<Rect> = Vec::new();
         let mut previous = NONE;
-        for &owner in &self.owners[range] {
+        for owner in glyphs {
             if owner == NONE || owner == previous {
                 continue;
             }
@@ -245,6 +273,124 @@ impl PageText {
             }
         }
         rects
+    }
+}
+
+impl PageText {
+    /// How many glyphs the page draws text with.
+    fn glyphs(&self) -> usize {
+        self.boxes.len()
+    }
+
+    /// Whether `point`, in fractions of the page, is over a glyph.
+    fn over_text(&self, point: egui::Pos2) -> bool {
+        self.boxes
+            .iter()
+            .any(|packed| unpack(*packed).contains(point))
+    }
+
+    /// Where a caret at `point`, in fractions of the page, falls between
+    /// the glyphs: before glyph `n` is `n`, after the last is their count.
+    /// Above the page is its start and below it its end; elsewhere the
+    /// glyph nearest across a line, then along it, decides, and a point
+    /// past its middle falls after it.
+    fn caret_at(&self, point: egui::Pos2) -> usize {
+        if point.y < 0.0 {
+            return 0;
+        }
+        if point.y > 1.0 {
+            return self.glyphs();
+        }
+        let distance = |low: f32, high: f32, at: f32| (low - at).max(at - high).max(0.0);
+        let mut best: Option<(f32, f32, usize)> = None;
+        for (index, packed) in self.boxes.iter().enumerate() {
+            let rect = unpack(*packed);
+            let across = distance(rect.top(), rect.bottom(), point.y);
+            let along = distance(rect.left(), rect.right(), point.x);
+            if best.is_none_or(|(a, b, _)| (across, along) < (a, b)) {
+                best = Some((across, along, index));
+            }
+        }
+        match best {
+            Some((_, _, index)) => {
+                let rect = unpack(self.boxes[index]);
+                if point.x > rect.center().x {
+                    index + 1
+                } else {
+                    index
+                }
+            }
+            None => 0,
+        }
+    }
+
+    /// The word around `caret`: the glyphs on either side of it up to a
+    /// space, a gap or a line's end.
+    fn word_at(&self, caret: usize) -> std::ops::Range<usize> {
+        let count = self.glyphs();
+        if count == 0 {
+            return 0..0;
+        }
+        let is_space = |glyph: usize| self.glyph_text(glyph).trim().is_empty();
+        let joined = |left: usize, right: usize| {
+            break_between(unpack(self.boxes[left]), unpack(self.boxes[right])) == Break::None
+        };
+        let mut start = caret.min(count - 1);
+        if is_space(start) {
+            return start..start + 1;
+        }
+        let mut end = start + 1;
+        while start > 0 && !is_space(start - 1) && joined(start - 1, start) {
+            start -= 1;
+        }
+        while end < count && !is_space(end) && joined(end - 1, end) {
+            end += 1;
+        }
+        start..end
+    }
+
+    fn glyph_text(&self, glyph: usize) -> &str {
+        let start = match glyph {
+            0 => 0,
+            _ => self.ends[glyph - 1] as usize,
+        };
+        &self.original[start..self.ends[glyph] as usize]
+    }
+
+    /// Adds the text of the glyphs in `range` to `out`, as the file gave
+    /// it, with spaces and line breaks where the glyphs are set apart.
+    fn copy_into(&self, range: std::ops::Range<usize>, out: &mut String) {
+        for glyph in range.clone() {
+            if glyph > range.start {
+                let previous = unpack(self.boxes[glyph - 1]);
+                match break_between(previous, unpack(self.boxes[glyph])) {
+                    Break::None => {}
+                    Break::Space => {
+                        if !out.ends_with(char::is_whitespace) {
+                            out.push(' ');
+                        }
+                    }
+                    Break::Line => {
+                        let kept = out.trim_end_matches([' ', '\t']).len();
+                        out.truncate(kept);
+                        out.push('\n');
+                    }
+                }
+            }
+            let text = self.glyph_text(glyph);
+            if text.trim().is_empty() {
+                if !out.is_empty() && !out.ends_with(char::is_whitespace) {
+                    out.push(' ');
+                }
+            } else {
+                out.push_str(text);
+            }
+        }
+    }
+
+    /// The boxes of the glyphs in `range`, one per line.
+    fn range_rects(&self, range: std::ops::Range<usize>) -> Vec<Rect> {
+        self.line_rects(range.map(|glyph| glyph as u32))
     }
 }
 
@@ -1061,6 +1207,26 @@ pub struct Search {
     counted: Option<(Vec<char>, usize)>,
 }
 
+/// A place on a page: the page, and where on it in fractions of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Spot {
+    pub page: usize,
+    pub at: egui::Pos2,
+}
+
+/// Text picked on the pages to copy. It is kept as places on the pages, not
+/// glyphs, so it can be made before the text is read: it covers whatever
+/// glyphs lie there once the text comes in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Selection {
+    /// From where a drag started to where it is now, in either order.
+    Span { anchor: Spot, focus: Spot },
+    /// The word at a double click.
+    Word(Spot),
+    /// Every page.
+    All,
+}
+
 /// An open PDF: the worker, what has come back from it, and how the reader
 /// is looking at it. The view moves `zoom`, the search and the scroll; the
 /// app opens and closes it.
@@ -1085,6 +1251,11 @@ pub struct Viewer {
     arrived: VecDeque<Reply>,
     text: Vec<Option<PageText>>,
     pub search: Search,
+    /// Text picked to copy, if any.
+    selection: Option<Selection>,
+    /// A copy asked for before the text it covers was read: it is made once
+    /// that text is in.
+    copy_waiting: bool,
     /// A place the view should scroll to next frame: a page, and how far
     /// down it, as a fraction.
     pub scroll_to: Option<(usize, f32)>,
@@ -1142,6 +1313,8 @@ impl Viewer {
             arrived: VecDeque::new(),
             text: Vec::new(),
             search: Search::default(),
+            selection: None,
+            copy_waiting: false,
             scroll_to: None,
             offset: Vec2::ZERO,
             restore: None,
@@ -1300,8 +1473,9 @@ impl Viewer {
                 Reply::Opened(sizes) => {
                     self.text = vec![None; sizes.len()];
                     self.load = Load::Ready(sizes);
-                    // Search asked for before the pages were known.
-                    if self.search.open {
+                    // Search or a selection asked for before the pages were
+                    // known.
+                    if self.search.open || self.selection.is_some() {
                         self.start_text();
                     }
                 }
@@ -1371,16 +1545,171 @@ impl Viewer {
         }
     }
 
-    /// Closes the search and lets go of the text read for it; opening it
-    /// again reads the text again.
+    /// Closes the search and lets go of the text read for it, unless text
+    /// is selected; opening it again reads the text again.
     pub fn close_search(&mut self) {
         self.search.open = false;
-        self.worker.stop_text();
-        self.text.fill(None);
         self.search.hits = Vec::new();
         self.search.current = 0;
         self.search.counted = None;
+        if self.selection.is_none() {
+            self.let_text_go();
+        }
+    }
+
+    fn let_text_go(&mut self) {
+        self.worker.stop_text();
+        self.text.fill(None);
+        self.copy_waiting = false;
         self.worker.release();
+    }
+
+    pub fn selection(&self) -> Option<Selection> {
+        self.selection
+    }
+
+    /// Picks `selection` and starts reading the text it covers, or does
+    /// once the pages are known.
+    pub fn select(&mut self, selection: Selection) {
+        self.selection = Some(selection);
+        self.copy_waiting = false;
+        self.start_text();
+    }
+
+    /// Moves the end of a drag's selection to `focus`.
+    pub fn extend_selection(&mut self, focus: Spot) {
+        if let Some(Selection::Span { focus: end, .. }) = &mut self.selection {
+            *end = focus;
+        }
+    }
+
+    /// Drops the selection, and the text read for it unless the search
+    /// still uses it.
+    pub fn clear_selection(&mut self) {
+        if self.selection.take().is_some() && !self.search.open {
+            self.let_text_go();
+        }
+        self.copy_waiting = false;
+    }
+
+    /// Each page the selection covers, with its glyphs, for the pages whose
+    /// text has been read.
+    fn selected(&self) -> Vec<(usize, std::ops::Range<usize>)> {
+        let Some(selection) = self.selection else {
+            return Vec::new();
+        };
+        let text = |page: usize| self.text.get(page).and_then(Option::as_ref);
+        match selection {
+            Selection::All => (0..self.text.len())
+                .filter_map(|page| Some((page, 0..text(page)?.glyphs())))
+                .collect(),
+            Selection::Word(spot) => text(spot.page)
+                .map(|text| (spot.page, text.word_at(text.caret_at(spot.at))))
+                .into_iter()
+                .collect(),
+            Selection::Span { anchor, focus } => {
+                let caret = |spot: Spot| text(spot.page).map(|text| text.caret_at(spot.at));
+                let (start, end) = match anchor.page.cmp(&focus.page) {
+                    std::cmp::Ordering::Less => (anchor, focus),
+                    std::cmp::Ordering::Greater => (focus, anchor),
+                    std::cmp::Ordering::Equal => {
+                        if caret(anchor) <= caret(focus) {
+                            (anchor, focus)
+                        } else {
+                            (focus, anchor)
+                        }
+                    }
+                };
+                (start.page..=end.page.min(self.text.len().saturating_sub(1)))
+                    .filter_map(|page| {
+                        let read = text(page)?;
+                        let from = if page == start.page {
+                            read.caret_at(start.at)
+                        } else {
+                            0
+                        };
+                        let to = if page == end.page {
+                            read.caret_at(end.at)
+                        } else {
+                            read.glyphs()
+                        };
+                        Some((page, from..to.max(from)))
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// Whether every page the selection covers has had its text read.
+    fn selection_read(&self) -> bool {
+        let read = |page: usize| self.text.get(page).is_some_and(Option::is_some);
+        match self.selection {
+            None => true,
+            Some(Selection::All) => self.text.iter().all(Option::is_some),
+            Some(Selection::Word(spot)) => read(spot.page),
+            Some(Selection::Span { anchor, focus }) => {
+                (anchor.page.min(focus.page)..=anchor.page.max(focus.page)).all(read)
+            }
+        }
+    }
+
+    /// The selected text on `page`, as boxes in fractions of the page, one
+    /// per line.
+    pub fn selection_rects(&self, page: usize) -> Vec<Rect> {
+        let Some(text) = self.text.get(page).and_then(Option::as_ref) else {
+            return Vec::new();
+        };
+        self.selected()
+            .into_iter()
+            .find(|(selected, _)| *selected == page)
+            .map(|(_, glyphs)| text.range_rects(glyphs))
+            .unwrap_or_default()
+    }
+
+    /// Whether `spot` is over text that has been read.
+    pub fn over_text(&self, spot: Spot) -> bool {
+        self.text
+            .get(spot.page)
+            .and_then(Option::as_ref)
+            .is_some_and(|text| text.over_text(spot.at))
+    }
+
+    /// The selected text, pages apart by a line break; empty when nothing
+    /// with text is selected.
+    pub fn selected_text(&self) -> String {
+        let mut out = String::new();
+        for (page, glyphs) in self.selected() {
+            if glyphs.is_empty() {
+                continue;
+            }
+            let Some(text) = self.text.get(page).and_then(Option::as_ref) else {
+                continue;
+            };
+            if !out.is_empty() && !out.ends_with('\n') {
+                out.push('\n');
+            }
+            text.copy_into(glyphs, &mut out);
+        }
+        out.trim().to_owned()
+    }
+
+    /// The selected text to copy, once all of it has been read; until then
+    /// the copy waits, and [`Viewer::copy_ready`] says when the text is in. `None` when nothing is selected, or it is not read yet.
+    pub fn copy(&mut self) -> Option<String> {
+        self.selection?;
+        if self.selection_read() {
+            self.copy_waiting = false;
+            Some(self.selected_text())
+        } else {
+            self.copy_waiting = true;
+            None
+        }
+    }
+
+    /// Whether a copy waited for the text, which is now read: copying again
+    /// hands it over.
+    pub fn copy_ready(&self) -> bool {
+        self.copy_waiting && self.selection_read()
     }
 
     /// How many pages' text has been read, of how many.
@@ -1953,6 +2282,29 @@ mod tests {
     }
 
     #[test]
+    fn copied_text_keeps_case_spaces_and_lines() {
+        let text = text_of(sample(&["Hello World", "Cafe CREME"]));
+        let mut all = String::new();
+        text.copy_into(0..text.glyphs(), &mut all);
+        assert_eq!(all, "Hello World\nCafe CREME");
+        // The first line sits 92 points down a 792-point page, 72 in.
+        let line = 0.115;
+        let start = text.caret_at(pos2(0.05, line));
+        assert_eq!(start, 0, "left of the line is its start");
+        let end = text.caret_at(pos2(0.95, line));
+        let mut first = String::new();
+        text.copy_into(start..end, &mut first);
+        assert_eq!(first, "Hello World", "right of the line is its end");
+        assert_eq!(text.caret_at(pos2(0.5, -0.1)), 0, "above the page");
+        assert_eq!(text.caret_at(pos2(0.5, 1.1)), text.glyphs(), "below it");
+        let mut word = String::new();
+        let world = text.caret_at(pos2(0.3, line));
+        text.copy_into(text.word_at(world), &mut word);
+        assert_eq!(word, "World");
+        assert_eq!(text.range_rects(0..text.glyphs()).len(), 2, "a box a line");
+    }
+
+    #[test]
     fn spaces_are_inferred_between_words_set_apart() {
         let glyph = |text: &str, x: f32| {
             (
@@ -1962,6 +2314,9 @@ mod tests {
         };
         let text = PageText::from_glyphs(&[glyph("a", 0.10), glyph("b", 0.11), glyph("c", 0.20)]);
         assert_eq!(text.chars.iter().collect::<String>(), "ab c");
+        let mut copied = String::new();
+        text.copy_into(0..3, &mut copied);
+        assert_eq!(copied, "ab c", "copying infers the space too");
         let mut hits = Vec::new();
         text.find(0, &fold_query("ab c"), &mut hits);
         assert_eq!(hits.len(), 1);
@@ -2154,6 +2509,66 @@ mod tests {
         }
         viewer.recount();
         assert_eq!(viewer.search.hits.len(), 1);
+    }
+
+    #[test]
+    fn a_selection_waits_for_its_text_then_copies_and_keeps_it_while_held() {
+        let ctx = egui::Context::default();
+        let mut viewer = Viewer::from_bytes(
+            Arc::new(Bytes::Read(sample(&["Synthetic invoice", "Total due"]))),
+            PathBuf::from("sample.pdf"),
+            "sample.pdf".into(),
+            "chat".into(),
+            "message".into(),
+            &ctx,
+        );
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        while viewer.pages().is_empty() && Instant::now() < deadline {
+            viewer.exchange(&ctx, &[], 0..0, 1.0);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(viewer.copy(), None, "nothing selected");
+        // A drag over the second line, before any text is read.
+        viewer.select(Selection::Span {
+            anchor: Spot {
+                page: 0,
+                at: pos2(0.05, 0.155),
+            },
+            focus: Spot {
+                page: 0,
+                at: pos2(0.05, 0.155),
+            },
+        });
+        viewer.extend_selection(Spot {
+            page: 0,
+            at: pos2(0.9, 0.155),
+        });
+        let copied = match viewer.copy() {
+            Some(text) => Some(text),
+            None => {
+                while !viewer.copy_ready() && Instant::now() < deadline {
+                    viewer.exchange(&ctx, &[], 0..1, 1.0);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                viewer.copy()
+            }
+        };
+        assert_eq!(copied.as_deref(), Some("Total due"));
+        assert!(!viewer.copy_ready(), "handed over once");
+        assert_eq!(viewer.selection_rects(0).len(), 1);
+        viewer.select(Selection::All);
+        assert_eq!(
+            viewer.copy().as_deref(),
+            Some("Synthetic invoice\nTotal due")
+        );
+        // The search closing keeps the text a selection holds; letting the
+        // selection go lets it go.
+        viewer.search.open = true;
+        viewer.close_search();
+        assert_eq!(viewer.text_progress(), (1, 1));
+        viewer.clear_selection();
+        assert_eq!(viewer.text_progress(), (0, 1));
+        assert_eq!(viewer.copy(), None);
     }
 
     /// The viewer keeps only what it was last asked for, and pages on screen:

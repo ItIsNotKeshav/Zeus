@@ -221,8 +221,9 @@ const SAMPLES: &[Sample] = &[
     },
 ];
 
-/// A made-up report sent in the open chat as a PDF, opened in the viewer.
-fn pdf_sample(app: &mut App, search: bool, open: bool) {
+/// A made-up report sent in the open chat as a PDF, opened in the viewer;
+/// with `select`, two and a half lines of its first paragraph selected.
+fn pdf_sample(app: &mut App, search: bool, select: bool, open: bool) {
     let chat = app.open_chat.clone().expect("demo chat");
     let bytes = crate::pdf::demo_document();
     let path = app
@@ -253,6 +254,21 @@ fn pdf_sample(app: &mut App, search: bool, open: bool) {
     }
     if search {
         app.demo_pdf_search = Some("pump".into());
+    }
+    if select {
+        // The paragraph's lines are 17 points apart, the first one's middle
+        // 160 points down the 792-point page.
+        let line = |index: f32| (160.5 + 17.0 * index) / 792.0;
+        app.demo_pdf_selection = Some(crate::pdf::Selection::Span {
+            anchor: crate::pdf::Spot {
+                page: 0,
+                at: egui::pos2(0.05, line(0.0)),
+            },
+            focus: crate::pdf::Spot {
+                page: 0,
+                at: egui::pos2(0.55, line(2.0)),
+            },
+        });
     }
     app.scroll_to_bottom = true;
     if !open {
@@ -3981,10 +3997,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             "recording" => app.recording = Some(crate::audio::Recorder::rehearsal()),
             // A PDF sent in the demo chat, open in the viewer; with
-            // `pdf-search`, searching it.
-            "pdf" | "pdf-search" => pdf_sample(app, part == "pdf-search", true),
+            // `pdf-search`, searching it; with `pdf-select`, some of its text
+            // selected.
+            "pdf" | "pdf-search" | "pdf-select" => {
+                pdf_sample(app, part == "pdf-search", part == "pdf-select", true);
+            }
             // The same PDF in the chat, its card showing its first page.
-            "pdf-card" => pdf_sample(app, false, false),
+            "pdf-card" => pdf_sample(app, false, false, false),
             // Shows the native image preview over the demo chat.
             "preview" => {
                 // Three photos with a text between the second and the third,
@@ -6972,6 +6991,7 @@ mod tests {
             "preview",
             "pdf",
             "pdf-search",
+            "pdf-select",
             "pdf-card",
             "gifs",
             "gifs-badkey",
@@ -7155,6 +7175,118 @@ mod tests {
             );
         }
         copied
+    }
+
+    /// The demo PDF open in the viewer, its pages known, and where its first
+    /// page lies on screen.
+    fn open_pdf() -> (App, egui::Context, egui::Rect) {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        apply_flags(&mut app, Some("pdf"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while app
+            .pdf_viewer
+            .as_ref()
+            .is_none_or(|viewer| viewer.pages().is_empty())
+            && std::time::Instant::now() < deadline
+        {
+            frame_with(&mut app, &ctx, Vec::new());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let sizes = app
+            .pdf_viewer
+            .as_ref()
+            .expect("the viewer")
+            .pages()
+            .to_vec();
+        assert_eq!(sizes.len(), 3);
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 780.0));
+        let card = crate::ui::pdf::card_rect(window);
+        let layout = crate::pdf::Layout::new(&sizes, card.width(), 1.0, crate::ui::pdf::HEADER);
+        let page = layout.page_rect(&sizes, 0).translate(card.min.to_vec2());
+        (app, ctx, page)
+    }
+
+    /// Frames with `events` and then none, until something is copied.
+    fn copy_pdf(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Vec<String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut copied = copied_text(app, ctx, events[0].clone());
+        let mut rest = events[1..].to_vec();
+        while copied.is_empty() && std::time::Instant::now() < deadline {
+            let event = rest.pop().unwrap_or(egui::Event::PointerGone);
+            copied = copied_text(app, ctx, event);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        copied
+    }
+
+    /// Dragging over a line of a PDF selects it, and Copy puts its text on
+    /// the clipboard once the text has been read, as the file spells it.
+    #[test]
+    fn a_line_dragged_over_in_a_pdf_is_copied() {
+        let (mut app, ctx, page) = open_pdf();
+        // The first paragraph's first line, 12 points tall with its baseline
+        // 164 points down the 792-point page.
+        let y = page.top() + page.height() * (160.5 / 792.0);
+        let from = egui::pos2(page.left() + page.width() * 0.05, y);
+        let to = egui::pos2(page.right() - 4.0, y);
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for events in [
+            vec![egui::Event::PointerMoved(from)],
+            vec![press(from, true)],
+            vec![egui::Event::PointerMoved(from + egui::vec2(40.0, 0.0))],
+            vec![egui::Event::PointerMoved(to)],
+            vec![press(to, false)],
+        ] {
+            frame_with(&mut app, &ctx, events);
+        }
+        assert!(
+            app.pdf_viewer.as_ref().unwrap().selection().is_some(),
+            "the drag selected"
+        );
+        let copied = copy_pdf(&mut app, &ctx, vec![egui::Event::Copy]);
+        assert_eq!(
+            copied,
+            ["The orbital workshop met every milestone this quarter. Crews logged"]
+        );
+        assert!(app.toasts.iter().any(|toast| toast.message == "Copied"));
+        // A click on the page lets the selection go, and Copy is left alone.
+        for events in [vec![press(from, true)], vec![press(from, false)]] {
+            frame_with(&mut app, &ctx, events);
+        }
+        assert!(app.pdf_viewer.as_ref().unwrap().selection().is_none());
+    }
+
+    /// Ctrl+A selects every page's text and Ctrl+C copies all of it.
+    #[test]
+    fn select_all_in_a_pdf_copies_every_page() {
+        let (mut app, ctx, _) = open_pdf();
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::A, egui::Modifiers::COMMAND)],
+        );
+        let copied = copy_pdf(
+            &mut app,
+            &ctx,
+            vec![key(egui::Key::C, egui::Modifiers::COMMAND)],
+        );
+        assert_eq!(copied.len(), 1);
+        let text = &copied[0];
+        assert!(text.starts_with("Quarterly mission report\n"), "{text}");
+        assert!(text.contains("\nExperiments\n"), "{text}");
+        assert!(
+            text.ends_with("Synthetic document made for the Zeus demo."),
+            "{text}"
+        );
+        assert_eq!(text.matches("replacement").count(), 6, "twice a page");
     }
 
     /// Exports only selected messages in chat order, including off-screen text.
