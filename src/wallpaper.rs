@@ -1197,10 +1197,20 @@ mod tests {
         let source = String::from_utf8_lossy(svg(DoodleStyle::Classic)).into_owned();
         let full = placed(&tile_svg(&source, FULL).unwrap());
         let half = placed(&tile_svg(&source, FULL / 2).unwrap());
-        // The same pictures in the same order, only further apart.
+        // The same pictures in the same order, only further apart. Copies
+        // drawn a tile away follow their doodle, and how many there are
+        // depends on how near the edge it sits, so each run counts once:
+        // neighbouring spots never share a picture.
         let ids = |tile: &[(String, (f32, f32))]| {
-            tile.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>()
+            let mut ids: Vec<String> = tile
+                .iter()
+                .filter(|(id, _)| id.starts_with('i'))
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.dedup();
+            ids
         };
+        assert_eq!(ids(&full).len(), COLUMNS * ROWS);
         assert_eq!(ids(&full), ids(&half));
         let (fw, fh) = tile_pixels(FULL);
         let (hw, hh) = tile_pixels(FULL / 2);
