@@ -764,7 +764,9 @@ all** and a search for a large group), and the chat's actions. Links in a
 group's description open when clicked, as they do in messages. When WhatsApp
 lets you edit a group's info, rename it with the pencil beside its name and
 click its photo to change it. Clicking a `chat.whatsapp.com` invite link shows
-the group and joins it without leaving Zeus.
+the group and joins it without leaving Zeus. Click a member to open their
+own card; its **Message** button goes to your chat with them, starting one if
+you have none, without searching for them in the list.
 
 The details of a group you run (as one of its admins) also let you manage it,
 as WhatsApp's own apps do:
