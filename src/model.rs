@@ -3447,6 +3447,10 @@ pub enum Action {
     /// Opens the PDF viewer's search, or gives it the keyboard if open.
     FindInPdf,
     ClosePdfSearch,
+    /// Copies the text selected in the PDF viewer, once it has been read.
+    CopyPdfText,
+    /// Selects the text of every page in the PDF viewer.
+    SelectAllPdfText,
     /// Zooms the PDF viewer by a factor; 0 fits the pages to the window.
     ZoomPdf(f32),
     /// Opens ZapFast's log, or shows it in its folder when no application

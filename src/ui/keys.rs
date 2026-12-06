@@ -562,7 +562,8 @@ fn preview_keys(app: &mut App, ctx: &egui::Context) {
 
 /// Handles keys while a PDF is open. No chat shortcut runs. Escape closes
 /// the search, then the viewer; Ctrl+F searches; Ctrl with +, - and 0
-/// zooms, as in the media viewer. Typing reaches the search field when it
+/// zooms, as in the media viewer; Ctrl+A selects the pages' text and
+/// Ctrl+C copies what is selected. Typing reaches the search field when it
 /// has the keyboard and nothing else; the arrows, Page Up and Down, Space,
 /// Home and End are left for the pages to scroll by.
 fn pdf_keys(app: &mut App, ctx: &egui::Context) {
@@ -570,6 +571,10 @@ fn pdf_keys(app: &mut App, ctx: &egui::Context) {
         .pdf_viewer
         .as_ref()
         .is_some_and(|viewer| viewer.search.open);
+    let selecting = app
+        .pdf_viewer
+        .as_ref()
+        .is_some_and(|viewer| viewer.selection().is_some());
     let typing = ctx.text_edit_focused();
     let mut actions = Vec::new();
     ctx.input_mut(|input| {
@@ -582,6 +587,16 @@ fn pdf_keys(app: &mut App, ctx: &egui::Context) {
         }
         if input.consume_key(Modifiers::COMMAND, Key::F) {
             actions.push(Action::FindInPdf);
+        }
+        // Copy and Select all reach the pages' text while the search field
+        // does not have the keyboard.
+        if !typing {
+            if selecting && input.events.iter().any(is_copy_event) {
+                actions.push(Action::CopyPdfText);
+            }
+            if input.consume_key(Modifiers::COMMAND, Key::A) {
+                actions.push(Action::SelectAllPdfText);
+            }
         }
         let mut zooms = Vec::new();
         for event in &input.events {

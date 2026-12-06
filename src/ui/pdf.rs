@@ -3,7 +3,8 @@
 //! Its pages run one under another under a frosted toolbar with the page
 //! being read, zoom, search, Save as and Open in another app. Search floats
 //! in a frosted card under the toolbar and lights every match on the pages,
-//! the current one most.
+//! the current one most. Dragging over the pages selects their text, to
+//! copy with Ctrl+C or the right button's menu.
 //!
 //! Only the pages on screen are drawn and asked for (see [`crate::pdf`]);
 //! a page still rendering is a white sheet that its picture fades into.
@@ -12,11 +13,11 @@ use egui::{Align, Align2, Color32, CornerRadius, Layout, Rect, UiBuilder, Vec2, 
 
 use crate::app::App;
 use crate::model::Action;
-use crate::pdf::{Failure, Layout as Pages, Load, Viewer};
+use crate::pdf::{Failure, Layout as Pages, Load, Selection, Spot, Viewer};
 use crate::theme::{self, Icon, Palette};
 
 /// Height of the toolbar across the card's top.
-const HEADER: f32 = 52.0;
+pub(crate) const HEADER: f32 = 52.0;
 /// The search card's size and its distance from the header and the edge.
 const SEARCH_WIDTH: f32 = 380.0;
 const SEARCH_HEIGHT: f32 = 48.0;
@@ -28,6 +29,8 @@ const PAGE_RADIUS: u8 = 3;
 /// can be white or grey, so the marks keep their own colour.
 const HIT: Color32 = Color32::from_rgba_premultiplied(110, 92, 0, 110);
 const CURRENT_HIT: Color32 = Color32::from_rgb(255, 140, 0);
+/// Selected text: a system-like blue, for the same reason.
+const SELECTED: Color32 = Color32::from_rgba_premultiplied(0, 70, 160, 90);
 /// The card's flight, as the media viewer's picture flies: a shade of
 /// bounce, so it settles instead of stopping.
 const FLIGHT_SECONDS: f64 = 0.4;
@@ -88,7 +91,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 
 /// Where the card settles: most of the window, the margin around it growing
 /// with the window, and never wider than a comfortable reading desk.
-fn card_rect(window: Rect) -> Rect {
+pub(crate) fn card_rect(window: Rect) -> Rect {
     let x = (window.width() * 0.06)
         .clamp(16.0, 96.0)
         .max((window.width() - 1280.0) / 2.0);
@@ -209,7 +212,7 @@ fn peek(
             }
             let ui = &mut card_ui;
             let current = if !viewer.pages().is_empty() {
-                stage(ui, viewer, &mut view, palette, locale, card, now)
+                stage(ui, viewer, &mut view, palette, locale, card, now, actions)
             } else if let Some(failure) = failure {
                 failed(ui, palette, locale, viewer, failure, card, actions);
                 0
@@ -268,8 +271,9 @@ pub fn forget(ctx: &egui::Context, viewer: &Viewer) {
     ctx.data_mut(|data| data.remove::<View>(id));
 }
 
-/// The pages, under the header: scrolled, zoomed and searched. Returns the
-/// page being read.
+/// The pages, under the header: scrolled, zoomed, searched and selected.
+/// Returns the page being read.
+#[allow(clippy::too_many_arguments)]
 fn stage(
     ui: &mut egui::Ui,
     viewer: &mut Viewer,
@@ -278,6 +282,7 @@ fn stage(
     locale: crate::i18n::Locale,
     window: Rect,
     now: f64,
+    actions: &mut Vec<Action>,
 ) -> usize {
     let sizes = viewer.pages().to_vec();
     let width = window.width();
@@ -351,6 +356,17 @@ fn stage(
         if viewer.search.open {
             paint_hits(ui, viewer, &layout, &sizes, visible.clone(), origin);
         }
+        paint_selection(ui, viewer, &layout, &sizes, visible.clone(), origin);
+        if enabled {
+            let pages = OnScreen {
+                layout: &layout,
+                sizes: &sizes,
+                origin,
+            };
+            let below_header =
+                Rect::from_min_max(pos2(window.left(), window.top() + HEADER), window.max);
+            select_text(ui, viewer, &pages, below_header, palette, locale, actions);
+        }
         let plan = |page: usize| {
             let points = sizes[page].x * layout.scale;
             crate::pdf::Plan::new(points, ppp, sizes[page].y / sizes[page].x, max_side)
@@ -381,6 +397,10 @@ fn stage(
     });
     view.offset = output.state.offset;
     viewer.offset = view.offset;
+    // A copy asked for before its text was read, now that it is.
+    if viewer.copy_ready() {
+        actions.push(Action::CopyPdfText);
+    }
     let (visible, middle, wanted) = output.inner;
     viewer.exchange(ui.ctx(), &wanted, visible, now);
     middle
@@ -613,6 +633,145 @@ fn paint_hits(
                     egui::StrokeKind::Outside,
                 );
             }
+        }
+    }
+}
+
+/// Where the pages lie in the scrolled content: what turns a point on
+/// screen into a place on a page.
+struct OnScreen<'a> {
+    layout: &'a Pages,
+    sizes: &'a [Vec2],
+    /// The content's top left corner on screen.
+    origin: Vec2,
+}
+
+impl OnScreen<'_> {
+    /// The page under `point`, or the nearest one, and where on it.
+    fn spot(&self, point: egui::Pos2) -> Option<Spot> {
+        if self.sizes.is_empty() {
+            return None;
+        }
+        let page = self
+            .layout
+            .page_at(point.y - self.origin.y)
+            .min(self.sizes.len() - 1);
+        let rect = self
+            .layout
+            .page_rect(self.sizes, page)
+            .translate(self.origin);
+        let at = ((point - rect.min) / rect.size()).to_pos2();
+        Some(Spot { page, at })
+    }
+}
+
+/// Dragging over the pages selects their text, a double click a word, and
+/// a click elsewhere lets the selection go; the right button offers Copy
+/// and Select all. The text is read the first time something is selected.
+/// Dragging near the top or bottom of the pages scrolls them.
+fn select_text(
+    ui: &mut egui::Ui,
+    viewer: &mut Viewer,
+    pages: &OnScreen,
+    area: Rect,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    actions: &mut Vec<Action>,
+) {
+    let content = Rect::from_min_size(pages.origin.to_pos2(), pages.layout.size);
+    let area = content.intersect(area);
+    if !area.is_positive() {
+        return;
+    }
+    let response = ui.interact(
+        area,
+        egui::Id::new("pdf-select"),
+        egui::Sense::click_and_drag(),
+    );
+    let pointer = response.interact_pointer_pos();
+    if response.drag_started_by(egui::PointerButton::Primary) {
+        let origin = ui.input(|input| input.pointer.press_origin()).or(pointer);
+        if let Some(anchor) = origin.and_then(|point| pages.spot(point)) {
+            viewer.select(Selection::Span {
+                anchor,
+                focus: anchor,
+            });
+        }
+    }
+    if response.dragged_by(egui::PointerButton::Primary)
+        && let Some(point) = pointer
+    {
+        if let Some(focus) = pages.spot(point) {
+            viewer.extend_selection(focus);
+        }
+        // Past the top or bottom edge, the pages scroll toward the pointer,
+        // faster the further it is.
+        const EDGE: f32 = 32.0;
+        let over = if point.y < area.top() + EDGE {
+            point.y - (area.top() + EDGE)
+        } else if point.y > area.bottom() - EDGE {
+            point.y - (area.bottom() - EDGE)
+        } else {
+            0.0
+        };
+        if over != 0.0 {
+            let dt = ui.input(|input| input.stable_dt).min(0.1);
+            ui.scroll_with_delta(vec2(0.0, -over.clamp(-200.0, 200.0) * dt * 12.0));
+            ui.ctx().request_repaint();
+        }
+    }
+    if response.double_clicked() {
+        if let Some(spot) = pointer.and_then(|point| pages.spot(point)) {
+            viewer.select(Selection::Word(spot));
+        }
+    } else if response.clicked() {
+        viewer.clear_selection();
+    }
+    if let Some(hover) = response.hover_pos()
+        && pages.spot(hover).is_some_and(|spot| viewer.over_text(spot))
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+    }
+    let selected = viewer.selection().is_some();
+    response.context_menu(|ui| {
+        let gettext = |text| crate::i18n::gettext(locale, text);
+        if super::widgets::menu_item_enabled(
+            ui,
+            palette,
+            Some(Icon::Copy),
+            &gettext("Copy text"),
+            selected,
+        ) {
+            actions.push(Action::CopyPdfText);
+            ui.close();
+        }
+        if super::widgets::menu_item_inset(ui, palette, &gettext("Select all")) {
+            actions.push(Action::SelectAllPdfText);
+            ui.close();
+        }
+    });
+}
+
+/// Lights the selected text on the pages on screen.
+fn paint_selection(
+    ui: &egui::Ui,
+    viewer: &Viewer,
+    layout: &Pages,
+    sizes: &[Vec2],
+    visible: std::ops::Range<usize>,
+    origin: Vec2,
+) {
+    if viewer.selection().is_none() {
+        return;
+    }
+    for page in visible {
+        let rect = layout.page_rect(sizes, page).translate(origin);
+        for line in viewer.selection_rects(page) {
+            let line = Rect::from_min_max(
+                rect.min + line.min.to_vec2() * rect.size(),
+                rect.min + line.max.to_vec2() * rect.size(),
+            );
+            ui.painter().rect_filled(line, 2.0, SELECTED);
         }
     }
 }

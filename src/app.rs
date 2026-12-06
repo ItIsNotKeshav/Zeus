@@ -808,6 +808,8 @@ pub struct App {
     pub demo_popup: Option<&'static str>,
     /// What the demo's PDF viewer searches for as it opens.
     pub demo_pdf_search: Option<String>,
+    /// What the demo's PDF viewer has selected as it opens.
+    pub demo_pdf_selection: Option<crate::pdf::Selection>,
     /// Demo/test: keep the open chat's header menu open.
     #[cfg(any(test, feature = "demo"))]
     pub open_header_menu: Option<ChatId>,
@@ -1810,6 +1812,7 @@ impl App {
             #[cfg(any(test, feature = "demo"))]
             demo_popup: None,
             demo_pdf_search: None,
+            demo_pdf_selection: None,
             #[cfg(any(test, feature = "demo"))]
             open_header_menu: None,
             #[cfg(any(test, feature = "demo"))]
@@ -8632,6 +8635,24 @@ impl App {
                     viewer.close_search();
                 }
             }
+            Action::CopyPdfText => {
+                if let Some(text) = self.pdf_viewer.as_mut().and_then(crate::pdf::Viewer::copy) {
+                    if text.is_empty() {
+                        self.toast(crate::i18n::gettext(
+                            self.locale,
+                            "There is no text to copy here",
+                        ));
+                    } else {
+                        ctx.copy_text(text);
+                        self.toast("Copied");
+                    }
+                }
+            }
+            Action::SelectAllPdfText => {
+                if let Some(viewer) = &mut self.pdf_viewer {
+                    viewer.select(crate::pdf::Selection::All);
+                }
+            }
             Action::ZoomPdf(factor) => {
                 if let Some(viewer) = &mut self.pdf_viewer {
                     let zoom = if factor > 0.0 {
@@ -12035,6 +12056,9 @@ impl App {
                 if let Some(query) = self.demo_pdf_search.take() {
                     viewer.search.query = query;
                     viewer.search.open = true;
+                }
+                if let Some(selection) = self.demo_pdf_selection.take() {
+                    viewer.select(selection);
                 }
                 self.pdf_viewer = Some(viewer);
                 self.pdf_retired = None;

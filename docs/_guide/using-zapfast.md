@@ -481,7 +481,13 @@ the window again). Ctrl+F, or the header's search button, finds text in the
 document, ignoring case and accents: every match is lit, Enter and Shift+Enter
 (or the arrows beside the field) move between them, and the count says where
 you are. The text of a scan that carries a hidden OCR layer is found too;
-it is read when the search opens and let go when it closes. The
+it is read when the search opens and let go when it closes. Drag over the
+pages to select their text, double-click to select a word, or press Ctrl+A
+for every page; Ctrl+C, or **Copy text** in the right-click menu, copies it
+as the file spells it, case and accents kept. A click on the pages lets the
+selection go. The text is read the first time you select something, so a
+copy from a long document may take a moment, and a scan without an OCR
+layer has no text to copy. The
 arrow keys, Page Up and Down, Space, Home and End scroll; Escape closes the
 search, then the viewer. The header also saves a copy and opens the file in
 another app. A PDF protected with a password, or one Zeus cannot read, says
