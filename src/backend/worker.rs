@@ -5410,6 +5410,16 @@ impl Worker {
                 if jid == crate::mentions::ALL_ID {
                     return Some(crate::mentions::everyone_ref());
                 }
+                // A tagged group notifies its members, as `@all` does, when
+                // we are one of them; another group's tag names nobody here.
+                if jid.ends_with("@g.us") {
+                    return self
+                        .archive
+                        .chat(jid)
+                        .ok()
+                        .flatten()
+                        .map(|_| crate::mentions::everyone_ref());
+                }
                 let user = jid.split('@').next()?.to_owned();
                 if user.is_empty() {
                     return None;
@@ -13455,11 +13465,24 @@ fn mentioned_of(base: &wa::Message) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Participant JIDs plus [`crate::mentions::ALL_ID`] when everyone was notified.
+/// Participant JIDs plus [`crate::mentions::ALL_ID`] when everyone was notified,
+/// and the groups a community message tagged (`@Group`), whose members it
+/// notifies: [`Worker::mentions_of`] keeps those only for a group we are in.
 fn recorded_mention_ids(base: &wa::Message) -> Vec<String> {
     let mut ids = mentioned_of(base);
-    if crate::mentions::flagged(context_of(base).and_then(|context| context.non_jid_mentions)) {
+    let context = context_of(base);
+    if crate::mentions::flagged(context.and_then(|context| context.non_jid_mentions)) {
         crate::mentions::push_everyone_id(&mut ids);
+    }
+    for group in context.map_or(&[][..], |context| &context.group_mentions) {
+        if let Some(id) = group
+            .group_jid
+            .as_deref()
+            .filter(|id| id.ends_with("@g.us"))
+            && !ids.iter().any(|known| known == id)
+        {
+            ids.push(id.to_owned());
+        }
     }
     ids
 }
@@ -15616,7 +15639,15 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             status,
             quoted,
             reactions,
-            mentions: recorded_mention_ids(base),
+            mentions: {
+                // A history copy can carry the everyone bit on its envelope
+                // rather than in the message's own context.
+                let mut ids = recorded_mention_ids(base);
+                if crate::mentions::flagged(info.non_jid_mentions) {
+                    crate::mentions::push_everyone_id(&mut ids);
+                }
+                ids
+            },
             forwarded: forwarded_of(base),
             thumbnail: thumbnail_of(base),
             raw: if original.is_view_once() {
@@ -18834,6 +18865,11 @@ mod tests {
         assert_eq!(
             mentioned_of(message.base_message()),
             ["15550001111@s.whatsapp.net"]
+        );
+        // The tagged group is kept too, so its members see the mention tag.
+        assert_eq!(
+            recorded_mention_ids(message.base_message()),
+            ["15550001111@s.whatsapp.net", GROUP]
         );
     }
 

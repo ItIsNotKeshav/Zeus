@@ -8,14 +8,14 @@ pub(super) const QUOTE_SIDE: i8 = 10;
 pub(super) const CARD_RING: i8 = 6;
 
 /// How far a card at a bubble's edge (a quote, a link preview) reaches past
-/// the bubble's text padding, and how round it is. In the Nothing style it
-/// sits in a thin even ring, its corners following the bubble's 18, while
-/// the text keeps the wider padding; elsewhere it keeps to the padding.
+/// the bubble's text padding, and how round it is. In the Zeus and Messages
+/// styles it sits in a thin even ring, its corners following the bubble's,
+/// while the text keeps the wider padding; WhatsApp's keeps to the padding.
 pub(super) fn edge_card(ui: &egui::Ui, palette: &Palette, radius: u8) -> (Margin, u8) {
-    if palette.bubbles != theme::BubbleStyle::Nothing {
+    if palette.bubbles == theme::BubbleStyle::WhatsApp {
         return (Margin::ZERO, radius);
     }
-    let pad = NOTHING_TEXT_MARGIN;
+    let pad = text_bubble_margin(palette);
     // Nothing drawn above it yet: it meets the bubble's top too.
     let top = if ui.min_rect().height() < 1.0 {
         CARD_RING - pad.top
@@ -30,7 +30,7 @@ pub(super) fn edge_card(ui: &egui::Ui, palette: &Palette, radius: u8) -> (Margin
             top,
             bottom: 0,
         },
-        widgets::NOTHING_BUBBLE_RADIUS - CARD_RING as u8,
+        bubble_radius(palette) - CARD_RING as u8,
     )
 }
 
@@ -251,10 +251,9 @@ pub(super) fn compact_picture_message(message: &Message) -> bool {
         && !message.forwarded
 }
 
-/// How far a picture or video in a Nothing bubble that also holds a quote,
-/// a forwarded label or a caption reaches past the text padding, so it sits
-/// in the same even ring as a picture alone. Without a caption it meets the
-/// bubble's bottom too.
+/// How far a picture or video in a bubble that also holds a quote, a
+/// forwarded label or a caption reaches past the text padding, so it sits in
+/// Zeus's even ring. Without a caption it meets the bubble's bottom too.
 pub(super) fn picture_bleed(
     ui: &egui::Ui,
     palette: &Palette,
@@ -265,18 +264,24 @@ pub(super) fn picture_bleed(
         return Margin::ZERO;
     }
     if palette.bubbles != theme::BubbleStyle::Nothing {
-        // Messages and WhatsApp: the picture keeps the room the bubble gives
-        // above it on every side, so its rim is even.
+        // Messages and WhatsApp: the picture sits in Zeus's thin even ring,
+        // meeting the bubble's top too when nothing is drawn above it, while
+        // a caption under it keeps the bubble's text padding.
         let margin = bubble_margin(palette, message, false);
-        let side = margin.top - margin.left;
+        let top = if ui.min_rect().height() < 1.0 {
+            CARD_RING - margin.top
+        } else {
+            0
+        };
+        let side = CARD_RING - margin.left;
         return Margin {
             left: side,
             right: side,
-            top: 0,
+            top,
             bottom: if captioned {
                 0
             } else {
-                margin.top - margin.bottom
+                CARD_RING - margin.bottom
             },
         };
     }

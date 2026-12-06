@@ -970,11 +970,11 @@ pub(super) fn note_own_bubble_width(ui: &egui::Ui, palette: &Palette, chat: &str
 }
 
 /// How much of its width our bubble keeps beside a picture or clip we send,
-/// as the bubble lays it out. A picture alone in the Messages style stands
-/// without a bubble.
-pub(super) fn own_media_inset(palette: &Palette, captioned: bool, video: bool) -> f32 {
+/// as the bubble lays it out. A picture or clip alone in the Messages and
+/// WhatsApp styles stands without a bubble.
+pub(super) fn own_media_inset(palette: &Palette, captioned: bool, _video: bool) -> f32 {
     match palette.bubbles {
-        theme::BubbleStyle::Messages if captioned || video => MESSAGES_BUBBLE_MARGIN.sum().x,
+        theme::BubbleStyle::Messages if captioned => MESSAGES_BUBBLE_MARGIN.sum().x,
         theme::BubbleStyle::Nothing => 28.0,
         _ => 20.0,
     }
@@ -991,10 +991,8 @@ pub(super) fn own_picture_bounds(
 ) -> Vec2 {
     let reach = if captioned {
         match palette.bubbles {
-            theme::BubbleStyle::WhatsApp => WHATSAPP_TEXT_MARGIN.left - WHATSAPP_TEXT_MARGIN.top,
-            theme::BubbleStyle::Messages => {
-                MESSAGES_BUBBLE_MARGIN.left - MESSAGES_BUBBLE_MARGIN.top
-            }
+            theme::BubbleStyle::WhatsApp => WHATSAPP_TEXT_MARGIN.left - CARD_RING,
+            theme::BubbleStyle::Messages => MESSAGES_BUBBLE_MARGIN.left - CARD_RING,
             theme::BubbleStyle::Nothing => NOTHING_TEXT_MARGIN.left - CARD_RING,
         }
     } else {
@@ -1016,27 +1014,20 @@ pub(super) fn own_picture_bounds(
     vec2(width, height)
 }
 
-/// The rim our bubble keeps round a picture or clip we send.
-pub(super) fn own_picture_rim(palette: &Palette, captioned: bool, video: bool) -> f32 {
+/// The rim our bubble keeps round a picture or clip we send: Zeus's thin
+/// even ring, or none where it stands without a bubble.
+pub(super) fn own_picture_rim(palette: &Palette, captioned: bool, _video: bool) -> f32 {
     match palette.bubbles {
         theme::BubbleStyle::Nothing => f32::from(CARD_RING),
-        theme::BubbleStyle::Messages if captioned || video => f32::from(MESSAGES_BUBBLE_MARGIN.top),
-        theme::BubbleStyle::Messages => 0.0,
-        theme::BubbleStyle::WhatsApp if captioned => f32::from(WHATSAPP_TEXT_MARGIN.top),
-        theme::BubbleStyle::WhatsApp => 4.0,
+        _ if captioned => f32::from(CARD_RING),
+        _ => 0.0,
     }
 }
 
 /// How round the corners of a picture or clip we send are: its bubble's,
 /// less the rim round it.
 pub(super) fn own_picture_corner(palette: &Palette, captioned: bool, video: bool) -> f32 {
-    let radius = match palette.bubbles {
-        theme::BubbleStyle::Nothing => widgets::NOTHING_BUBBLE_RADIUS,
-        theme::BubbleStyle::Messages => widgets::MESSAGES_BUBBLE_RADIUS,
-        // The bubble's own corners less the few points round the picture.
-        theme::BubbleStyle::WhatsApp => return f32::from(widgets::BUBBLE_RADIUS) - 4.0,
-    };
-    f32::from(radius) - own_picture_rim(palette, captioned, video)
+    f32::from(bubble_radius(palette)) - own_picture_rim(palette, captioned, video)
 }
 
 /// The side of each square tile of an album we send, in a bubble `bubble`
@@ -1048,10 +1039,11 @@ pub(super) fn album_tile_side(palette: &Palette, bubble: f32, captioned: bool, v
 
 /// The room our bubble keeps round an album we send, as [`bubble_margin`]
 /// gives it for the album's first message: `captioned` and `video` say what
-/// that is. One led by a lone picture stands without a bubble in Messages.
-pub(super) fn own_album_margin(palette: &Palette, captioned: bool, video: bool) -> Margin {
+/// that is. One led by a lone picture or clip stands without a bubble in
+/// Messages and WhatsApp.
+pub(super) fn own_album_margin(palette: &Palette, captioned: bool, _video: bool) -> Margin {
     match palette.bubbles {
-        theme::BubbleStyle::Messages if !captioned && !video => Margin::ZERO,
+        theme::BubbleStyle::Messages | theme::BubbleStyle::WhatsApp if !captioned => Margin::ZERO,
         theme::BubbleStyle::Messages => MESSAGES_BUBBLE_MARGIN,
         theme::BubbleStyle::Nothing if captioned => NOTHING_TEXT_MARGIN,
         theme::BubbleStyle::Nothing => Margin::same(NOTHING_ATTACHMENT_RIM),
