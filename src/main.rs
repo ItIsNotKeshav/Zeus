@@ -270,7 +270,7 @@ fn run() -> eframe::Result<()> {
     #[cfg(not(feature = "demo"))]
     let demo = false;
     // Keep one linked instance. Demo runs do not participate.
-    let instance = if demo {
+    let mut instance = if demo {
         None
     } else {
         // A hidden start must not surface a copy that is already running.
@@ -324,10 +324,30 @@ fn run() -> eframe::Result<()> {
             jiff::Timestamp::now().as_millisecond(),
         ))
     });
-    let dirs = match &demo_root {
+    let mut dirs = match &demo_root {
         Some(root) => paths::AppDirs::under(root),
         None => discovered,
     };
+    // Folders still at the old `paolino` place move to Zeus's own once,
+    // under the instance guard so no other copy has them open. What could
+    // not move is used where it is; the log, once open, says why.
+    let mut moved_notes = Vec::new();
+    if !demo && profile.is_none() {
+        let (moved, notes) = dirs.move_to_own_folder();
+        moved_notes = notes;
+        if moved.runtime != dirs.runtime {
+            // Later launches look for this copy at the new place.
+            match single_instance::acquire(&moved.runtime, &waker, "ping") {
+                single_instance::Outcome::Only(guard) => instance = Some(guard),
+                _ => {
+                    eprintln!("Zeus is already running");
+                    return Ok(());
+                }
+            }
+            moved.tidy_legacy();
+        }
+        dirs = moved;
+    }
     // A demo's folders are throwaway; remove them when the run returns.
     let _demo_root = demo_root.map(RemoveOnDrop);
     // A profile starts on its own, without the previous app's settings.
@@ -354,6 +374,9 @@ fn run() -> eframe::Result<()> {
         .init()
         .map_err(|error| eframe::Error::AppCreation(error.into()))?;
     contain_panics();
+    for note in moved_notes {
+        log::info!("folders: {note}");
+    }
     // Moving a single-account setup into its account folder needs the
     // keyring; when it cannot finish, the log says why.
     if !demo && let Err(error) = dirs.adopt_single_account() {

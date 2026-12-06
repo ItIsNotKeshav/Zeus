@@ -942,7 +942,8 @@ maintainer's Windows machine:
 - To try a build on the maintainer's account, quit the installed copy
   (`zeus.exe quit`), copy the new `zeus.exe` over
   `%LOCALAPPDATA%\Programs\Zeus\zeus.exe`, start it, and check
-  `%LOCALAPPDATA%\paolino\zeus\data\zeus.log` says `link: connected`. Never
+  `%LOCALAPPDATA%\Zeus\data\zeus.log` (`%LOCALAPPDATA%\paolino\zeus\data`
+  before 0.46) says `link: connected`. Never
   read chats out of its archive. Running a debug build over a running one
   needs the running `.exe` renamed first; Windows locks it.
 - Share the installer from the GitHub release, never one built here: only

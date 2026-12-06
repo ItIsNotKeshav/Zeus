@@ -469,9 +469,20 @@ keys never mix between numbers.
 
 | What | Linux | Windows | macOS |
 | --- | --- | --- | --- |
-| Settings | `~/.config/zeus/settings.json` | `%APPDATA%\paolino\zeus\config` | `~/Library/Application Support/me.paolino.zeus` |
-| Session keys and archive | `~/.local/state/zeus/accounts/<id>/` | `%LOCALAPPDATA%\paolino\zeus\data` | `~/Library/Application Support/me.paolino.zeus` |
-| Attachments and avatars (safe to delete) | `~/.cache/zeus/accounts/<id>/` | `%LOCALAPPDATA%\paolino\zeus\cache` | `~/Library/Caches/me.paolino.zeus` |
+| Settings | `~/.config/zeus/settings.json` | `%APPDATA%\Zeus\config` | `~/Library/Application Support/Zeus` |
+| Session keys and archive | `~/.local/state/zeus/accounts/<id>/` | `%LOCALAPPDATA%\Zeus\data` | `~/Library/Application Support/Zeus` |
+| Attachments and avatars (safe to delete) | `~/.cache/zeus/accounts/<id>/` | `%LOCALAPPDATA%\Zeus\cache` | `~/Library/Caches/Zeus` |
+
+Zeus 0.45 and earlier kept these under a `paolino` folder on Windows
+(`%LOCALAPPDATA%\paolino\zeus`, `%APPDATA%\paolino\zeus`) and under
+`me.paolino.zeus` on macOS. The first start of a newer Zeus moves them, with
+your session and archive keys, so you stay linked. Once moved, an older Zeus
+no longer finds them and asks to link again.
+
+A document you download keeps the name it was sent with, such as
+`Activity 3.pdf`, with ` (2)` added when another of the same name is already
+there. Photos, videos and voice notes, which arrive without a name, are named
+after their message.
 
 Inside an account folder, `session.db` holds the keys that link Zeus to your
 phone, and `archive.db` holds your message history. The archive is encrypted
