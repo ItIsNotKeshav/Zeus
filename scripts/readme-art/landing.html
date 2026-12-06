@@ -1,9 +1,8 @@
 <!doctype html>
 <!-- README artwork for Zeus, in the landing page's style (dark paper, Fraunces
      headlines, Geist text, blue halftone sky). render.js opens it once per
-     picture: ?part=hero|mac|lights|themes|features&shots=DIR&wall=FILE.
-     Everything here is drawn by this page: the laptop, menu bar and Dock are
-     not photographs, and the Dock's other icons are generic tiles. -->
+     picture: ?part=hero|lights|themes|features&shots=DIR&still=FILE, where
+     FILE is the MacBook photograph stills.py put Zeus on. -->
 <html>
 <head>
 <meta charset="utf-8">
@@ -41,50 +40,14 @@ body { font-family: Geist, system-ui, sans-serif; color: var(--ink); -webkit-fon
 .chips span { font-size: 15px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line-3); color: var(--secondary); background: rgba(15,17,21,.7); }
 .chips span b { color: var(--brand-ink); font-weight: 400; }
 
-/* the laptop */
-.mac { position: relative; width: 1400px; margin: 0 auto; z-index: 2; }
-.lid { position: relative; height: 900px; border-radius: 38px 38px 10px 10px; padding: 18px;
-  background: linear-gradient(180deg, #2b2e34, #121317 8%, #0a0b0d); box-shadow: inset 0 0 0 2px #3a3d44, 0 60px 120px rgba(0,0,0,.65); box-sizing: border-box; }
-.screen { position: relative; width: 100%; height: 100%; border-radius: 22px 22px 4px 4px; overflow: hidden; background: #000 center / cover no-repeat; }
-.notch { position: absolute; top: 0; left: 50%; width: 170px; height: 30px; margin-left: -85px; background: #000; border-radius: 0 0 14px 14px; z-index: 9; }
-.menubar { position: absolute; top: 0; left: 0; right: 0; height: 30px; display: flex; align-items: center; gap: 22px; padding: 0 20px;
-  font-size: 14px; color: #f4f6fa; background: rgba(10,14,24,.38); backdrop-filter: blur(20px); z-index: 8; }
-.menubar b { font-weight: 650; }
-.menubar .z { width: 16px; height: 16px; }
-.menubar .right { margin-left: auto; display: flex; gap: 16px; align-items: center; }
-.battery { width: 24px; height: 11px; border: 1.5px solid #f4f6fa; border-radius: 3px; position: relative; opacity: .9; }
-.battery::after { content: ""; position: absolute; left: 1.5px; top: 1.5px; bottom: 1.5px; width: 70%; background: #f4f6fa; border-radius: 1px; }
-.win { position: absolute; border-radius: 12px; overflow: hidden; background: #111; z-index: 3;
-  box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 30px 80px rgba(0,0,0,.65); }
-.win .bar { height: 26px; background: #1c1d21; display: flex; gap: 8px; align-items: center; padding-left: 12px; }
-.win .bar i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+/* the hero photograph */
+.still { position: relative; z-index: 2; display: block; width: 1500px; margin: 0 auto; border-radius: 18px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 90% at 50% 45%, #000 75%, transparent 100%); }
+.win { position: relative; border-radius: 10px; overflow: hidden; background: #111; box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 20px 50px rgba(0,0,0,.5); }
+.win .bar { height: 20px; background: #1c1d21; display: flex; gap: 6px; align-items: center; padding-left: 9px; }
+.win .bar i { width: 8px; height: 8px; border-radius: 50%; display: block; }
 .r { background: #ff5f57; } .y { background: #febc2e; } .g { background: #28c840; }
 .win img { display: block; width: 100%; }
-.toast { position: absolute; z-index: 6; width: 330px; padding: 16px 18px; border-radius: 16px;
-  background: rgba(18,21,27,.88); border: 1px solid var(--line-3); backdrop-filter: blur(24px); box-shadow: 0 20px 50px rgba(0,0,0,.5); font-size: 15px; }
-.toast .top { display: flex; align-items: center; gap: 8px; color: var(--brand-hi); font-size: 14px; }
-.toast .top img { width: 18px; } .toast .top span { margin-left: auto; color: var(--tertiary); font-size: 12px; }
-.toast h4 { margin: 10px 0 4px; font-size: 19px; font-weight: 500; }
-.toast p { margin: 0; color: var(--secondary); }
-.toast dl { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line-3); display: grid; grid-template-columns: auto 1fr; gap: 6px 18px; font-size: 13px; }
-.toast dt { color: var(--tertiary); } .toast dd { margin: 0; }
-.dock { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 7; display: flex; gap: 10px; align-items: flex-end;
-  padding: 9px 12px; border-radius: 22px; background: rgba(40,46,60,.42); border: 1px solid rgba(255,255,255,.16); backdrop-filter: blur(22px); }
-.dock .app { width: 54px; height: 54px; border-radius: 13px; display: grid; place-items: center; color: #fff; position: relative;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 4px 10px rgba(0,0,0,.3); }
-.dock .app svg { width: 28px; height: 28px; }
-.dock .zeus { background: none; box-shadow: none; width: 64px; height: 64px; }
-.dock .zeus img { width: 64px; height: 64px; }
-.dock .zeus::after { content: ""; position: absolute; bottom: -7px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #e9edf4; }
-.dock .sep { width: 1px; height: 50px; background: rgba(255,255,255,.25); margin: 0 4px 2px; }
-.base { position: relative; height: 70px; margin: 0 -60px; }
-.deck { position: absolute; left: 30px; right: 30px; top: 0; height: 46px; clip-path: polygon(3% 0, 97% 0, 100% 100%, 0 100%);
-  background: linear-gradient(180deg, #08090b, #1e2025 60%, #2c2f35); }
-.deck::before { content: ""; position: absolute; left: 14%; right: 14%; top: 8px; height: 22px; opacity: .6;
-  background: repeating-linear-gradient(90deg, #0d0e11 0 30px, #1b1d21 30px 33px), linear-gradient(#000, #000); clip-path: polygon(2% 0, 98% 0, 100% 100%, 0 100%); }
-.lip { position: absolute; left: 0; right: 0; top: 46px; height: 22px; border-radius: 0 0 26px 26px;
-  background: linear-gradient(180deg, #5a5e66, #2a2c31 40%, #17181b); box-shadow: 0 30px 60px rgba(0,0,0,.6); }
-.lip::after { content: ""; position: absolute; left: 50%; width: 220px; margin-left: -110px; top: 0; height: 9px; border-radius: 0 0 10px 10px; background: #1b1c20; }
 
 /* traffic lights explainer */
 .lights { display: flex; justify-content: center; gap: 70px; padding: 54px 60px; align-items: center; }
@@ -99,8 +62,6 @@ body { font-family: Geist, system-ui, sans-serif; color: var(--ink); -webkit-fon
 .sect h2 { margin: 14px 0 0; font-size: 64px; line-height: 1.05; }
 .sect .lead { margin: 18px 0 0; font-size: 22px; color: var(--secondary); max-width: 900px; line-height: 1.5; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; margin-top: 46px; }
-.tile .win { position: relative; }
-.tile .win .bar { height: 20px; gap: 6px; padding-left: 9px; } .tile .win .bar i { width: 8px; height: 8px; }
 .tile .win.lb .bar { background: #e9eaee; }
 .tile .label { margin-top: 14px; font-size: 18px; color: var(--secondary); }
 .tile .label b { color: var(--ink); font-weight: 500; }
@@ -115,46 +76,18 @@ body { font-family: Geist, system-ui, sans-serif; color: var(--ink); -webkit-fon
 <div id="art"></div>
 <script>
 const q = new URLSearchParams(location.search);
-const part = q.get('part') || 'hero', shots = q.get('shots') || 'raw', wall = q.get('wall') || '';
+const part = q.get('part') || 'hero', shots = q.get('shots') || 'raw', still = q.get('still') || '';
 const S = n => `${shots}/${n}.png`;
-const LOGO = '../../docs/assets/images/logo.svg';
 const art = document.getElementById('art');
 
-const window_ = (src, style, cls = '') => `<div class="win ${cls}" id="appwin" style="${style}"><div class="bar"><i class="r"></i><i class="y"></i><i class="g"></i></div>${src ? `<img src="${src}">` : '<div style="width:100%;aspect-ratio:1.6;background:#111"></div>'}</div>`;
-const tile = (bg, icon) => `<div class="app" style="background:${bg}">${ICONS[icon]}</div>`;
-const dock = () => `<div class="dock">
-  ${tile('linear-gradient(160deg,#5ac8fa,#1d6ff2)', 'image')}${tile('linear-gradient(160deg,#ff6b81,#e0245e)', 'music')}
-  ${tile('linear-gradient(160deg,#fefefe,#d8dce4)', 'calendar').replace('color:#fff', '')}
-  ${tile('linear-gradient(160deg,#7ee08a,#1fa34a)', 'map-pin')}${tile('linear-gradient(160deg,#ffd36b,#f5a524)', 'file-text')}
-  ${tile('linear-gradient(160deg,#9aa3b2,#4c525d)', 'keyboard')}${tile('linear-gradient(160deg,#b78cff,#6e3df5)', 'palette')}
-  <div class="app zeus"><img src="${LOGO}"></div>
-  ${tile('linear-gradient(160deg,#ff9f6b,#f0602a)', 'megaphone')}${tile('linear-gradient(160deg,#6ee7f9,#0891b2)', 'link')}
-  <div class="sep"></div>${tile('linear-gradient(160deg,#5b6170,#2a2e37)', 'tag')}</div>`;
-const mac = (inner) => `<div class="mac"><div class="lid"><div class="screen" style="background-image:url('${wall}')">
-    <div class="notch"></div>
-    <div class="menubar"><img class="z" src="${LOGO}"><b>Zeus</b><span>File</span><span>Edit</span><span>View</span><span>Chat</span><span>Window</span><span>Help</span>
-      <div class="right"><div class="battery"></div><span>Sat 6 Dec&nbsp;&nbsp;9:41</span></div></div>
-    ${inner}${dock()}</div></div><div class="base"><div class="deck"></div><div class="lip"></div></div></div>`;
-const toast = (style) => `<div class="toast" style="${style}"><div class="top"><img src="${LOGO}">New message<span class="mono">zeus · now</span></div>
-  <h4>Luna Starling</h4><p>btw I chat on Zeus now, it's so fast ⚡</p>
-  <dl><dt>Memory</dt><dd>150 MB · 1 process</dd><dt>Opened in</dt><dd>152 ms</dd><dt>Archive</dt><dd>Encrypted, on this computer</dd></dl></div>`;
-const winStyle = 'left:70px; top:62px; width:880px;';
+const window_ = (src, cls = '') => `<div class="win ${cls}"><div class="bar"><i class="r"></i><i class="y"></i><i class="g"></i></div><img src="${src}"></div>`;
 
 if (part === 'hero') {
-  art.innerHTML = `<div class="sky" style="top:420px"></div>
-    <div class="head"><h1 class="serif">WhatsApp on your desktop.<br>Without the <em>browser</em>.</h1>
+  art.style.background = '#000';
+  art.innerHTML = `<div class="head"><h1 class="serif">WhatsApp on your desktop.<br>Without the <em>browser</em>.</h1>
       <p>Zeus is a native WhatsApp app for Windows, macOS and Linux, written in Rust. It opens in a blink and needs a fraction of WhatsApp Web's memory.</p>
       <div class="chips mono"><span><b>●</b> native</span><span>rust</span><span>MIT</span><span>windows</span><span>macOS</span><span>linux</span></div></div>
-    <div style="height:70px"></div>
-    ${mac(window_(S('dark'), winStyle) + toast('right:44px; top:470px;'))}
-    <div style="height:70px"></div>`;
-}
-
-if (part === 'mac') {
-  // The frame for the moving demo: the window is left empty and its place
-  // reported, so frames can be pasted into it.
-  art.innerHTML = `<div class="sky" style="top:0"></div><div style="height:60px"></div>
-    ${mac(window_('', winStyle) + toast('right:44px; top:470px;'))}<div style="height:60px"></div>`;
+    <div style="height:40px"></div><img class="still" src="${still}"><div style="height:30px"></div>`;
 }
 
 if (part === 'lights') {
@@ -168,7 +101,7 @@ if (part === 'themes') {
   const t = [['dark', 'Zeus', 'Dark'], ['light', 'Zeus', 'Light'], ['dracula', 'Dracula', 'Dark'], ['catppuccin', 'Catppuccin', 'Dark'], ['nord', 'Nord', 'Dark'], ['doodles', 'Doodles', 'any accent']];
   art.innerHTML = `<div class="sect"><div class="kicker">Appearance</div><h2 class="serif">Nine themes, <em>any</em> accent.</h2>
     <p class="lead">Zeus, WhatsApp, Messages and six more, each Light or Dark, with an accent of your own.</p>
-    <div class="grid3">${t.map(([n, a, b]) => `<div class="tile">${window_(S(n), '', ['light', 'doodles'].includes(n) ? 'lb' : '').replace('id="appwin"', '')}<div class="label"><b>${a}</b> · ${b}</div></div>`).join('')}</div></div>`;
+    <div class="grid3">${t.map(([n, a, b]) => `<div class="tile">${window_(S(n), ['light', 'doodles'].includes(n) ? 'lb' : '')}<div class="label"><b>${a}</b> · ${b}</div></div>`).join('')}</div></div>`;
 }
 
 if (part === 'features') {

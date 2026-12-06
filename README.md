@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/readme/hero.png" alt="WhatsApp on your desktop. Without the browser. Zeus on a MacBook: the chat window with macOS window buttons over a lightning-bolt wallpaper, a new-message card, and Zeus in the Dock." width="100%">
+<img src="docs/readme/hero.png" alt="WhatsApp on your desktop. Without the browser. Zeus on a MacBook: its menus in the menu bar, the chat window with macOS window buttons, and Zeus in the Dock." width="100%">
 
 <br><br>
 
@@ -12,11 +12,13 @@
 
 <br>
 
-<a href="docs/readme/demo.mp4"><img src="docs/readme/demo.gif" alt="A 41-second tour of Zeus on a MacBook: searching, switching chats, replying, emoji, GIFs and stickers, group info, shortcuts and themes" width="100%"></a>
+<a href="docs/readme/demo.mp4"><img src="docs/readme/demo.gif" alt="A 41-second tour of Zeus on a MacBook Pro: searching, switching chats, replying, emoji, GIFs and stickers, group info, shortcuts and themes" width="100%"></a>
 
 <sub>The tour, from the app's own demo with a made-up cast. <a href="docs/readme/demo.mp4">Watch it sharper (MP4)</a>.</sub>
 
 <br><br>
+
+<img src="docs/readme/still-color.jpg" alt="Zeus in the Catppuccin theme on a MacBook with a colourful wallpaper" width="100%">
 
 <img src="docs/readme/lights.png" alt="macOS window buttons: red closes the window, yellow minimises it into the Dock, green goes full screen" width="100%">
 
@@ -107,8 +109,8 @@ Zeus also builds on:
 - the open-source libraries listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
 
 The pictures and the tour above come from the app's demo, made by
-`scripts/readme-shots.sh`; the laptop, wallpaper and Dock are drawn by
-`scripts/readme-art/`, not photographed.
+`scripts/readme-shots.sh` and `scripts/readme-art/`. The MacBooks around them
+are Apple product photographs.
 
 ## Disclaimer
 

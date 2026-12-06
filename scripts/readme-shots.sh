@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Rebuilds the README pictures: demo screenshots, each framed in a MacBook.
 # Needs a release demo build (cargo build --release --features demo), xvfb,
-# Node with Playwright, ffmpeg and NumPy; ZEUS_BIN=target/debug/zeus uses a
+# Node with Playwright and ffmpeg; ZEUS_BIN=target/debug/zeus uses a
 # debug demo build instead.
 #   scripts/readme-shots.sh [out-dir]
 set -euo pipefail
@@ -38,28 +38,34 @@ for entry in "${shots[@]}"; do
   bg=dark; [[ "$page" == *mode-light* ]] && bg=light
   python3 -I scripts/macbook-mockup.py "$raw/$name.png" "$out/$name.png" --bg "$bg"
 done
-# The README's artwork: scripts/readme-art/landing.html, rendered with
-# Playwright (Node) over raw shots and a wallpaper drawn by wallpaper.py,
-# then the demo tour played inside the laptop as demo.gif and demo.mp4.
-art=(
-  "dark|chat,zeus,mode-dark,loaded" "light|chat,zeus,mode-light,loaded"
-  "dracula|chat,dracula,mode-dark,loaded" "catppuccin|chat,catppuccin,mode-dark,loaded"
-  "nord|chat,nord,mode-dark,loaded"
-  "doodles|chat,zeus,mode-light,loaded,doodles-accent,doodle-style-travel,doodle-intensity-200"
-)
-mkdir -p "$raw/art" "$raw/out" "$raw/tour"
-for entry in "${art[@]}"; do
-  xvfb-run -a -s "-screen 0 1600x1000x24" \
-    "$bin" --demo-size 1600x1000 --demo-shot "$raw/art/${entry%%|*}.png" --demo-page "${entry#*|}"
-done
-python3 -I scripts/readme-art/wallpaper.py "$raw/wallpaper.png"
-node scripts/readme-art/render.js "$raw/art" "$raw/wallpaper.png" "$raw/out"
-xvfb-run -a -s "-screen 0 1400x900x24" \
-  "$bin" --demo-tour --demo-size 1280x800 --demo-fps 12 --demo-tour-frames "$raw/tour"
-python3 -I scripts/readme-art/demo-video.py "$raw/tour" "$raw/out" "$out"
-cp "$raw/out/"{hero,lights,themes,features}.png "$out/"
-# The artwork is mostly flat colour; pngquant (if installed) cuts it to a quarter.
-if command -v pngquant >/dev/null; then
-  pngquant --quality 80-95 --speed 1 --force --ext .png "$out"/{hero,lights,themes,features}.png
+# The README's artwork, in the landing page's style. ZEUS_STILLS names a folder
+# with the MacBook photographs stills.py puts Zeus on (dock.png, pro.png,
+# color.png; not kept in this repository). stills.py composes them,
+# landing.html is rendered with Playwright (Node), and the demo tour plays
+# inside the Pro as demo.gif and demo.mp4.
+if [[ -n "${ZEUS_STILLS:-}" ]]; then
+  art=(
+    "dark|chat,zeus,mode-dark,loaded" "light|chat,zeus,mode-light,loaded"
+    "dracula|chat,dracula,mode-dark,loaded" "catppuccin|chat,catppuccin,mode-dark,loaded"
+    "nord|chat,nord,mode-dark,loaded"
+    "doodles|chat,zeus,mode-light,loaded,doodles-accent,doodle-style-travel,doodle-intensity-200"
+  )
+  mkdir -p "$raw/art" "$raw/out" "$raw/tour"
+  for entry in "${art[@]}"; do
+    xvfb-run -a -s "-screen 0 1600x1000x24" \
+      "$bin" --demo-size 1600x1000 --demo-shot "$raw/art/${entry%%|*}.png" --demo-page "${entry#*|}"
+  done
+  python3 -I scripts/readme-art/stills.py "$ZEUS_STILLS" "$raw/art" "$raw/out"
+  node scripts/readme-art/render.js "$raw/art" "$raw/out/still-dock.png" "$raw/out"
+  xvfb-run -a -s "-screen 0 1400x900x24" \
+    "$bin" --demo-tour --demo-size 1280x800 --demo-fps 12 --demo-tour-frames "$raw/tour"
+  python3 -I scripts/readme-art/demo-video.py "$raw/tour" "$raw/out" "$out"
+  cp "$raw/out/"{hero,lights,themes,features}.png "$out/"
+  python3 -I -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2], quality=88, optimize=True)' \
+    "$raw/out/still-color.png" "$out/still-color.jpg"
+  # The flat artwork shrinks well with pngquant (if installed); the photo does not.
+  if command -v pngquant >/dev/null; then
+    pngquant --quality 80-95 --speed 1 --force --ext .png "$out"/{lights,themes,features}.png
+  fi
 fi
 rm -rf "$raw"

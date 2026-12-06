@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Put the demo tour's frames into the README's laptop and make a GIF and MP4.
+"""Put the demo tour's frames into the README's MacBook and make a GIF and MP4.
 
     demo-video.py FRAMES_DIR ART_DIR OUT_DIR
 
 FRAMES_DIR comes from `zeus --demo-tour --demo-tour-frames DIR --demo-fps 12`.
-ART_DIR holds mac.png and mac-window.json from render.js. Needs ffmpeg, and
+ART_DIR holds pro-frame.png and pro-window.json from stills.py. Needs ffmpeg, and
 gifsicle if present. Writes demo.gif (small, for the README) and demo.mp4.
 """
 import json
@@ -16,12 +16,12 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 frames_dir, art_dir, out_dir = (Path(p) for p in sys.argv[1:4])
-mac = Image.open(art_dir / "mac.png").convert("RGBA")
-box = json.loads((art_dir / "mac-window.json").read_text())
+mac = Image.open(art_dir / "pro-frame.png").convert("RGBA")
+box = json.loads((art_dir / "pro-window.json").read_text())
 size = (box["w"], box["h"])
 # round the window's bottom corners like the frame draws them
 mask = Image.new("L", size, 0)
-ImageDraw.Draw(mask).rounded_rectangle((0, -20, size[0] - 1, size[1] - 1), 12, fill=255)
+ImageDraw.Draw(mask).rounded_rectangle((0, -20, size[0] - 1, size[1] - 1), 11, fill=255)
 
 frames = sorted(frames_dir.glob("frame-*.png"))
 with tempfile.TemporaryDirectory() as tmp:
