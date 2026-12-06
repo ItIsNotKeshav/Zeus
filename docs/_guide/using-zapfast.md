@@ -26,7 +26,11 @@ happens on your computer. Pick **English (US)**, **English (UK)** or **Off**
 under **Spell check** in Settings > Chats.
 Paste text with Ctrl+V (Command+V on macOS) or Shift+Insert, as in other
 Linux applications.
-Mentions in a group are written with `@`. Choose **all** to mention
+Mentions in a group are written with `@`. If `@` is awkward on your
+keyboard, **Mention people with** in Settings > Chats adds `/`, `+`, `#` or
+`&` as a second way to open the member list; that key works at the start of
+the message or after a space. Either way the person you pick goes in as
+`@Name`, drawn bold in the composer as the sent message shows it. Choose **all** to mention
 everyone when the group's member list is available: the message shows `@all`,
 highlighted like any other mention.
 Portuguese also accepts `@todos`, and each other language accepts its own

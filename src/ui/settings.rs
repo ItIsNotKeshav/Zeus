@@ -976,6 +976,21 @@ fn sections(app: &App) -> Vec<Section> {
         chats
             .entries
             .push((spelling, Control::Row(Box::new(spelling_picker))));
+        let trigger = Row {
+            title: translated(locale, "Mention people with"),
+            description: translated(
+                locale,
+                "Opens the list of group members to tag. @ always works too.",
+            ),
+            keywords: vec![
+                translated(locale, "Mention"),
+                translated(locale, "Tag"),
+                Text::from("@".to_owned()),
+            ],
+        };
+        chats
+            .entries
+            .push((trigger, Control::Row(Box::new(mention_trigger_picker))));
     }
     chats.separator();
     // Media and history.
@@ -1553,6 +1568,35 @@ fn spelling_picker(ui: &mut egui::Ui, app: &mut App) {
                 let label = crate::i18n::gettext(locale, choice.label());
                 if controls::option(ui, &palette, &label, selected == choice) {
                     app.settings.spelling = Some(choice);
+                    app.actions.push(Action::SettingsChanged);
+                }
+            }
+        },
+    );
+}
+
+/// Settings' Mention people with: the character that opens the group's
+/// member list besides `@`. Bound to `mention_trigger`.
+fn mention_trigger_picker(ui: &mut egui::Ui, app: &mut App) {
+    let palette = app.palette;
+    let locale = app.locale;
+    let label = |trigger: crate::settings::MentionTrigger| match trigger {
+        crate::settings::MentionTrigger::At => crate::i18n::gettext(locale, "@ only").into_owned(),
+        other => crate::i18n::gettext(locale, "@ or {trigger}")
+            .replace("{trigger}", &other.character().to_string()),
+    };
+    let selected = app.settings.mention_trigger;
+    controls::dropdown(
+        ui,
+        &palette,
+        "mention-trigger",
+        &crate::i18n::gettext(locale, "Mention people with"),
+        &label(selected),
+        controls::WIDTH,
+        |ui| {
+            for choice in crate::settings::MentionTrigger::ALL {
+                if controls::option(ui, &palette, &label(choice), selected == choice) {
+                    app.settings.mention_trigger = choice;
                     app.actions.push(Action::SettingsChanged);
                 }
             }

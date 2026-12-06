@@ -1312,6 +1312,27 @@ fn active_mention(text: &str, start: Option<usize>, cursor: usize) -> Option<(us
     (!query.contains(['@', '\n'])).then_some((end, query))
 }
 
+/// How the composer draws a picked mention: bold, in the colour the sent
+/// message gives it.
+fn mention_format(palette: &Palette) -> egui::TextFormat {
+    egui::TextFormat::simple(theme::bold(BODY_SIZE), palette.accent)
+}
+
+/// Where a mention starts when `typed` was just typed before `cursor`.
+///
+/// `@` follows the emoji trigger's rule. Another trigger (`/`, `+`, `#`,
+/// `&`) also turns up in links, sums and tags, so it starts a mention only at
+/// the start of the text or after a space.
+fn mention_trigger_at(text: &str, cursor: usize, typed: char) -> Option<usize> {
+    let at = standalone_trigger(text, cursor, typed)?;
+    (typed == '@'
+        || text[..at]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace))
+    .then_some(at)
+}
+
 /// Active emoji query from its `:` through the current text cursor. Spaces
 /// and punctuation end autocomplete without changing what the user typed.
 fn active_emoji(text: &str, start: Option<usize>, cursor: usize) -> Option<(usize, &str)> {
@@ -1900,14 +1921,23 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
             let id = egui::Id::new("composer-text");
             let has_focus = ui.memory(|memory| memory.has_focus(id));
             let enter_sends = app.settings.enter_sends;
-            let (typed_colon, typed_at) = ui.input(|input| {
+            let trigger = app.settings.mention_trigger;
+            let (typed_colon, typed_mention) = ui.input(|input| {
                 let typed = |needle: &str| {
                     input
                         .events
                         .iter()
                         .any(|event| matches!(event, egui::Event::Text(text) if text == needle))
                 };
-                (has_focus && typed(":"), has_focus && typed("@"))
+                let mention = input.events.iter().find_map(|event| match event {
+                    egui::Event::Text(text) => {
+                        let mut chars = text.chars();
+                        let first = chars.next()?;
+                        (chars.next().is_none() && trigger.starts_mention(first)).then_some(first)
+                    }
+                    _ => None,
+                });
+                (has_focus && typed(":"), mention.filter(|_| has_focus))
             });
             forget_pending_posters(ui.ctx(), app);
             attachment_strip(app, ui, &chat.id, calm);
@@ -1985,8 +2015,17 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                 .map(|wrap| {
                     let format =
                         egui::TextFormat::simple(theme::regular(BODY_SIZE), palette.text);
-                    crate::bidi::layout_editor(ui, &app.composer, &format, wrap, true)
-                        .0
+                    let mark = mention_format(&palette);
+                    crate::bidi::layout_editor_marked(
+                        ui,
+                        &app.composer,
+                        &format,
+                        wrap,
+                        true,
+                        &app.composer_mention_ranges(),
+                        &mark,
+                    )
+                    .0
                         .size()
                         .y
                 })
@@ -2153,15 +2192,30 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                     palette.text,
                                 );
                                 let composer_rtl = crate::bidi::base_rtl(&app.composer);
+                                // Picked mentions show bold, as the sent
+                                // message draws them. The ranges are this
+                                // frame's; a keystroke shifts them a frame
+                                // later, when the buffer is the composer again.
+                                let marked = app.composer_mention_ranges();
+                                let marked_text = app.composer.clone();
+                                let mark = mention_format(&palette);
                                 let mut layouter = |ui: &egui::Ui,
                                                     text: &dyn egui::TextBuffer,
                                                     wrap: f32| {
-                                    let (galley, found) = crate::bidi::layout_editor(
+                                    let marks: &[std::ops::Range<usize>] =
+                                        if text.as_str() == marked_text {
+                                            &marked
+                                        } else {
+                                            &[]
+                                        };
+                                    let (galley, found) = crate::bidi::layout_editor_marked(
                                         ui,
                                         text.as_str(),
                                         &format,
                                         wrap,
                                         true,
+                                        marks,
+                                        &mark,
                                     );
                                     clusters = found;
                                     galley
@@ -2332,12 +2386,14 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                     output.galley_pos,
                                     output.galley.size(),
                                 );
-                                let measured = crate::bidi::layout_editor(
+                                let measured = crate::bidi::layout_editor_marked(
                                     ui,
                                     &app.composer,
                                     &format,
                                     wrap,
                                     true,
+                                    &app.composer_mention_ranges(),
+                                    &mention_format(&palette),
                                 )
                                 .0
                                 .size()
@@ -2472,14 +2528,11 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                         app.emoji_start = Some(at);
                                         app.emoji_selected = 0;
                                         app.mention_start = None;
-                                    } else if typed_at
+                                    } else if let Some(typed) = typed_mention
                                         && chat.is_group()
                                         && !chat.participants.is_empty()
-                                        && let Some(at) = standalone_trigger(
-                                            &app.composer,
-                                            cursor,
-                                            '@',
-                                        )
+                                        && let Some(at) =
+                                            mention_trigger_at(&app.composer, cursor, typed)
                                     {
                                         app.emoji_start = None;
                                         app.mention_start = Some(at);
@@ -15110,6 +15163,25 @@ END:VCARD"
         assert_eq!(standalone_trigger("hello @", 7, '@'), Some(6));
         assert_eq!(standalone_trigger("19:30", 3, ':'), None);
         assert_eq!(standalone_trigger("mail@example.com", 5, '@'), None);
+    }
+
+    #[test]
+    fn another_mention_trigger_starts_only_after_a_space() {
+        assert_eq!(mention_trigger_at("/", 1, '/'), Some(0));
+        assert_eq!(mention_trigger_at("hi /", 4, '/'), Some(3));
+        assert_eq!(mention_trigger_at("hi\n+", 4, '+'), Some(3));
+        assert_eq!(mention_trigger_at("http:/", 6, '/'), None);
+        assert_eq!(mention_trigger_at("(#", 2, '#'), None);
+        assert_eq!(mention_trigger_at("a/", 2, '/'), None);
+        // `@` keeps its own rule: punctuation before it is fine.
+        assert_eq!(mention_trigger_at("(@", 2, '@'), Some(1));
+        assert_eq!(mention_trigger_at("mail@", 5, '@'), None);
+    }
+
+    #[test]
+    fn a_mention_query_runs_from_any_trigger() {
+        assert_eq!(active_mention("hi /ad", Some(3), 6), Some((6, "ad")));
+        assert_eq!(active_mention("hi #Ada L", Some(3), 9), Some((9, "Ada L")));
     }
 
     #[test]

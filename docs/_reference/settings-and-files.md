@@ -197,6 +197,9 @@ rows sits in its own white rounded card.
   region, English (UK) for other English regions such as India or Australia.
   Words added with **Add to dictionary** are saved in the settings file as
   `spelling_words`.
+- **Mention people with**: **@ only**, or `@` plus `/`, `+`, `#` or `&` to
+  open a group's member list. The extra key counts at the start of the
+  message or after a space; the message goes out with a normal mention.
 - **Download files automatically**: attachments up to 64 MiB download as they
   come into view. When off, click one to download it. Visible stickers still
   download automatically. Larger attachments download only when clicked.

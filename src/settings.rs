@@ -188,6 +188,48 @@ impl MotionSpeed {
     }
 }
 
+/// The extra character that opens the mention list in a group's composer.
+/// `@` always works; another choice is for keyboards where `@` takes a
+/// modifier. The picked person is written as `@Name` either way, which is
+/// what WhatsApp needs on the wire.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MentionTrigger {
+    /// Only `@`.
+    #[default]
+    At,
+    Slash,
+    Plus,
+    Hash,
+    Ampersand,
+}
+
+impl MentionTrigger {
+    pub const ALL: [Self; 5] = [
+        Self::At,
+        Self::Slash,
+        Self::Plus,
+        Self::Hash,
+        Self::Ampersand,
+    ];
+
+    /// The character typed to start a mention, besides `@`.
+    pub fn character(self) -> char {
+        match self {
+            Self::At => '@',
+            Self::Slash => '/',
+            Self::Plus => '+',
+            Self::Hash => '#',
+            Self::Ampersand => '&',
+        }
+    }
+
+    /// Whether `typed` starts a mention under this choice.
+    pub fn starts_mention(self, typed: char) -> bool {
+        typed == '@' || typed == self.character()
+    }
+}
+
 /// The doodle pattern drawn over the wallpaper colour. Each is a tile of
 /// Lucide icons (ISC), see `assets/doodles` and `scripts/generate-doodles.py`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -914,6 +956,8 @@ pub struct Settings {
     /// Whether Enter sends. Off, Enter adds a line and Ctrl+Enter (Cmd+Enter
     /// on macOS) sends.
     pub enter_sends: bool,
+    /// The character that opens the mention list besides `@`.
+    pub mention_trigger: MentionTrigger,
     /// How fast the chat's springs and animations run.
     pub motion: MotionSpeed,
     /// The composer's spell check language, or Off. `None` follows the
@@ -1141,6 +1185,7 @@ impl Default for Settings {
             search_pane_width: 380.0,
             info_pane_width: 380.0,
             enter_sends: true,
+            mention_trigger: MentionTrigger::At,
             motion: MotionSpeed::Default,
             spelling: None,
             spelling_words: Vec::new(),
@@ -2384,6 +2429,38 @@ mod tests {
         assert_eq!(stored["setup_done"], serde_json::json!(true));
         let (settings, _) = load_from(r#"{"version":4,"setup_done":false}"#);
         assert!(!settings.setup_done);
+    }
+
+    #[test]
+    fn the_mention_trigger_defaults_to_at_and_round_trips() {
+        let (old, _) = load_from(r#"{"enter_sends":true}"#);
+        assert_eq!(old.mention_trigger, MentionTrigger::At);
+        let chosen = Settings {
+            mention_trigger: MentionTrigger::Slash,
+            ..Settings::default()
+        };
+        let saved = serde_json::to_string(&chosen).unwrap();
+        assert!(saved.contains(r#""mention_trigger":"slash""#), "{saved}");
+        let read: Settings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(read.mention_trigger, MentionTrigger::Slash);
+    }
+
+    #[test]
+    fn every_trigger_also_accepts_at() {
+        for trigger in MentionTrigger::ALL {
+            assert!(trigger.starts_mention('@'));
+            assert!(trigger.starts_mention(trigger.character()));
+            assert!(
+                !trigger.starts_mention('a'),
+                "letters never start a mention"
+            );
+            assert!(
+                !trigger.starts_mention(':'),
+                "colon stays the emoji trigger"
+            );
+        }
+        assert!(!MentionTrigger::At.starts_mention('/'));
+        assert!(MentionTrigger::Slash.starts_mention('/'));
     }
 
     #[test]

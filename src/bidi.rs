@@ -37,7 +37,23 @@ pub fn layout_editor(
     wrap: f32,
     multiline: bool,
 ) -> (Arc<Galley>, Vec<(usize, usize, String)>) {
+    layout_editor_marked(ui, text, format, wrap, multiline, &[], format)
+}
+
+/// [`layout_editor`] with the byte ranges in `marked` drawn in `mark`'s font
+/// and colour, as the composer draws picked mentions. Emoji keep their
+/// transparent placeholder colour, since their picture is painted over.
+pub fn layout_editor_marked(
+    ui: &egui::Ui,
+    text: &str,
+    format: &TextFormat,
+    wrap: f32,
+    multiline: bool,
+    marked: &[Range<usize>],
+    mark: &TextFormat,
+) -> (Arc<Galley>, Vec<(usize, usize, String)>) {
     let (mut job, clusters) = crate::emoji::editor_job(text, format);
+    mark_sections(&mut job, marked, mark);
     job.wrap.max_width = wrap;
     job.break_on_newline = multiline;
     job.keep_trailing_whitespace = true;
@@ -50,6 +66,44 @@ pub fn layout_editor(
     let mut galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     reorder_rtl_runs(Arc::make_mut(&mut galley));
     (galley, clusters)
+}
+
+/// Splits `job`'s sections at the edges of `marked` and gives the marked
+/// parts `mark`'s font and, where the glyphs show, its colour.
+fn mark_sections(job: &mut egui::text::LayoutJob, marked: &[Range<usize>], mark: &TextFormat) {
+    if marked.is_empty() {
+        return;
+    }
+    let inside = |at: usize| marked.iter().any(|range| range.contains(&at));
+    let mut sections = Vec::with_capacity(job.sections.len() + marked.len() * 2);
+    for section in job.sections.drain(..) {
+        let range = section.byte_range.start.0..section.byte_range.end.0;
+        let mut cuts: Vec<usize> = marked
+            .iter()
+            .flat_map(|marked| [marked.start, marked.end])
+            .filter(|&cut| range.start < cut && cut < range.end && job.text.is_char_boundary(cut))
+            .collect();
+        cuts.sort_unstable();
+        cuts.dedup();
+        let mut start = range.start;
+        for end in cuts.into_iter().chain(std::iter::once(range.end)) {
+            let mut piece = section.clone();
+            piece.byte_range =
+                egui::epaint::text::ByteIndex(start)..egui::epaint::text::ByteIndex(end);
+            if inside(start) {
+                piece.format.font_id = mark.font_id.clone();
+                if piece.format.color != egui::Color32::TRANSPARENT {
+                    piece.format.color = mark.color;
+                }
+            }
+            if start > range.start {
+                piece.leading_space = 0.0;
+            }
+            sections.push(piece);
+            start = end;
+        }
+    }
+    job.sections = sections;
 }
 
 /// Single-line field galley. Emoji stay visible; the logical buffer is unchanged.
@@ -825,6 +879,40 @@ mod tests {
     use egui::text::{FontData, FontDefinitions, FontFamily, LayoutJob};
     use egui::{Color32, FontId, Pos2, vec2};
     use std::path::PathBuf;
+
+    #[test]
+    fn marked_ranges_take_the_mark_and_emoji_stay_hidden() {
+        let plain = TextFormat::simple(FontId::proportional(14.0), Color32::WHITE);
+        let mark = TextFormat::simple(FontId::monospace(14.0), Color32::RED);
+        let hidden = TextFormat::simple(FontId::proportional(14.0), Color32::TRANSPARENT);
+        let mut job = LayoutJob::default();
+        job.append("hi @Ada ", 0.0, plain.clone());
+        job.append("😀", 0.0, hidden);
+        job.append(" ok", 0.0, plain);
+        let emoji = 8..8 + "😀".len();
+        mark_sections(&mut job, &[3..7, emoji.clone()], &mark);
+        let parts: Vec<(&str, bool, Color32)> = job
+            .sections
+            .iter()
+            .map(|section| {
+                (
+                    &job.text[section.byte_range.start.0..section.byte_range.end.0],
+                    section.format.font_id == mark.font_id,
+                    section.format.color,
+                )
+            })
+            .collect();
+        assert_eq!(
+            parts,
+            vec![
+                ("hi ", false, Color32::WHITE),
+                ("@Ada", true, Color32::RED),
+                (" ", false, Color32::WHITE),
+                ("😀", true, Color32::TRANSPARENT),
+                (" ok", false, Color32::WHITE),
+            ]
+        );
+    }
 
     fn assert_visual(text: &str) {
         let galley = layout_fixed(text);

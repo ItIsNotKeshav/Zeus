@@ -97,7 +97,9 @@ and its attachment and poll menu, or `--demo-page location` for the location
 dialog with a spot pasted in. `typing`, `mention`, and
 `emoji-complete` preview the multiline field and inline suggestions.
 `mention-everyone` shows the group's synthetic `@all` message with the
-everyone suggestion at the top of the composer list.
+everyone suggestion at the top of the composer list. `mention-slash` opens
+the member list from `/`, chosen in Settings' Mention people with, and
+`mention-picked` shows a picked person drawn bold in the composer.
 Use `--demo-page chat-menu` to preview the compact chat context menu,
 `--demo-page chat-header-menu` for the menu at the top of an open chat, and
 `--demo-page chat,voice,voice-menu` for a voice message's menu with its speeds.
