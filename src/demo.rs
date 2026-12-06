@@ -2285,6 +2285,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.demo_carry = Some(part["carry=".len()..].to_owned());
             }
             "chat-header-menu" => app.open_header_menu = app.open_chat.clone(),
+            // The chat list's title menu (Chats, Starred, Archived) open.
+            "title-menu" => app.demo_popup = Some("title-menu"),
+            // Appearance's accent colour picker open over Settings.
+            "accent-picker" => app.demo_popup = Some("accent-picker"),
             "interactive-actions" => interactive_actions_sample(app),
             "interactive-list" => interactive_list_sample(app),
             "interactive-list-dialog" => {
