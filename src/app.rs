@@ -683,6 +683,9 @@ pub struct App {
     pub reply_to: Option<crate::model::ReplyTarget>,
     /// Outgoing message being edited.
     pub editing: Option<String>,
+    /// The draft the composer held when an edit took its place, put back
+    /// when the edit is sent or ends any other way ([`App::end_edit`]).
+    edit_stash: Option<EditStash>,
     composing: bool,
     last_keystroke: Option<Instant>,
     /// The search pane beside the open chat: its query, day filter and the
@@ -1228,6 +1231,15 @@ pub(crate) struct AttachmentDraft {
     quoting: Option<crate::model::ReplyTarget>,
 }
 
+/// What the composer held when an edit of a sent message took its place:
+/// the text, its mentions, and the attachments with the reply they carry.
+#[derive(Default)]
+struct EditStash {
+    text: String,
+    mentions: Vec<ComposerMention>,
+    attachments: AttachmentDraft,
+}
+
 /// Localizes known number-lookup failures while preserving unknown failure details.
 fn contact_failure_message(locale: crate::i18n::Locale, error: &str) -> String {
     match error {
@@ -1332,6 +1344,10 @@ impl App {
             for draft in account.attachment_drafts.values() {
                 live.extend(draft.pending.iter().map(|staged| staged.id));
             }
+        }
+        // Attachments set aside while an edit holds the composer come back.
+        if let Some(stash) = &self.edit_stash {
+            live.extend(stash.attachments.pending.iter().map(|staged| staged.id));
         }
         self.picture_origins.retain(|id, _| live.contains(id));
         self.picture_applying.retain(|id, _| live.contains(id));
@@ -1732,6 +1748,7 @@ impl App {
             mention_selected: 0,
             reply_to: None,
             editing: None,
+            edit_stash: None,
             unsent_voice: None,
             composing: false,
             last_keystroke: None,
@@ -2039,13 +2056,15 @@ impl App {
     /// Parks the current account's text, mentions and attachments before switching accounts.
     fn park_composer(&mut self) {
         if let Some(previous) = self.open_chat.clone() {
+            // An unfinished edit is dropped; the draft it set aside is kept.
+            self.end_edit();
             self.save_attachment_draft(&previous);
             let draft = std::mem::take(&mut self.composer);
             if self.is_untouched_prefill(&previous, &draft) {
                 // A link's text is not the reader's, so the draft they wrote
                 // stays exactly as it was.
                 self.composer_mentions.clear();
-            } else if self.editing.take().is_some() || draft.trim().is_empty() {
+            } else if draft.trim().is_empty() {
                 self.drafts.remove(&previous);
                 self.draft_mentions.remove(&previous);
                 self.composer_mentions.clear();
@@ -2949,6 +2968,7 @@ impl App {
         if self.open_chat.as_deref() == Some(id) {
             self.stop_composing(id);
             self.set_open_chat(None);
+            self.end_edit();
             self.composer.clear();
             self.composer_mentions.clear();
             self.pending.clear();
@@ -4603,8 +4623,8 @@ impl App {
                     conversation.messages.retain(|message| message.id != id);
                 }
                 if live && self.editing.as_deref() == Some(id.as_str()) {
-                    self.editing = None;
-                    self.composer.clear();
+                    // The draft the edit set aside comes back.
+                    self.end_edit();
                 }
                 self.forget_viewer_item(&chat, &id);
                 // A photo that left the chat leaves the album on screen.
@@ -5548,10 +5568,22 @@ impl App {
                 (false, false, false)
             };
         if open && live {
+            // A reply that an edit set aside goes too if its message did.
+            let stashed_reply_gone =
+                self.edit_stash
+                    .as_ref()
+                    .and_then(|stash| stash.attachments.quoting.as_ref())
+                    .is_some_and(|reply| {
+                        reply.source_chat(id) == id
+                            && self.conversations.get(id).is_none_or(|conversation| {
+                                conversation.message(&reply.id).is_none()
+                            })
+                    });
+            if stashed_reply_gone && let Some(stash) = self.edit_stash.as_mut() {
+                stash.attachments.quoting = None;
+            }
             if editing_gone {
-                self.editing = None;
-                self.composer.clear();
-                self.composer_mentions.clear();
+                self.end_edit();
             }
             if reply_gone {
                 self.reply_to = None;
@@ -6552,6 +6584,8 @@ impl App {
             self.composer_tools_open = false;
             self.emoji_jump = None;
             self.jump_highlight = None;
+            // An unfinished edit is dropped; the draft it set aside is kept.
+            self.end_edit();
             if let Some(previous) = self.open_chat.take() {
                 self.account_mut().note_left(&previous);
                 self.save_attachment_draft(&previous);
@@ -6561,8 +6595,7 @@ impl App {
                 // is theirs, and is kept as any other text is.
                 let untouched_prefill = self.is_untouched_prefill(&previous, &draft);
                 self.prefilled = None;
-                // Discard an unfinished edit instead of keeping it as a draft.
-                if self.editing.take().is_some() || draft.trim().is_empty() {
+                if draft.trim().is_empty() {
                     self.drafts.remove(&previous);
                     self.draft_mentions.remove(&previous);
                     self.composer_mentions.clear();
@@ -6935,7 +6968,7 @@ impl App {
         self.emoji_start = None;
         self.mention_start = None;
         self.stop_composing(&chat);
-        if let Some(id) = self.editing.take() {
+        if let Some(id) = self.end_edit() {
             if let Some(message) = self
                 .conversations
                 .get_mut(&chat)
@@ -8188,6 +8221,8 @@ impl App {
                 // A narrow window's Back from a picked call returns to the
                 // call history.
                 self.picked_call = None;
+                // An unfinished edit is dropped; the draft it set aside is kept.
+                self.end_edit();
                 if let Some(chat) = self.open_chat.take() {
                     self.account_mut().note_left(&chat);
                     self.invalidate_composer_undo();
@@ -8197,7 +8232,7 @@ impl App {
                     if self.is_untouched_prefill(&chat, &draft) {
                         // A link's text is not the reader's; theirs stays.
                         self.composer_mentions.clear();
-                    } else if self.editing.take().is_none() && !draft.trim().is_empty() {
+                    } else if !draft.trim().is_empty() {
                         self.drafts.insert(chat.clone(), draft);
                         let mentions = std::mem::take(&mut self.composer_mentions);
                         self.draft_mentions.insert(chat.clone(), mentions);
@@ -8221,8 +8256,10 @@ impl App {
                 text,
                 quoting,
             } => {
-                self.send_text(chat, text, quoting);
+                // An edit puts back the reply its draft had, so the reply is
+                // let go of first.
                 self.reply_to = None;
+                self.send_text(chat, text, quoting);
             }
             Action::SendLocation {
                 chat,
@@ -8690,13 +8727,10 @@ impl App {
             }
             Action::Reply(id) => {
                 // Replying while editing starts a new message: the edited
-                // text must not go out as the reply.
-                if self.editing.take().is_some() {
-                    self.composer.clear();
-                    self.composer_mentions.clear();
-                    self.emoji_start = None;
-                    self.mention_start = None;
-                    self.set_composer_cursor(ctx, 0);
+                // text must not go out as the reply, and the draft it set
+                // aside comes back to carry it.
+                if self.end_edit().is_some() {
+                    self.set_composer_cursor(ctx, self.composer.chars().count());
                 }
                 self.reply_to = Some(id.clone().into());
                 self.focus_composer = true;
@@ -9035,6 +9069,20 @@ impl App {
                             }
                         });
                 if let Some(text) = text {
+                    // The draft is set aside while the edit holds the
+                    // composer. Editing another message instead keeps the
+                    // draft already set aside.
+                    if self.editing.is_none() {
+                        self.edit_stash = Some(EditStash {
+                            text: std::mem::take(&mut self.composer),
+                            mentions: std::mem::take(&mut self.composer_mentions),
+                            attachments: AttachmentDraft {
+                                pending: std::mem::take(&mut self.pending),
+                                view_once: std::mem::take(&mut self.pending_view_once),
+                                quoting: self.reply_to.take(),
+                            },
+                        });
+                    }
                     self.editing = Some(id);
                     self.composer_tools_open = false;
                     self.reply_to = None;
@@ -9064,12 +9112,8 @@ impl App {
                 });
             }
             Action::CancelEdit => {
-                if self.editing.take().is_some() {
-                    self.composer.clear();
-                    self.composer_mentions.clear();
-                    self.emoji_start = None;
-                    self.mention_start = None;
-                    self.set_composer_cursor(ctx, 0);
+                if self.end_edit().is_some() {
+                    self.set_composer_cursor(ctx, self.composer.chars().count());
                 }
             }
             Action::DeleteForEveryone { chat, id } => {
@@ -12525,6 +12569,26 @@ impl App {
             }
             ctx.data_mut(|data| data.insert_temp(owner_id, owner));
         }
+    }
+
+    /// Ends the edit the composer holds, if any, and puts back the draft it
+    /// set aside: its text, mentions, attachments and reply. Returns the id
+    /// of the message that was being edited.
+    fn end_edit(&mut self) -> Option<String> {
+        let id = self.editing.take()?;
+        let stash = self.edit_stash.take().unwrap_or_default();
+        self.composer = stash.text;
+        self.composer_mentions = stash.mentions;
+        // Anything attached while editing stays, after what was set aside.
+        let mut pending = stash.attachments.pending;
+        pending.append(&mut self.pending);
+        self.pending = pending;
+        self.pending_view_once |= stash.attachments.view_once;
+        self.reply_to = stash.attachments.quoting;
+        self.emoji_start = None;
+        self.mention_start = None;
+        self.composer_caret_end = !self.composer.is_empty();
+        Some(id)
     }
 
     fn set_composer_cursor(&self, ctx: &egui::Context, at: usize) {
@@ -22701,6 +22765,186 @@ mod tests {
         );
         assert_eq!(app.reply_to.as_deref(), Some("original"));
         assert!(app.focus_composer);
+    }
+
+    /// An app with one chat open, holding a sent message of ours that can
+    /// still be edited and an older message to reply to, and a draft in the
+    /// composer that quotes it.
+    fn app_with_a_draft_and_an_editable_message() -> (
+        App,
+        tokio::sync::mpsc::UnboundedReceiver<Command>,
+        egui::Context,
+    ) {
+        let mut app = app();
+        let (backend, commands) = Backend::recording();
+        app.backend = backend;
+        let chat = "draft@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Draft".into()));
+        let mut sent = message(chat, "sent", crate::util::now());
+        sent.from_me = true;
+        sent.content = Content::text("Sent with a typo");
+        let quoted = message(chat, "quoted", crate::util::now() - 60);
+        app.conversations.insert(
+            chat.into(),
+            Conversation {
+                messages: vec![quoted, sent],
+                requested: true,
+                ..Default::default()
+            },
+        );
+        app.open_chat = Some(chat.into());
+        app.composer = "Half-written draft".into();
+        app.reply_to = Some("quoted".into());
+        app.stage(Pending::File(PathBuf::from("draft-attachment.pdf")));
+        (app, commands, egui::Context::default())
+    }
+
+    fn staged_paths(app: &App) -> Vec<PathBuf> {
+        app.pending
+            .iter()
+            .filter_map(|staged| match &staged.item {
+                Pending::File(path) => Some(path.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn sending_an_edit_brings_the_draft_back() {
+        let (mut app, mut commands, ctx) = app_with_a_draft_and_an_editable_message();
+        app.apply(Action::Edit("sent".into()), &ctx);
+        assert_eq!(app.composer, "Sent with a typo");
+        assert_eq!(app.reply_to, None, "the edit quotes nothing");
+        assert!(app.pending.is_empty(), "the edit goes out as text alone");
+
+        // Send takes the text out of the field, as the composer does.
+        let text = std::mem::take(&mut app.composer).replace("typo", "fix");
+        app.apply(
+            Action::SendText {
+                chat: "draft@s.whatsapp.net".into(),
+                text,
+                quoting: None,
+            },
+            &ctx,
+        );
+
+        assert_eq!(app.editing, None);
+        assert_eq!(app.composer, "Half-written draft");
+        assert_eq!(app.reply_to.as_deref(), Some("quoted"));
+        assert_eq!(staged_paths(&app), [PathBuf::from("draft-attachment.pdf")]);
+        let sent: Vec<_> = std::iter::from_fn(|| commands.try_recv().ok()).collect();
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::EditText { id, text, .. } if id == "sent" && text == "Sent with a fix"
+            )),
+            "the edit is sent: {sent:?}"
+        );
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, Command::SendText { .. })),
+            "the draft is not sent with it"
+        );
+    }
+
+    #[test]
+    fn cancelling_an_edit_brings_the_draft_back() {
+        let (mut app, _commands, ctx) = app_with_a_draft_and_an_editable_message();
+        app.apply(Action::Edit("sent".into()), &ctx);
+        app.apply(Action::CancelEdit, &ctx);
+        assert_eq!(app.editing, None);
+        assert_eq!(app.composer, "Half-written draft");
+        assert_eq!(app.reply_to.as_deref(), Some("quoted"));
+        assert_eq!(staged_paths(&app), [PathBuf::from("draft-attachment.pdf")]);
+    }
+
+    #[test]
+    fn editing_another_message_keeps_the_draft_set_aside_first() {
+        let (mut app, _commands, ctx) = app_with_a_draft_and_an_editable_message();
+        let chat = "draft@s.whatsapp.net";
+        let mut second = message(chat, "second", crate::util::now());
+        second.from_me = true;
+        second.content = Content::text("Another sent message");
+        app.conversations
+            .get_mut(chat)
+            .unwrap()
+            .messages
+            .push(second);
+        app.apply(Action::Edit("sent".into()), &ctx);
+        app.apply(Action::Edit("second".into()), &ctx);
+        assert_eq!(app.composer, "Another sent message");
+        app.apply(Action::CancelEdit, &ctx);
+        assert_eq!(app.composer, "Half-written draft");
+        assert_eq!(app.reply_to.as_deref(), Some("quoted"));
+    }
+
+    #[test]
+    fn replying_while_editing_brings_the_draft_back_for_the_reply() {
+        let (mut app, _commands, ctx) = app_with_a_draft_and_an_editable_message();
+        app.apply(Action::Edit("sent".into()), &ctx);
+        app.apply(Action::Reply("sent".into()), &ctx);
+        assert_eq!(app.editing, None);
+        assert_eq!(app.composer, "Half-written draft");
+        assert_eq!(app.reply_to.as_deref(), Some("sent"), "the new reply wins");
+        assert_eq!(staged_paths(&app), [PathBuf::from("draft-attachment.pdf")]);
+    }
+
+    #[test]
+    fn leaving_a_chat_while_editing_keeps_its_draft() {
+        let (mut app, _commands, ctx) = app_with_a_draft_and_an_editable_message();
+        let chat = "draft@s.whatsapp.net";
+        let other = "other@s.whatsapp.net";
+        app.chats.push(Chat::new(other.into(), "Other".into()));
+        app.apply(Action::Edit("sent".into()), &ctx);
+        app.open_chat(other.into());
+        assert_eq!(app.editing, None);
+        assert!(app.composer.is_empty(), "the other chat has no draft");
+        app.open_chat(chat.into());
+        assert_eq!(app.composer, "Half-written draft");
+        assert_eq!(staged_paths(&app), [PathBuf::from("draft-attachment.pdf")]);
+
+        app.apply(Action::Edit("sent".into()), &ctx);
+        app.apply(Action::CloseChat, &ctx);
+        assert_eq!(app.editing, None);
+        assert_eq!(
+            app.drafts.get(chat).map(String::as_str),
+            Some("Half-written draft")
+        );
+    }
+
+    #[test]
+    fn deleting_the_message_being_edited_brings_the_draft_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, events) =
+            App::headless(AppDirs::under(directory.path()), Settings::default());
+        let ctx = egui::Context::default();
+        let chat = "draft@s.whatsapp.net";
+        app.chats.push(Chat::new(chat.into(), "Draft".into()));
+        let mut sent = message(chat, "sent", crate::util::now());
+        sent.from_me = true;
+        sent.content = Content::text("Sent with a typo");
+        app.conversations
+            .entry(chat.into())
+            .or_default()
+            .merge(vec![sent], false);
+        app.open_chat = Some(chat.into());
+        app.composer = "Half-written draft".into();
+        app.apply(Action::Edit("sent".into()), &ctx);
+
+        events
+            .send(Event::ChatCleared {
+                chat: chat.into(),
+                through: crate::util::now() + 1,
+            })
+            .unwrap();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            app.background_frame(ui.ctx())
+        });
+        output.textures_delta.clear();
+
+        assert_eq!(app.editing, None);
+        assert_eq!(app.composer, "Half-written draft");
     }
 
     /// Private quotes keep their source identity through chat switches and send refusals.
