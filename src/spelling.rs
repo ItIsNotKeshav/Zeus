@@ -44,7 +44,7 @@ impl Spelling {
             return Self::EnglishUs;
         }
         fastframe_i18n::detect(|tag| {
-            (tag.language == "en").then(|| match tag.region.as_deref() {
+            (tag.language == "en").then_some(match tag.region.as_deref() {
                 None | Some("us" | "ph" | "pr" | "um" | "vi" | "as" | "gu") => Self::EnglishUs,
                 Some(_) => Self::EnglishUk,
             })
@@ -347,8 +347,8 @@ fn distance(a: &str, b: &str) -> usize {
     for (i, row) in rows.iter_mut().enumerate() {
         row[0] = i;
     }
-    for j in 0..=b.len() {
-        rows[0][j] = j;
+    for (j, cell) in rows[0].iter_mut().enumerate() {
+        *cell = j;
     }
     for i in 1..=a.len() {
         for j in 1..=b.len() {
