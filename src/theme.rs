@@ -334,6 +334,9 @@ impl Palette {
     /// with it (a deep shade in a dark palette, a pale one in a light one)
     /// only as far as their text stays readable.
     pub fn with_accent(mut self, [r, g, b]: [u8; 3]) -> Self {
+        if [r, g, b] == INK_ACCENT {
+            return self.with_ink_accent();
+        }
         let raw = Color32::from_rgb(r, g, b);
         let accent = if self.dark {
             raw
@@ -372,6 +375,43 @@ impl Palette {
         self.link = readable_on(self.chat, link, self.text, 4.5);
         self.read = self.link;
         self
+    }
+
+    /// This palette in ink black, [`crate::chat_themes::Accent::Black`]:
+    /// your own bubbles black. A light palette draws its buttons, links and
+    /// ticks black too, with white text on the bubbles
+    /// ([`Palette::own_bubble_inverted`]). A dark one keeps its buttons
+    /// near-white, as black would vanish on it, and its own bubbles go
+    /// black under its light text.
+    fn with_ink_accent(mut self) -> Self {
+        if self.dark {
+            self.accent = Color32::from_rgb(0xf4, 0xf4, 0xf4);
+            self.accent_fill = self.accent;
+            self.accent_hover = Color32::WHITE;
+            self.on_accent = Color32::from_rgb(0x12, 0x12, 0x12);
+            self.bubble_out = Color32::BLACK;
+            self.link = readable_on(
+                self.chat,
+                Color32::from_rgb(0xd6, 0xd6, 0xd6),
+                self.text,
+                4.5,
+            );
+        } else {
+            self.accent = Color32::from_rgb(0x0a, 0x0a, 0x0a);
+            self.accent_fill = self.accent;
+            self.accent_hover = Color32::from_rgb(0x36, 0x36, 0x36);
+            self.on_accent = Color32::WHITE;
+            self.bubble_out = Color32::from_rgb(0x16, 0x16, 0x16);
+            self.link = readable_on(self.chat, self.accent, self.text, 4.5);
+        }
+        self.read = self.link;
+        self
+    }
+
+    /// Whether your own bubbles are dark on a light palette, so what sits
+    /// on them is drawn white: the Black accent's ink bubbles.
+    pub fn own_bubble_inverted(&self) -> bool {
+        !self.dark && contrast(self.text, self.bubble_out) < 3.0
     }
 
     /// Nothing OS inspired paper-white palette with translucent panels.
@@ -649,8 +689,10 @@ impl Palette {
         // Buttons and icons inside a bubble tint it with the accent, which in
         // Messages is the bubble's own blue: draw them white on your own.
         let own_messages = own && self.bubbles == BubbleStyle::Messages;
-        // Light Messages draws your own bubble saturated, with white on it.
-        if own_messages && !self.dark {
+        // Light Messages draws your own bubble saturated, with white on it,
+        // and so does the Black accent its ink bubbles.
+        let ink = own && self.own_bubble_inverted();
+        if (own_messages && !self.dark) || ink {
             let soft = Color32::WHITE.lerp_to_gamma(fill, 0.2);
             return Self {
                 text: Color32::WHITE,
@@ -661,7 +703,11 @@ impl Palette {
                 // Cards inside the bubble wash it with the window colour,
                 // and buttons tint it with the accent: darker blue and white
                 // keep both visible under white text.
-                window: fill.lerp_to_gamma(Color32::BLACK, 0.55),
+                window: if ink {
+                    fill.lerp_to_gamma(Color32::WHITE, 0.14)
+                } else {
+                    fill.lerp_to_gamma(Color32::BLACK, 0.55)
+                },
                 accent: Color32::WHITE,
                 accent_fill: Color32::WHITE,
                 accent_hover: Color32::WHITE,
@@ -1735,6 +1781,11 @@ pub fn apply_text_rendering_change(ctx: &egui::Context) -> bool {
     changed
 }
 
+/// The RGB of [`crate::chat_themes::Accent::Black`]: pure black, which no
+/// place on the colour wheel gives, so [`Palette::with_accent`] knows to
+/// draw it as ink.
+pub const INK_ACCENT: [u8; 3] = [0, 0, 0];
+
 fastframe_icons::icons! {
     /// Every icon the interface draws. Icons Spotifast ships too come from
     /// fastframe-icons (`lucide`); the rest are ZapFast's own files.
@@ -1788,6 +1839,7 @@ fastframe_icons::icons! {
         LockOpen => "lock-open",
         LogOut => lucide "log-out",
         MapPin => "map-pin",
+        Megaphone => "megaphone",
         Maximize => lucide "maximize-2",
         MessageCircle => "message-circle",
         Mic => lucide "mic",
@@ -3039,6 +3091,7 @@ mod tests {
             let own = crate::chat_themes::CustomAccent {
                 hue: 20.0,
                 strength: 0.7,
+                gray: None,
             };
             let wheeled = crate::chat_themes::ChatTheme::WhatsApp.palette_with(
                 dark,

@@ -210,7 +210,9 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
     let escape = (!menu_open || app.reaction_target.is_some())
         && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
     if escape {
-        if app.show_update {
+        if app.page == Page::Settings && super::settings::close_accent_picker(ctx) {
+            // The accent picker closes first, leaving Settings behind it.
+        } else if app.show_update {
             actions.push(Action::CloseUpdate);
         } else if app.dialog.is_some() {
             actions.push(Action::CloseDialog);

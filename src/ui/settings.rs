@@ -20,6 +20,7 @@ use super::widgets;
 
 mod account_card;
 mod appearance;
+pub(crate) use appearance::close_accent_picker;
 mod camera;
 
 /// The settings search field, which Ctrl+F focuses on this page.
@@ -717,8 +718,9 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         // The traffic lights have a row above; the title
-                        // starts on the chat list's title line.
-                        ui.add_space(super::chats::ROW_LEAD - widgets::ROW_CARD_X);
+                        // starts where the chat list's does, past its menu
+                        // button's inset, so the two columns' titles match.
+                        ui.add_space(super::chats::title_text_lead(ui));
                         theme::text(
                             ui,
                             crate::i18n::gettext(app.locale, "Settings"),
@@ -727,7 +729,7 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                         );
                     },
                 );
-                ui.add_space(crate::theme::SPACE_S);
+                ui.add_space(super::chats::header_search_gap(ui.ctx()));
                 search(app, ui);
             });
         let titles: Vec<Text> = sections(app)
@@ -2146,6 +2148,14 @@ pub(super) fn accent_swatches(ui: &mut egui::Ui, app: &mut App, enabled: bool) {
                     );
                 }
                 ui.painter().circle_filled(center, SWATCH / 2.0, color);
+                if accent == Accent::Black && palette.dark {
+                    // Black would vanish into a dark window: a faint edge.
+                    ui.painter().circle_stroke(
+                        center,
+                        SWATCH / 2.0,
+                        Stroke::new(1.0, palette.text.gamma_multiply(0.22)),
+                    );
+                }
                 if accent == Accent::Theme {
                     // The theme's own: its accent ringed round its canvas.
                     let own = chat_theme.palette(palette.dark, Accent::Theme);

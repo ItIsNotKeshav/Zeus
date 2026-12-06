@@ -407,6 +407,16 @@ pub(super) fn bubble_row(
     // the left in a group, where they keep the avatars' room clear so they
     // line up with everyone else's.
     let right = view.on_right(message);
+    // The row under the bubble sits on the chat, not on the bubble: under
+    // the Black accent's ink bubbles their white greys would vanish there.
+    let under = View {
+        palette: if own && view.palette.own_bubble_inverted() {
+            view.palette
+        } else {
+            view.palette.on_bubble(own)
+        },
+        ..*view
+    };
     // Greys that read on the panel can vanish on the bubble; use its own.
     let view = &View {
         palette: view.palette.on_bubble(own),
@@ -661,7 +671,7 @@ pub(super) fn bubble_row(
         if progress > 0.0 {
             reference_timestamp(
                 ui,
-                view,
+                &under,
                 display_message,
                 id.with("metadata-row"),
                 progress,

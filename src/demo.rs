@@ -3498,6 +3498,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.settings.doodle_custom = Some(crate::chat_themes::CustomAccent {
                     hue: 120.0,
                     strength: 0.85,
+                    gray: None,
                 });
             }
             // The doodles' strength as a percentage, such as doodle-intensity-200.
@@ -17083,7 +17084,7 @@ mod tests {
                 .is_none(),
             "no rail beside the full list"
         );
-        let chips: Vec<_> = crate::model::ChatFilter::EVERY
+        let chips: Vec<_> = crate::model::ChatFilter::CHIPS
             .into_iter()
             .map(|filter| {
                 ctx.data(|data| {
@@ -18417,7 +18418,6 @@ mod tests {
                 Stop::Private,
                 Stop::Favorites,
                 Stop::Groups,
-                Stop::Channels,
             ];
             assert_eq!(
                 crate::ui::focus::stops(&ctx)
@@ -18469,7 +18469,7 @@ mod tests {
             assert!(ctx.read_response(row).unwrap().sense.is_focusable());
             for (modifiers, expected_stop) in [
                 (egui::Modifiers::NONE, Stop::Composer),
-                (egui::Modifiers::SHIFT, Stop::Channels),
+                (egui::Modifiers::SHIFT, Stop::Groups),
             ] {
                 ctx.memory_mut(|memory| memory.request_focus(row));
                 frame_sized(&mut app, &ctx, 780.0, vec![key(egui::Key::Tab, modifiers)]);
