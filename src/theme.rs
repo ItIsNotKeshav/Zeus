@@ -335,11 +335,19 @@ impl Palette {
     /// only as far as their text stays readable.
     pub fn with_accent(mut self, [r, g, b]: [u8; 3]) -> Self {
         if [r, g, b] == INK_ACCENT {
-            return self.with_ink_accent();
+            return self.with_ink_accent().ensure_contrast(false);
         }
         let raw = Color32::from_rgb(r, g, b);
+        // A grey, from Gray or the picker's row of greys, has no hue to
+        // carry it, so it is held to the contrast text needs.
+        let neutral = r.max(g).max(b) - r.min(g).min(b) <= 8;
         let accent = if self.dark {
-            raw
+            // A deep grey vanishes as text or a switch on a dark panel.
+            readable_on(self.panel, raw, Color32::WHITE, 3.0)
+        } else if neutral {
+            // White labels on a grey button, as on the Light theme's black
+            // ones: the grey deepens until they read (4.5:1).
+            readable_on(Color32::WHITE, raw, Color32::BLACK, 4.5)
         } else {
             // A bright accent vanishes as text or a switch on white.
             readable_on(self.panel, raw, Color32::BLACK, 3.0)
@@ -351,11 +359,20 @@ impl Palette {
         } else {
             accent.lerp_to_gamma(Color32::BLACK, 0.15)
         };
-        // Dark text on a light accent (yellow), white on the rest.
+        // Dark text on a light accent (yellow), white on the rest. On a grey
+        // whichever reads better: a mid grey takes dark text, not white at
+        // barely 3:1.
         let [r, g, b, _] = accent.to_array();
         let luma = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
-        self.on_accent = if luma > 150.0 {
-            Color32::from_rgb(0x12, 0x12, 0x12)
+        let ink = Color32::from_rgb(0x12, 0x12, 0x12);
+        self.on_accent = if neutral {
+            if contrast(Color32::WHITE, accent) >= contrast(ink, accent) {
+                Color32::WHITE
+            } else {
+                ink
+            }
+        } else if luma > 150.0 {
+            ink
         } else {
             Color32::WHITE
         };
@@ -374,7 +391,7 @@ impl Palette {
         };
         self.link = readable_on(self.chat, link, self.text, 4.5);
         self.read = self.link;
-        self
+        self.ensure_contrast(false)
     }
 
     /// This palette in ink black, [`crate::chat_themes::Accent::Black`]:
@@ -412,6 +429,86 @@ impl Palette {
     /// on them is drawn white: the Black accent's ink bubbles.
     pub fn own_bubble_inverted(&self) -> bool {
         !self.dark && contrast(self.text, self.bubble_out) < 3.0
+    }
+
+    /// Whether this is the Messages look in Apple's own iMessage blue, kept
+    /// exactly as a Mac draws it (see `own_messages_bubbles_follow_apple`).
+    fn apple_blue(&self) -> bool {
+        self.bubbles == BubbleStyle::Messages
+            && (self.bubble_out == MESSAGES_BLUE_DARK[0]
+                || self.bubble_out == MESSAGES_BLUE_LIGHT[0])
+    }
+
+    /// What your own Messages bubbles carry: white, or near-black on a light
+    /// accent (yellow, a pale grey) where white would not read.
+    fn messages_own_text(&self) -> Color32 {
+        if contrast(Color32::WHITE, self.bubble_out) >= contrast(LABEL_INK, self.bubble_out) {
+            Color32::WHITE
+        } else {
+            LABEL_INK
+        }
+    }
+
+    /// This palette with every pairing it draws held to WCAG AA: body and
+    /// secondary text at 4.5:1 on the window, the list, surfaces, menus and
+    /// the chat, links at 4.5:1 on the chat, the accent and the danger red
+    /// at 3:1 (icons and controls, WCAG 1.4.11), and the label on an accent
+    /// button at 4.5:1, the button deepening (or lightening) under it. A
+    /// colour already that far is left alone, so it changes only what fell
+    /// short. `brand` keeps a look's own button colour: WhatsApp's green and
+    /// the Mac's blue, drawn as those apps draw them.
+    pub fn ensure_contrast(mut self, brand: bool) -> Self {
+        let grounds = [
+            self.window,
+            self.panel,
+            self.surface,
+            self.overlay,
+            self.chat,
+        ];
+        let lift = |color: Color32, toward: Color32, target: f32| {
+            grounds.iter().fold(color, |color, ground| {
+                readable_on(*ground, color, toward, target)
+            })
+        };
+        let away = if self.dark {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        };
+        self.text = lift(self.text, away, 4.5);
+        self.secondary = lift(self.secondary, self.text, 4.5);
+        self.dim = lift(self.dim, self.text, 3.0);
+        self.danger = lift(self.danger, away, 3.0);
+        let accent = lift(self.accent, away, 3.0);
+        if self.accent_fill == self.accent {
+            self.accent_fill = accent;
+        }
+        self.accent = accent;
+        self.link = readable_on(self.chat, self.link, self.text, 4.5);
+        if !brand {
+            // Deepen the button under white, lighten it under dark text.
+            let behind = if contrast(self.on_accent, Color32::BLACK)
+                > contrast(self.on_accent, Color32::WHITE)
+            {
+                Color32::BLACK
+            } else {
+                Color32::WHITE
+            };
+            self.accent_fill = readable_on(self.on_accent, self.accent_fill, behind, 4.5);
+            self.accent_hover = readable_on(self.on_accent, self.accent_hover, behind, 4.5);
+        }
+        if self.bubbles == BubbleStyle::Messages && !self.apple_blue() {
+            // An accent of your own in Messages: white on it where white can
+            // read, deepened until it does; otherwise dark text on it.
+            let on = self.messages_own_text();
+            let behind = if on == Color32::WHITE {
+                Color32::BLACK
+            } else {
+                Color32::WHITE
+            };
+            self.bubble_out = readable_on(on, self.bubble_out, behind, 4.5);
+        }
+        self
     }
 
     /// Nothing OS inspired paper-white palette with translucent panels.
@@ -496,7 +593,14 @@ impl Palette {
             let bottom = if self.bubble_out == blue[0] {
                 blue[1]
             } else {
-                self.accent
+                // The deeper end holds the text the top carries too.
+                let on = self.messages_own_text();
+                let behind = if on == Color32::WHITE {
+                    Color32::BLACK
+                } else {
+                    Color32::WHITE
+                };
+                readable_on(on, self.accent, behind, 4.5)
             };
             (self.bubble_out, bottom)
         })
@@ -692,25 +796,35 @@ impl Palette {
         // Light Messages draws your own bubble saturated, with white on it,
         // and so does the Black accent its ink bubbles.
         let ink = own && self.own_bubble_inverted();
-        if (own_messages && !self.dark) || ink {
-            let soft = Color32::WHITE.lerp_to_gamma(fill, 0.2);
+        // An accent of your own in Messages carries white or, where white
+        // would not read (yellow, a pale grey), near-black, in either mode.
+        let accented = own_messages && !self.apple_blue();
+        if (own_messages && !self.dark) || accented || ink {
+            let on = if accented {
+                self.messages_own_text()
+            } else {
+                Color32::WHITE
+            };
+            let soft = on.lerp_to_gamma(fill, 0.2);
             return Self {
-                text: Color32::WHITE,
-                secondary: readable_on(fill, soft, Color32::WHITE, 4.5),
-                dim: readable_on(fill, soft, Color32::WHITE, 4.5),
-                link: Color32::WHITE,
-                read: Color32::WHITE,
+                text: on,
+                secondary: readable_on(fill, soft, on, 4.5),
+                dim: readable_on(fill, soft, on, 4.5),
+                link: on,
+                read: on,
                 // Cards inside the bubble wash it with the window colour,
                 // and buttons tint it with the accent: darker blue and white
                 // keep both visible under white text.
-                window: if ink {
+                window: if on != Color32::WHITE {
+                    fill.lerp_to_gamma(Color32::WHITE, 0.45)
+                } else if ink {
                     fill.lerp_to_gamma(Color32::WHITE, 0.14)
                 } else {
                     fill.lerp_to_gamma(Color32::BLACK, 0.55)
                 },
-                accent: Color32::WHITE,
-                accent_fill: Color32::WHITE,
-                accent_hover: Color32::WHITE,
+                accent: on,
+                accent_fill: on,
+                accent_hover: on,
                 on_accent: fill,
                 ..*self
             };
@@ -742,7 +856,8 @@ impl Palette {
             link: if own_messages {
                 Color32::WHITE
             } else {
-                self.link
+                // A link that reads on the chat can fade on a tinted bubble.
+                readable_on(fill, self.link, self.text, 4.5)
             },
             ..*self
         }
@@ -1785,6 +1900,10 @@ pub fn apply_text_rendering_change(ctx: &egui::Context) -> bool {
 /// place on the colour wheel gives, so [`Palette::with_accent`] knows to
 /// draw it as ink.
 pub const INK_ACCENT: [u8; 3] = [0, 0, 0];
+
+/// The near-black drawn on a light accent: buttons, and your own Messages
+/// bubbles in a light accent.
+const LABEL_INK: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
 
 fastframe_icons::icons! {
     /// Every icon the interface draws. Icons Spotifast ships too come from
@@ -3008,9 +3127,10 @@ mod tests {
         assert_eq!(dark.on_accent, Color32::from_rgb(0x0a, 0x0a, 0x0a));
     }
 
-    /// Filled controls match the accent everywhere except WhatsApp light.
-    /// A palette saved before `accent_fill` existed still loads, and the
-    /// fill then is the accent.
+    /// Filled controls match the accent everywhere except WhatsApp light,
+    /// or deepen under their label until it reads (4.5:1). A palette saved
+    /// before `accent_fill` existed still loads, and the fill then is the
+    /// accent.
     #[test]
     fn accent_fill_matches_the_accent_outside_whatsapp_light() {
         for palette in [
@@ -3022,7 +3142,11 @@ mod tests {
             Palette::nothing_tinted([0xff, 0x45, 0x3a]),
             Palette::light().with_accent([0x00, 0x88, 0xff]),
         ] {
-            assert_eq!(palette.accent_fill, palette.accent);
+            assert!(
+                palette.accent_fill == palette.accent
+                    || contrast(palette.on_accent, palette.accent_fill) >= 4.5,
+                "{palette:?}"
+            );
         }
         for theme in presets() {
             assert_eq!(

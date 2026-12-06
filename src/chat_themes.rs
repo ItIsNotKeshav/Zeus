@@ -184,8 +184,10 @@ impl ChatTheme {
                 tint_surfaces(&mut base, tint, strength);
             }
         }
+        // WhatsApp's green and the Mac's blue stay as those apps draw them.
+        let brand = chosen.is_none() && matches!(self, Self::WhatsApp | Self::Messages);
         let Some(rgb) = chosen else {
-            return base;
+            return base.ensure_contrast(brand);
         };
         let mut palette = base.with_accent(rgb);
         // Ink keeps its black bubbles in the dark: the Messages wash would
@@ -198,7 +200,7 @@ impl ChatTheme {
                 .accent
                 .lerp_to_gamma(Color32::WHITE, if dark { 0.22 } else { 0.3 });
         }
-        palette
+        palette.ensure_contrast(false)
     }
 }
 
@@ -747,15 +749,124 @@ mod tests {
                         assert_eq!(p.on_accent, Color32::WHITE);
                         assert!(contrast(p.accent, p.panel) >= 4.5, "{name}: accent text");
                     } else {
-                        assert_eq!(p.accent_fill, p.accent, "{name}");
+                        // The fill is the accent, or deepens under its
+                        // label until that reads.
+                        let brand = accent == Accent::Theme
+                            && matches!(theme, ChatTheme::WhatsApp | ChatTheme::Messages);
                         assert!(
-                            contrast(p.on_accent, p.accent_fill) >= 3.0,
+                            contrast(p.on_accent, p.accent_fill) >= if brand { 3.0 } else { 4.5 },
                             "{name}: label on accent"
                         );
                     }
                 }
             }
         }
+    }
+
+    /// Every pairing the app draws, with the contrast it needs, for one
+    /// palette: what fails, as `(what, contrast, needed)`.
+    fn contrast_failures(p: &Palette) -> Vec<(&'static str, f32, f32)> {
+        let own = p.on_bubble(true);
+        let theirs = p.on_bubble(false);
+        let checks = [
+            ("text on window", p.text, p.window, 4.5),
+            ("text on panel", p.text, p.panel, 4.5),
+            ("text on surface", p.text, p.surface, 4.5),
+            ("text on menu", p.text, p.overlay, 4.5),
+            ("text on chat", p.text, p.chat, 4.5),
+            ("text on their bubble", theirs.text, p.bubble_in, 4.5),
+            ("text on own bubble", own.text, p.bubble_out, 4.5),
+            ("secondary on panel", p.secondary, p.panel, 4.5),
+            ("secondary on menu", p.secondary, p.overlay, 4.5),
+            ("secondary on chat", p.secondary, p.chat, 4.5),
+            ("dim on panel", p.dim, p.panel, 3.0),
+            (
+                "secondary on their bubble",
+                theirs.secondary,
+                p.bubble_in,
+                4.5,
+            ),
+            ("secondary on own bubble", own.secondary, p.bubble_out, 4.5),
+            ("accent on panel", p.accent, p.panel, 3.0),
+            ("accent on menu", p.accent, p.overlay, 3.0),
+            ("accent on chat", p.accent, p.chat, 3.0),
+            ("label on accent", p.on_accent, p.accent_fill, 4.5),
+            ("link on chat", p.link, p.chat, 4.5),
+            ("link on their bubble", theirs.link, p.bubble_in, 4.5),
+            ("link on own bubble", own.link, p.bubble_out, 4.5),
+            ("ticks on own bubble", own.read, p.bubble_out, 3.0),
+            ("danger on panel", p.danger, p.panel, 3.0),
+            ("danger on menu", p.danger, p.overlay, 3.0),
+        ];
+        checks
+            .into_iter()
+            .filter_map(|(what, fg, bg, needed)| {
+                let ratio = contrast(fg, bg);
+                (ratio < needed).then_some((what, ratio, needed))
+            })
+            .collect()
+    }
+
+    /// Every palette a reader can pick: each theme in both modes under each
+    /// named accent, each grey of the picker's row and the wheel's edge.
+    fn every_palette() -> Vec<(String, Palette)> {
+        let mut all = Vec::new();
+        for theme in ChatTheme::ALL {
+            for dark in [true, false] {
+                let mode = if dark { "Dark" } else { "Light" };
+                for accent in Accent::ALL {
+                    all.push((
+                        format!("{} {mode} {accent:?}", theme.label()),
+                        theme.palette(dark, accent),
+                    ));
+                }
+                for step in 0..=10 {
+                    let gray = CustomAccent::gray(0.9 * (1.0 - step as f32 / 10.0));
+                    all.push((
+                        format!("{} {mode} grey {step}", theme.label()),
+                        theme.palette_with(dark, Accent::Theme, Some(gray)),
+                    ));
+                }
+                for hue in (0..360).step_by(30) {
+                    let wheel = CustomAccent {
+                        hue: hue as f32,
+                        strength: 1.0,
+                        gray: None,
+                    };
+                    all.push((
+                        format!("{} {mode} wheel {hue}", theme.label()),
+                        theme.palette_with(dark, Accent::Theme, Some(wheel)),
+                    ));
+                }
+            }
+        }
+        all
+    }
+
+    /// Every palette a reader can pick holds every pairing it draws to its
+    /// contrast. Only the looks' own brand colours with no accent picked
+    /// stay as those apps draw them: WhatsApp's green button and the Mac's
+    /// iMessage blue (see `own_messages_bubbles_follow_apple`).
+    #[test]
+    fn every_palette_meets_its_contrast() {
+        let mut short = Vec::new();
+        for (name, p) in every_palette() {
+            let brand = name.ends_with(" Theme")
+                && (name.starts_with("WhatsApp ") || name.starts_with("Messages "));
+            for (what, ratio, needed) in contrast_failures(&p) {
+                let apple = name.starts_with("Messages ") && what.ends_with("own bubble");
+                if brand && (apple || what == "label on accent") {
+                    continue;
+                }
+                short.push(format!("{name}: {what} {ratio:.2} < {needed}"));
+            }
+        }
+        assert!(
+            short.is_empty(),
+            "{} short:\n{}",
+            short.len(),
+            short.join("\n")
+        );
     }
 
     /// The old dark colour themes look as they did.
@@ -772,7 +883,13 @@ mod tests {
         for theme in ChatTheme::ALL {
             let own = theme.palette(true, Accent::Theme);
             let p = theme.palette(true, Accent::Pink);
-            assert_eq!(p.accent, pink, "{}", theme.label());
+            // Pink, lifted only where a theme's surfaces would hide it.
+            assert!(
+                p.accent == pink || (p.accent.r() == 0xff && p.accent.b() > p.accent.g()),
+                "{}: {:?}",
+                theme.label(),
+                p.accent
+            );
             // The bubbles keep the theme's shape. A ready-made theme's
             // surfaces lean toward the accent; the looks keep theirs.
             assert_eq!(p.bubbles, own.bubbles, "{}", theme.label());
