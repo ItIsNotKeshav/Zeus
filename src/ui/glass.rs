@@ -1226,7 +1226,11 @@ impl Target {
 }
 
 /// Compiles and links the shared vertex shader with `fragment`.
-pub(super) unsafe fn program(gl: &glow::Context, header: &str, fragment: &str) -> Option<glow::Program> {
+pub(super) unsafe fn program(
+    gl: &glow::Context,
+    header: &str,
+    fragment: &str,
+) -> Option<glow::Program> {
     unsafe {
         let program = gl.create_program().ok()?;
         let mut shaders = Vec::new();
