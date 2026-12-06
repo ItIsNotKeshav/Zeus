@@ -3767,6 +3767,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.mention_selected = 0;
                 app.focus_composer = true;
             }
+            // A draft with misspelled words, and the menu a right-click on
+            // the first one opens.
+            "spelling" | "spelling-menu" => {
+                app.open_chat = Some(SAMPLES[0].id.to_owned());
+                app.composer = "Definately see you tomorow, I recieved the tickets".to_owned();
+                app.focus_composer = true;
+                app.demo_spelling_menu = part == "spelling-menu";
+            }
+            "spelling-off" => app.settings.spelling = Some(crate::spelling::Spelling::Off),
             "emoji-complete" => {
                 app.composer = "hello :gri".to_owned();
                 app.emoji_start = Some(6);
@@ -6942,6 +6951,7 @@ mod tests {
             "mention",
             "mention-everyone",
             "emoji-complete",
+            "spelling",
             "reply",
             "private-reply",
             "private-reply,light",

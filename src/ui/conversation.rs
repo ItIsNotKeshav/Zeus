@@ -2238,6 +2238,92 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                     let rect = bounds.translate(output.galley_pos.to_vec2());
                                     crate::emoji::paint_cluster(ui, cluster, rect);
                                 }
+                                // Spell check: a wavy line under each misspelled
+                                // word, and on a right-click the word it lands on,
+                                // for the menu below.
+                                let spelling = crate::spelling::Spelling::resolve(app.settings.spelling);
+                                let spell_target_id = id.with("spelling-target");
+                                // Demo only: where the menu opened on its own shows.
+                                let mut demo_menu_at: Option<egui::Pos2> = None;
+                                {
+                                    let caret = output
+                                        .state
+                                        .cursor
+                                        .char_range()
+                                        .filter(|range| range.is_empty())
+                                        .map(|range| range.primary.index.0);
+                                    let marks = super::spelling::marks(
+                                        ui,
+                                        id,
+                                        spelling,
+                                        &app.settings.spelling_words,
+                                        &app.composer,
+                                        caret,
+                                        output.response.response.changed(),
+                                    );
+                                    super::spelling::paint(
+                                        ui,
+                                        id,
+                                        &palette,
+                                        &output.galley,
+                                        output.galley_pos,
+                                        &marks,
+                                    );
+                                    // The menu opens as the button comes up, so the word
+                                    // is found then too.
+                                    if output.response.response.secondary_clicked()
+                                        && let Some(pointer) = ui.input(|input| input.pointer.interact_pos())
+                                    {
+                                        let target = super::spelling::target_at(
+                                            ui,
+                                            spelling,
+                                            &app.settings.spelling_words,
+                                            &app.composer,
+                                            &output.galley,
+                                            output.galley_pos,
+                                            pointer,
+                                        );
+                                        ui.ctx().data_mut(|data| match target {
+                                            Some(target) => {
+    data.insert_temp(spell_target_id, target);
+}
+                                            None => {
+    data.remove::<super::spelling::Target>(spell_target_id);
+}
+                                        });
+                                    }
+                                    if app.demo_spelling_menu
+                                        && let Some(word) = marks.first()
+                                        && let Some(bounds) = crate::bidi::char_bounds(
+                                            &output.galley,
+                                            word.chars.start,
+                                            word.chars.end,
+                                        )
+                                    {
+                                        let at = bounds.translate(output.galley_pos.to_vec2()).center_top();
+                                        let known = ui.ctx().data_mut(|data| {
+                                            data.get_temp::<super::spelling::Target>(spell_target_id).is_some()
+                                        });
+                                        if !known
+                                            && let Some(target) = super::spelling::target_at(
+                                                ui,
+                                                spelling,
+                                                &app.settings.spelling_words,
+                                                &app.composer,
+                                                &output.galley,
+                                                output.galley_pos,
+                                                at + vec2(0.0, 2.0),
+                                            )
+                                        {
+                                            ui.ctx().data_mut(|data| data.insert_temp(spell_target_id, target));
+                                        }
+                                        egui::Popup::open_id(
+                                            ui.ctx(),
+                                            egui::Popup::default_response_id(&output.response.response),
+                                        );
+                                        demo_menu_at = Some(at);
+                                    }
+                                }
                                 // The row was sized from last frame's text. When a
                                 // keystroke wraps or unwraps a line, lay the frame
                                 // out again instead of showing the field a frame
@@ -2286,14 +2372,69 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                         (ComposerFormat::Strikethrough, crate::i18n::gettext(app.locale, "Strikethrough")),
                                         (ComposerFormat::Monospace, crate::i18n::gettext(app.locale, "Monospace")),
                                     ];
-                                    let names: Vec<&str> =
+                                    let target: Option<super::spelling::Target> =
+                                        ui.ctx().data_mut(|data| data.get_temp(spell_target_id));
+                                    let no_suggestions = crate::i18n::gettext(app.locale, "No suggestions");
+                                    let add_word = crate::i18n::gettext(app.locale, "Add to dictionary");
+                                    let ignore_word = crate::i18n::gettext(app.locale, "Ignore");
+                                    let remove_word = crate::i18n::gettext(app.locale, "Remove from dictionary");
+                                    let mut names: Vec<&str> =
                                         labels.iter().map(|(_, label)| label.as_ref()).collect();
+                                    if let Some(target) = &target {
+                                        if target.misspelled {
+                                            names.extend(target.suggestions.iter().map(String::as_str));
+                                            names.extend([no_suggestions.as_ref(), add_word.as_ref(), ignore_word.as_ref()]);
+                                        } else if target.added {
+                                            names.push(remove_word.as_ref());
+                                        }
+                                    }
                                     let menu_width = widgets::menu_width(ui, &names, false);
                                     let mut chosen = None;
-                                    egui::Popup::context_menu(&response)
-                                        .width(menu_width)
+                                    let mut spelling_action = None;
+                                    let menu_id = egui::Popup::default_response_id(&response);
+                                    let menu = egui::Popup::context_menu(&response);
+                                    let menu = match demo_menu_at {
+                                        Some(at) => menu.at_position(at),
+                                        None => menu,
+                                    };
+                                    menu.width(menu_width)
                                         .frame(widgets::menu_frame(&palette))
                                         .show_frosted(ui.ctx(), |ui| {
+                                            if let Some(target) = &target {
+                                                let word = &target.word;
+                                                if target.misspelled {
+                                                    for suggestion in &target.suggestions {
+                                                        if widgets::menu_item(ui, &palette, None, suggestion) {
+                                                            spelling_action = Some(Action::ReplaceComposerWord {
+                                                                start: word.chars.start,
+                                                                end: word.chars.end,
+                                                                word: word.text.clone(),
+                                                                with: suggestion.clone(),
+                                                            });
+                                                            ui.close();
+                                                        }
+                                                    }
+                                                    if target.suggestions.is_empty() {
+                                                        widgets::menu_item_enabled(ui, &palette, None, &no_suggestions, false);
+                                                    }
+                                                    widgets::menu_separator(ui, &palette);
+                                                    if widgets::menu_item(ui, &palette, None, &add_word) {
+                                                        spelling_action = Some(Action::SpellingWord(word.text.clone(), true));
+                                                        ui.close();
+                                                    }
+                                                    if widgets::menu_item(ui, &palette, None, &ignore_word) {
+                                                        spelling_action = Some(Action::IgnoreSpelling(word.text.clone()));
+                                                        ui.close();
+                                                    }
+                                                    widgets::menu_separator(ui, &palette);
+                                                } else if target.added {
+                                                    if widgets::menu_item(ui, &palette, None, &remove_word) {
+                                                        spelling_action = Some(Action::SpellingWord(word.text.clone(), false));
+                                                        ui.close();
+                                                    }
+                                                    widgets::menu_separator(ui, &palette);
+                                                }
+                                            }
                                             for (format, label) in &labels {
                                                 if widgets::menu_item_enabled(ui, &palette, None, label, selected) {
                                                     chosen = Some(*format);
@@ -2301,6 +2442,12 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                                 }
                                             }
                                         });
+                                    if let Some(action) = spelling_action {
+                                        app.actions.push(action);
+                                    }
+                                    if !egui::Popup::is_id_open(ui.ctx(), menu_id) {
+                                        ui.ctx().data_mut(|data| data.remove::<super::spelling::Target>(spell_target_id));
+                                    }
                                     if let (Some(format), Some(range)) = (chosen, range) {
                                         app.actions.push(Action::FormatComposer {
                                             format,

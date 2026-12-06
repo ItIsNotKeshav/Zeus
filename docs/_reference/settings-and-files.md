@@ -192,6 +192,11 @@ rows sits in its own white rounded card.
   shows the chat that was already open.
 - **Shortcut to send message**: **Enter to send**, or **Ctrl+Enter to send**
   (Command+Enter on macOS), where Enter adds a line.
+- **Spell check**: **English (US)**, **English (UK)**, or **Off**. Until you
+  pick one it follows your system: English (US) for the United States or no
+  region, English (UK) for other English regions such as India or Australia.
+  Words added with **Add to dictionary** are saved in the settings file as
+  `spelling_words`.
 - **Download files automatically**: attachments up to 64 MiB download as they
   come into view. When off, click one to download it. Visible stickers still
   download automatically. Larger attachments download only when clicked.

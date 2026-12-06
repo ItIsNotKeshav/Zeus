@@ -964,6 +964,19 @@ fn sections(app: &App) -> Vec<Section> {
             .entries
             .push((send, Control::Row(Box::new(send_shortcut_picker))));
     }
+    {
+        let spelling = Row {
+            title: translated(locale, "Spell check"),
+            keywords: vec![
+                translated(locale, "Spelling"),
+                translated(locale, "Dictionary"),
+            ],
+            ..Row::default()
+        };
+        chats
+            .entries
+            .push((spelling, Control::Row(Box::new(spelling_picker))));
+    }
     chats.separator();
     // Media and history.
     chats.account_toggle(
@@ -1505,6 +1518,32 @@ fn send_shortcut_picker(ui: &mut egui::Ui, app: &mut App) {
             for (value, label) in [(true, &enter), (false, &modified)] {
                 if controls::option(ui, &palette, label, app.settings.enter_sends == value) {
                     app.settings.enter_sends = value;
+                    app.actions.push(Action::SettingsChanged);
+                }
+            }
+        },
+    );
+}
+
+/// Settings' Spell check: the dictionary that checks the composer, or Off.
+/// Until one is picked it follows the system's English region.
+fn spelling_picker(ui: &mut egui::Ui, app: &mut App) {
+    use crate::spelling::Spelling;
+    let palette = app.palette;
+    let locale = app.locale;
+    let selected = Spelling::resolve(app.settings.spelling);
+    controls::dropdown(
+        ui,
+        &palette,
+        "spelling",
+        &crate::i18n::gettext(locale, "Spell check"),
+        &crate::i18n::gettext(locale, selected.label()),
+        controls::WIDTH,
+        |ui| {
+            for choice in Spelling::ALL {
+                let label = crate::i18n::gettext(locale, choice.label());
+                if controls::option(ui, &palette, &label, selected == choice) {
+                    app.settings.spelling = Some(choice);
                     app.actions.push(Action::SettingsChanged);
                 }
             }

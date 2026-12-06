@@ -812,6 +812,9 @@ pub struct App {
     next_pending_id: AttachmentId,
     /// Whether the composer plus menu is open or closing.
     pub composer_tools_open: bool,
+    /// Demo only: opens the composer's spelling menu on its first misspelled
+    /// word, for screenshots.
+    pub demo_spelling_menu: bool,
     /// In-chat audio player.
     pub player: Player,
     /// In-chat video player.
@@ -1782,6 +1785,7 @@ impl App {
             pending_view_once: false,
             next_pending_id: 0,
             composer_tools_open: false,
+            demo_spelling_menu: false,
             player: Player::new(waker.clone()),
             video: crate::video::Player::new(waker.clone()),
             video_chat: None,
@@ -9620,6 +9624,29 @@ impl App {
             Action::FormatComposer { format, start, end } => {
                 self.format_composer(ctx, format, start, end);
             }
+            Action::ReplaceComposerWord {
+                start,
+                end,
+                word,
+                with,
+            } => {
+                self.replace_composer_word(ctx, start..end, &word, &with);
+            }
+            Action::SpellingWord(word, add) => {
+                let known = |known: &String| known.to_lowercase() == word.to_lowercase();
+                self.settings
+                    .spelling_words
+                    .retain(|known_word| !known(known_word));
+                if add {
+                    self.settings.spelling_words.push(word);
+                }
+                self.mark_settings_dirty();
+                self.refocus_composer(ctx);
+            }
+            Action::IgnoreSpelling(word) => {
+                crate::spelling::ignore(&word);
+                self.refocus_composer(ctx);
+            }
             Action::SearchGifs(query) => {
                 self.gif_query = query.clone();
                 self.gif_pending = true;
@@ -12342,6 +12369,48 @@ impl App {
         self.focus_composer = true;
     }
 
+    /// Puts `with` in place of the composer's characters `chars`, if they
+    /// still read `word`, as one step Undo takes back, with the caret after
+    /// it.
+    fn replace_composer_word(
+        &mut self,
+        ctx: &egui::Context,
+        chars: std::ops::Range<usize>,
+        word: &str,
+        with: &str,
+    ) {
+        let byte = |text: &str, at: usize| {
+            text.char_indices()
+                .nth(at)
+                .map_or(text.len(), |(byte, _)| byte)
+        };
+        let bytes = byte(&self.composer, chars.start)..byte(&self.composer, chars.end);
+        if self.composer.get(bytes.clone()) != Some(word) {
+            return;
+        }
+        let id = egui::Id::new("composer-text");
+        let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+        let before = state
+            .cursor
+            .char_range()
+            .unwrap_or_else(|| egui::text::CCursorRange::one(egui::text::CCursor::new(chars.end)));
+        let mut undo = state.undoer();
+        undo.add_undo(&(before, self.composer.clone()));
+        self.composer.replace_range(bytes, with);
+        let caret = egui::text::CCursorRange::one(egui::text::CCursor::new(
+            chars.start + with.chars().count(),
+        ));
+        undo.feed_state(
+            ctx.input(|input| input.time),
+            &(caret, self.composer.clone()),
+        );
+        state.set_undoer(undo);
+        state.cursor.set_char_range(Some(caret));
+        egui::TextEdit::store_state(ctx, id, state);
+        ctx.memory_mut(|memory| memory.request_focus(id));
+        self.focus_composer = true;
+    }
+
     /// Inserts text at the composer cursor or end.
     fn insert_in_composer(&mut self, ctx: &egui::Context, text: &str) {
         let id = egui::Id::new("composer-text");
@@ -13711,6 +13780,27 @@ mod tests {
                     .has_redo(&(state.cursor.char_range().unwrap(), app.composer.clone()))
             );
         }
+    }
+
+    /// A spelling suggestion replaces the word it was offered for, leaves the
+    /// caret after it, and Undo takes it back; a draft changed since does
+    /// not get it.
+    #[test]
+    fn spelling_suggestion_replaces_its_word_and_can_be_undone() {
+        let mut app = app();
+        app.open_chat("first".into());
+        app.composer = "👋 see you tomorow!".into();
+        let ctx = egui::Context::default();
+        app.replace_composer_word(&ctx, 10..17, "tomorow", "tomorrow");
+        assert_eq!(app.composer, "👋 see you tomorrow!");
+        let state = egui::TextEdit::load_state(&ctx, egui::Id::new("composer-text")).unwrap();
+        let range = state.cursor.char_range().unwrap();
+        assert_eq!(range.primary.index.0, 18);
+        let mut undo = state.undoer();
+        let before = undo.undo(&(range, app.composer.clone())).unwrap().clone();
+        assert_eq!(before.1, "👋 see you tomorow!");
+        app.replace_composer_word(&ctx, 0..3, "see", "sea");
+        assert_eq!(app.composer, "👋 see you tomorrow!");
     }
 
     /// While recording, the light, the timer and the waveform ask for a
