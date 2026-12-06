@@ -526,6 +526,21 @@ pub const BACKFILL_BATCH: usize = 256;
 /// One archived message for a backfill: its rowid, chat, id and raw protobuf.
 pub type RawRow = (i64, String, String, Vec<u8>);
 
+/// The local files one message points at, from [`Archive::file_paths_before`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilePaths {
+    pub chat: String,
+    pub id: String,
+    /// The attachment, or a single card's picture.
+    pub media: Option<PathBuf>,
+    /// Each carousel card's picture, by card.
+    pub carousel: Vec<(usize, PathBuf)>,
+    /// A motion photo's clip.
+    pub motion: Option<PathBuf>,
+    /// A sound sticker's audio track.
+    pub sticker_sound: Option<PathBuf>,
+}
+
 /// `meta` keys for the phone's "Keep chats archived" and when it changed.
 const UNARCHIVE_CHATS: &str = "unarchive_chats";
 const UNARCHIVE_CHATS_AT: &str = "unarchive_chats_at";
@@ -1313,6 +1328,71 @@ impl Archive {
             ))
         })?;
         rows.collect()
+    }
+
+    /// One page of the local files messages point at, newest first: the
+    /// messages below rowid `before`, at most `limit` of them, in one read
+    /// of each row. Returns the rows that name any file, and the lowest
+    /// rowid read, the `before` of the next page (`None` once none is left).
+    ///
+    /// The four whole-archive lists ([`Self::media_paths`] and the rest) each
+    /// read every message, which on a large archive held the worker for many
+    /// seconds at start, before a chat could open.
+    pub fn file_paths_before(
+        &self,
+        before: i64,
+        limit: usize,
+    ) -> Result<(Vec<FilePaths>, Option<i64>)> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT rowid, chat, id,
+                 coalesce(json_extract(content, '$.media.path'),
+                     json_extract(content, '$.card.image.path')),
+                 json_extract(content, '$.motion.path'),
+                 CASE WHEN json_extract(content, '$.kind') = 'sticker'
+                     THEN json_extract(content, '$.audio.path') END,
+                 json_extract(content, '$.card.carousel')
+             FROM messages WHERE rowid < ?1 AND json_valid(content)
+             ORDER BY rowid DESC LIMIT ?2",
+        )?;
+        let mut lowest = None;
+        let mut found = Vec::new();
+        let mut rows = statement.query(params![before, limit as i64])?;
+        while let Some(row) = rows.next()? {
+            let rowid: i64 = row.get(0)?;
+            lowest = Some(rowid);
+            let media: Option<String> = row.get(3)?;
+            let motion: Option<String> = row.get(4)?;
+            let sticker_sound: Option<String> = row.get(5)?;
+            let carousel: Option<String> = row.get(6)?;
+            let carousel: Vec<(usize, PathBuf)> = carousel
+                .and_then(|cards| serde_json::from_str::<Vec<serde_json::Value>>(&cards).ok())
+                .map(|cards| {
+                    cards
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(card, value)| {
+                            value
+                                .pointer("/image/path")
+                                .and_then(serde_json::Value::as_str)
+                                .map(|path| (card, PathBuf::from(path)))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if media.is_none() && motion.is_none() && sticker_sound.is_none() && carousel.is_empty()
+            {
+                continue;
+            }
+            found.push(FilePaths {
+                chat: row.get(1)?,
+                id: row.get(2)?,
+                media: media.map(PathBuf::from),
+                carousel,
+                motion: motion.map(PathBuf::from),
+                sticker_sound: sticker_sound.map(PathBuf::from),
+            });
+        }
+        Ok((found, lowest))
     }
 
     /// Returns all recorded attachment paths.
@@ -6788,6 +6868,48 @@ mod media_path_tests {
             .clear_media_path("a@s.whatsapp.net", "p1")
             .expect("cleared");
         assert!(archive.media_paths().expect("lists").is_empty());
+    }
+
+    /// The background check after launch reads the archive a page at a time,
+    /// newest first, and finds every file the whole-archive list finds.
+    #[test]
+    fn file_paths_come_in_pages_newest_first() {
+        let archive = Archive::in_memory().expect("opens");
+        archive.ensure_chat("a@s.whatsapp.net", "A").expect("chat");
+        for n in 0..5 {
+            let id = format!("p{n}");
+            archive
+                .insert_message(&picture(&id), None)
+                .expect("inserted");
+            if n != 2 {
+                archive
+                    .set_media_path(
+                        "a@s.whatsapp.net",
+                        &id,
+                        Path::new(&format!("/old/media/{id}.jpg")),
+                    )
+                    .expect("filed");
+            }
+        }
+        let mut before = i64::MAX;
+        let mut pages = 0;
+        let mut found = Vec::new();
+        loop {
+            let (rows, lowest) = archive.file_paths_before(before, 2).expect("page");
+            let Some(lowest) = lowest else { break };
+            pages += 1;
+            found.extend(rows.into_iter().map(|row| (row.id, row.media)));
+            before = lowest;
+        }
+        assert_eq!(pages, 3, "five messages in pages of two");
+        let ids: Vec<&str> = found.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["p4", "p3", "p1", "p0"],
+            "newest first, only those with files"
+        );
+        assert_eq!(found[0].1.as_deref(), Some(Path::new("/old/media/p4.jpg")));
+        assert_eq!(found.len(), archive.media_paths().expect("lists").len());
     }
 
     /// The info panel's media, documents and links come from one chat only,

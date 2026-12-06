@@ -732,6 +732,7 @@ pub async fn run(
     mut inbox: mpsc::UnboundedReceiver<Command>,
     waker: Waker,
 ) {
+    let launched = Instant::now();
     let archive = loop {
         let path = dirs.archive_db();
         let opened = tokio::task::spawn_blocking(move || Archive::open(&path)).await;
@@ -916,6 +917,7 @@ pub async fn run(
         pending_older: HashMap::new(),
         older_warned: HashSet::new(),
         deferred_history: VecDeque::new(),
+        media_sweep: None,
         pending_avatars: HashMap::new(),
         channel_pictures: Default::default(),
         sticker_fetches: HashSet::new(),
@@ -982,7 +984,8 @@ pub async fn run(
     worker.backfill_hd_copies();
     worker.backfill_group_status_mentions();
     worker.backfill_interactive();
-    worker.relocate_media();
+    // Checked a page at a time once the loop runs, so a chat opens at once.
+    worker.start_media_sweep();
     discard_attachment_staging(&worker.dirs.media_cache_dir());
     discard_attachment_staging(&worker.dirs.sticker_cache_dir());
     // Saved stickers are user data, but an interrupted download's staging
@@ -992,6 +995,9 @@ pub async fn run(
     // The backfills and the media walk above read the archive end to end.
     worker.archive.release_memory();
     worker.start_bot().await;
+    // Nothing the interface asks for, opening a chat included, is answered
+    // before this point.
+    log::info!("worker ready in {:.1?} after launch", launched.elapsed());
     let mut wa_events = wa_events;
     let mut tick = tokio::time::interval(link_watch::CHECK_INTERVAL);
     loop {
@@ -1074,6 +1080,15 @@ pub async fn run(
             {
                 worker.file_deferred_history();
             }
+            // Attachment paths checked after launch or a cleanup, a page per
+            // pass, also only while nothing else waits.
+            _ = std::future::ready(()),
+                if worker.media_sweep.is_some()
+                    && inbox.is_empty()
+                    && wa_events.is_empty() =>
+            {
+                worker.sweep_media_step(true);
+            }
         }
         worker.flush_chats();
         if !ticked {
@@ -1150,6 +1165,31 @@ impl Worker {
 
 /// The most runtime events that commit their archive writes together, and
 /// the longest a batch keeps the interface's commands waiting.
+/// Messages read per page of the attachment path check: a few milliseconds
+/// of archive reads and file checks, so a command never waits long for one.
+const MEDIA_SWEEP_BATCH: usize = 1_000;
+
+/// A chat page read taking this long is logged, to find what slows opening.
+const SLOW_CHAT_LOAD: Duration = Duration::from_millis(250);
+
+/// Progress of the attachment path check, newest message first.
+struct MediaSweep {
+    /// The next page reads the messages below this rowid.
+    before: i64,
+    moved: usize,
+    forgotten: usize,
+}
+
+impl Default for MediaSweep {
+    fn default() -> Self {
+        Self {
+            before: i64::MAX,
+            moved: 0,
+            forgotten: 0,
+        }
+    }
+}
+
 const EVENT_BATCH: usize = 500;
 const EVENT_BATCH_TIME: Duration = Duration::from_millis(250);
 
@@ -1546,6 +1586,9 @@ struct Worker {
     /// Archived chats from history sync, filed when the worker is idle so
     /// the main chats are filed first (see `archived_sync`).
     deferred_history: VecDeque<(ChatId, ParsedChat)>,
+    /// Where the background check of attachment paths has got to, while
+    /// one runs (see `sweep_media_step`).
+    media_sweep: Option<MediaSweep>,
     /// Deferred profile-picture requests and retry counts.
     pending_avatars: HashMap<(String, bool), u32>,
     /// Followed channels' pictures, which no profile-picture lookup finds.
@@ -2686,72 +2729,119 @@ impl Worker {
         });
     }
 
-    /// Re-derives archived rows from raw protobufs after parser changes. Also
-    /// repairs moved attachment paths or clears missing files for redownload.
+    /// Repairs moved attachment paths, or clears missing files for
+    /// redownload, through the whole archive at once. For a cleanup the
+    /// reader asked for, which reports when it is done.
     fn relocate_media(&mut self) {
-        let dir = self.dirs.media_cache_dir();
-        let rows = match self.archive.media_paths().and_then(|rows| {
-            let mut all: Vec<_> = rows
-                .into_iter()
-                .map(|(chat, id, path)| (chat, id, None, path))
-                .collect();
-            all.extend(
-                self.archive
-                    .carousel_media_paths()?
-                    .into_iter()
-                    .map(|(chat, id, card, path)| (chat, id, Some(card), path)),
-            );
-            Ok(all)
-        }) {
-            Ok(rows) => rows,
+        self.start_media_sweep();
+        while self.media_sweep.is_some() {
+            self.sweep_media_step(false);
+        }
+    }
+
+    /// Starts over the walk that repairs moved attachment paths and forgets
+    /// missing files, from the newest message. The loop takes it a page at a
+    /// time while nothing else waits (see `sweep_media_step`).
+    fn start_media_sweep(&mut self) {
+        self.media_sweep = Some(MediaSweep::default());
+    }
+
+    /// Checks one page of the files messages point at, newest first. A file
+    /// that moved into the cache folder is pointed at again; one that is gone
+    /// is forgotten, so it downloads again instead of drawing as broken.
+    /// `live` tells an open chat about each message that changed.
+    ///
+    /// The whole walk ran before the worker's loop, reading the archive end
+    /// to end four times: on a large archive no chat could open for many
+    /// seconds after launch. A page now waits only for what is queued.
+    fn sweep_media_step(&mut self, live: bool) {
+        let Some(mut sweep) = self.media_sweep.take() else {
+            return;
+        };
+        let (rows, lowest) = match self
+            .archive
+            .file_paths_before(sweep.before, MEDIA_SWEEP_BATCH)
+        {
+            Ok(page) => page,
             Err(error) => {
                 log::warn!("could not list attachments: {error}");
                 return;
             }
         };
-        // A clip lives only in the cache: one that is gone downloads again.
-        for (chat, id, path) in self.archive.motion_paths().unwrap_or_default() {
-            if !path.exists() {
-                let _ = self.archive.put_motion_path(&chat, &id, None);
-            }
-        }
-        for (chat, id, path) in self.archive.sticker_sound_paths().unwrap_or_default() {
-            if !path.exists() {
-                let _ = self.archive.put_sticker_sound_path(&chat, &id, None);
-            }
-        }
-        let (mut moved, mut forgotten) = (0, 0);
-        for (chat, id, card, path) in rows {
-            if path.exists() {
-                continue;
-            }
-            let candidate = path.file_name().map(|name| dir.join(name));
-            match candidate.filter(|candidate| candidate.exists()) {
-                Some(candidate) => {
-                    if self
+        let dir = self.dirs.media_cache_dir();
+        let mut changed: Vec<(String, String)> = Vec::new();
+        self.in_one_commit(|worker| {
+            for row in rows {
+                let mut touched = false;
+                // A clip lives only in the cache: one that is gone downloads again.
+                if let Some(path) = &row.motion
+                    && !path.exists()
+                    && worker
                         .archive
-                        .put_media_path_at(&chat, &id, card, Some(&candidate))
+                        .put_motion_path(&row.chat, &row.id, None)
+                        .is_ok()
+                {
+                    touched = true;
+                }
+                if let Some(path) = &row.sticker_sound
+                    && !path.exists()
+                    && worker
+                        .archive
+                        .put_sticker_sound_path(&row.chat, &row.id, None)
+                        .is_ok()
+                {
+                    touched = true;
+                }
+                let files = row
+                    .media
+                    .iter()
+                    .map(|path| (None, path))
+                    .chain(row.carousel.iter().map(|(card, path)| (Some(*card), path)));
+                for (card, path) in files {
+                    if path.exists() {
+                        continue;
+                    }
+                    let candidate = path.file_name().map(|name| dir.join(name));
+                    let candidate = candidate.filter(|candidate| candidate.exists());
+                    if worker
+                        .archive
+                        .put_media_path_at(&row.chat, &row.id, card, candidate.as_deref())
                         .is_ok()
                     {
-                        moved += 1;
+                        touched = true;
+                        if candidate.is_some() {
+                            sweep.moved += 1;
+                        } else {
+                            sweep.forgotten += 1;
+                        }
                     }
                 }
-                None => {
-                    if self
-                        .archive
-                        .put_media_path_at(&chat, &id, card, None)
-                        .is_ok()
-                    {
-                        forgotten += 1;
-                    }
+                if touched {
+                    changed.push((row.chat, row.id));
                 }
             }
+        });
+        if live {
+            for (chat, id) in &changed {
+                self.emit_message(chat, id);
+            }
         }
-        if moved + forgotten > 0 {
-            log::info!(
-                "attachments: {moved} re-pointed to {}, {forgotten} to fetch again",
-                dir.display()
-            );
+        match lowest {
+            Some(lowest) if lowest > 1 => {
+                sweep.before = lowest;
+                self.media_sweep = Some(sweep);
+            }
+            _ => {
+                let MediaSweep {
+                    moved, forgotten, ..
+                } = sweep;
+                if moved + forgotten > 0 {
+                    log::info!(
+                        "attachments: {moved} re-pointed to {}, {forgotten} to fetch again",
+                        dir.display()
+                    );
+                }
+            }
         }
     }
 
@@ -7841,8 +7931,9 @@ impl Worker {
             }
             Command::MediaPruned(removed) => {
                 // The archive forgets the files that are gone, so they
-                // download again instead of drawing as broken.
-                self.relocate_media();
+                // download again instead of drawing as broken. The automatic
+                // cleanup runs at launch too, so it walks in the background.
+                self.start_media_sweep();
                 self.emit(Event::MediaPruned(removed));
             }
             Command::StorageMeasured {
@@ -10556,10 +10647,14 @@ impl Worker {
     }
 
     fn load_chat(&mut self, chat: ChatId, before: Option<super::PageKey>) {
+        let started = Instant::now();
         if before.is_none() {
             self.file_deferred_chat(&chat);
         }
         self.send_page(&chat, before.clone());
+        if started.elapsed() >= SLOW_CHAT_LOAD {
+            log::info!("a chat page took {:.1?} to read", started.elapsed());
+        }
         if before.is_none()
             && let Ok(ids) = self.archive.starred_ids(&chat)
         {
@@ -21240,6 +21335,7 @@ mod receipt_tests {
             pending_older: HashMap::new(),
             older_warned: HashSet::new(),
             deferred_history: VecDeque::new(),
+            media_sweep: None,
             pending_avatars: HashMap::new(),
             channel_pictures: Default::default(),
             sticker_fetches: HashSet::new(),
