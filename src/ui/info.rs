@@ -1164,6 +1164,24 @@ fn actions(app: &mut App, ui: &mut egui::Ui, shown: &Shown) {
     let palette = app.palette;
     let id = shown.id.as_str();
     let mut buttons: Vec<(Icon, &str, Vec<Action>)> = Vec::new();
+    // A person's card opened from somewhere other than their own chat, a
+    // group's member list most often, goes to that chat, as WhatsApp's
+    // contact card does. Their own chat's card needs no way to it, and a
+    // locked chat stays in the locked folder.
+    let person = crate::model::ChatKind::from_id(id) == crate::model::ChatKind::Direct;
+    let elsewhere = app.open_chat.as_deref() != Some(id);
+    let locked = app.chat(id).is_some_and(|chat| chat.locked) && !app.locked_folder_open();
+    if person && elsewhere && !locked {
+        buttons.push((
+            Icon::MessageCircle,
+            "Message",
+            vec![Action::StartChat {
+                id: id.to_owned(),
+                name: shown.name.clone(),
+                dismiss_dialog: false,
+            }],
+        ));
+    }
     if shown.callable {
         buttons.push((Icon::Phone, "Call", vec![Action::StartCall(id.to_owned())]));
         buttons.push((

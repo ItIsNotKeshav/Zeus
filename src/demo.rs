@@ -3238,6 +3238,12 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     _ => {}
                 }
             }
+            "member-info" => {
+                // A member's card opened from Family's member list, with
+                // Message to go to their chat.
+                app.open_chat = Some(FAMILY.to_owned());
+                info_sample(app, JONAS, InfoView::Overview);
+            }
             "group-info" | "group-info-rename" | "group-info-locked" | "group-info-saving" => {
                 // A group whose name and photo we may change, the same with its
                 // name being typed or its change on the way, and one locked for us.
@@ -6953,6 +6959,7 @@ mod tests {
             "group-info-rename",
             "group-info-locked",
             "group-info-saving",
+            "member-info",
             "group-admin",
             "group-admin-menu",
             "group-permissions",
@@ -7702,6 +7709,57 @@ mod tests {
             .map(|(_, _, pos)| *pos)
             .unwrap_or_else(|| panic!("no {role:?} {label:?} in {nodes:?}"));
         press_at(app, ctx, pos);
+    }
+
+    /// A member's card, opened from a group, offers Message, which opens
+    /// (here, starts) the chat with them and closes the card. The card of
+    /// the chat already open does not offer it.
+    #[test]
+    fn a_members_card_messages_them() {
+        use egui::accesskit::Role;
+        let mut app = app();
+        app.backend.record_demo_commands();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("member-info"));
+        assert!(app.chat(JONAS).is_none(), "no chat with the member yet");
+        for _ in 0..8 {
+            render(&mut app, &ctx);
+        }
+        press_labelled(&mut app, &ctx, "Message", Role::Button);
+        render(&mut app, &ctx);
+        assert_eq!(app.open_chat.as_deref(), Some(JONAS));
+        assert!(app.info.is_none(), "the card closes");
+        assert!(app.chat(JONAS).is_some());
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    crate::backend::Command::EnsureChat { chat, .. } if chat == JONAS
+                ))
+        );
+
+        // Their own chat's card has nowhere else to go.
+        apply_flags(&mut app, Some("info"));
+        for _ in 0..8 {
+            render(&mut app, &ctx);
+        }
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        assert!(
+            nodes
+                .iter()
+                .any(|(name, role, _)| name == "Video call" && *role == Role::Button),
+            "the card is open: {nodes:?}"
+        );
+        assert!(
+            !nodes
+                .iter()
+                .any(|(name, role, _)| name == "Message" && *role == Role::Button),
+            "{nodes:?}"
+        );
     }
 
     fn new_group_dialog() -> (App, egui::Context) {

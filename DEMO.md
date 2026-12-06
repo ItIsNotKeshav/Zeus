@@ -127,7 +127,8 @@ the launch splash. `new-chat`,
 chat's New group with two people picked and a search, `new-group-name` the
 group being named, and `new-group-creating` it on its way; `group-info`,
 `group-info-rename`, `group-info-saving`, and `group-info-locked` a group's
-editable info; `meta-ai` a Meta AI reply with code and a table.
+editable info; `member-info` a group member's contact card, with Message
+beside the calls; `meta-ai` a Meta AI reply with code and a table.
 The editable group includes a multiline description; the locked group has none.
 For deterministic theme screenshots, `--demo-page settings,omarchy` and
 `--demo-page settings,omarchy-light` preview following dark and light Omarchy
