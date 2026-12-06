@@ -5994,9 +5994,6 @@ fn bubble_margin(palette: &Palette, message: &Message, over_picture: bool) -> Ma
         } else {
             NOTHING_TEXT_MARGIN
         }
-    } else if over_picture && compact_picture_message(message) {
-        // A photo alone keeps an even rim, as in WhatsApp.
-        Margin::same(4)
     } else {
         Margin {
             bottom: if over_picture { 6 } else { 5 },
@@ -6012,6 +6009,15 @@ const WHATSAPP_TEXT_MARGIN: Margin = Margin {
     top: 6,
     bottom: 5,
 };
+
+/// How round a bubble's corners are in `palette`'s style.
+pub(super) fn bubble_radius(palette: &Palette) -> u8 {
+    match palette.bubbles {
+        theme::BubbleStyle::Messages => widgets::MESSAGES_BUBBLE_RADIUS,
+        theme::BubbleStyle::Nothing => widgets::NOTHING_BUBBLE_RADIUS,
+        theme::BubbleStyle::WhatsApp => widgets::BUBBLE_RADIUS,
+    }
+}
 
 /// Room around a text bubble's contents in `palette`'s style.
 fn text_bubble_margin(palette: &Palette) -> Margin {
@@ -6074,7 +6080,7 @@ fn bubble_frame(
     });
     // A picture without a caption carries its time over its corner, so
     // the bubble closes under it as evenly as it opens above it.
-    let over_picture = album.is_none() && time_over_picture(message);
+    let over_picture = album.is_none() && time_over_media(&palette, message);
     let mut tiles: Vec<(Rect, String)> = Vec::new();
     // Where a photo that carries its time fills the bubble, to darken with
     // the bubble while its menu is open.
@@ -7214,20 +7220,24 @@ pub(super) fn display_delivery(
     }
 }
 
-/// Whether a picture stands without a bubble, as Messages draws a photo
-/// with nothing else in its message: it takes the bubble's round shape
-/// itself. A quote or the forwarded label keeps the bubble around it.
+/// Whether a picture or clip stands without a bubble, as Messages and
+/// WhatsApp now draw a photo or a video with nothing else in its message: it
+/// takes the bubble's round shape itself. A caption, a quote or the
+/// forwarded label keeps the bubble around it, in Zeus's thin even ring.
 fn bare_picture(palette: &Palette, message: &Message) -> bool {
-    palette.bubbles == theme::BubbleStyle::Messages
-        && time_over_picture(message)
-        && message.quoted.is_none()
-        && !message.forwarded
+    palette.bubbles != theme::BubbleStyle::Nothing && compact_picture_message(message)
+}
+
+/// Whether a bubble's time and ticks sit over its picture: a photo without
+/// a caption, and a clip that stands without a bubble.
+fn time_over_media(palette: &Palette, message: &Message) -> bool {
+    time_over_picture(message) || bare_picture(palette, message)
 }
 
 /// How round a picture's corners are: a bubble's, when it has none.
 fn picture_radius(palette: &Palette, message: &Message) -> f32 {
     if bare_picture(palette, message) {
-        f32::from(widgets::MESSAGES_BUBBLE_RADIUS)
+        f32::from(bubble_radius(palette))
     } else if palette.bubbles == theme::BubbleStyle::Nothing
         && (compact_picture_message(message)
             || message.quoted.is_some()
@@ -7244,12 +7254,12 @@ fn picture_radius(palette: &Palette, message: &Message) -> f32 {
             ))
     {
         f32::from(widgets::NOTHING_BUBBLE_RADIUS) - f32::from(CARD_RING)
-    } else if palette.bubbles == theme::BubbleStyle::Messages {
-        // The bubble's corners less the even rim around the picture.
-        f32::from(widgets::MESSAGES_BUBBLE_RADIUS) - f32::from(MESSAGES_BUBBLE_MARGIN.top)
-    } else {
-        // The bubble's own corners less the few points around the picture.
+    } else if palette.bubbles == theme::BubbleStyle::Nothing {
+        // The few points a sticker or a clip still loading keeps rounded.
         f32::from(widgets::BUBBLE_RADIUS) - 4.0
+    } else {
+        // The bubble's own corners less Zeus's even ring round the picture.
+        f32::from(bubble_radius(palette)) - f32::from(CARD_RING)
     }
 }
 
@@ -9013,6 +9023,11 @@ fn content(
                     shown.response.rect,
                 );
             });
+            // A clip standing without a bubble carries its time over its
+            // corner, as a photo does.
+            if caption.is_none() && !*note && bare_picture(&palette, message) {
+                return Some(shown.response.rect);
+            }
             // The caption keeps to the text padding the video reaches past.
             let drawn = shown.inner + bleed.sum().x;
             caption.as_ref().and_then(|caption| {
@@ -15468,9 +15483,15 @@ mod reaction_tests {
         // A photo, then text of the other side: the run ends, the text tails.
         let run = [text.clone(), photo.clone(), mine, text.clone()];
         assert!(last_bubble_of_run(&messages, &run, 0));
-        // WhatsApp frames the photo, so there it is the last bubble.
-        assert!(!last_bubble_of_run(
+        // WhatsApp draws a lone photo frameless now too; Zeus frames it, so
+        // there it is the last bubble.
+        assert!(last_bubble_of_run(
             &Palette::dark(),
+            &[text.clone(), photo.clone()],
+            0
+        ));
+        assert!(!last_bubble_of_run(
+            &Palette::nothing_dark(),
             &[text.clone(), photo.clone()],
             0
         ));
@@ -15548,7 +15569,7 @@ mod reaction_tests {
     }
 
     #[test]
-    fn captioned_pictures_keep_an_even_rim_in_messages_and_whatsapp() {
+    fn captioned_pictures_keep_zeus_even_ring_in_messages_and_whatsapp() {
         let mut photo = with_reactions(Vec::new());
         photo.content = Content::Image {
             caption: Some("Look".into()),
@@ -15568,18 +15589,19 @@ mod reaction_tests {
             for palette in [Palette::messages(), Palette::dark()] {
                 let margin = bubble_margin(&palette, &photo, false);
                 let bleed = picture_bleed(ui, &palette, &photo, true);
-                // Rim at the sides equals the rim above, which is the bubble's top margin.
-                assert_eq!(margin.left + bleed.left, margin.top);
-                assert_eq!(margin.right + bleed.right, margin.top);
+                // Nothing drawn above it: the ring is even on every side.
+                assert_eq!(margin.top + bleed.top, CARD_RING);
+                assert_eq!(margin.left + bleed.left, CARD_RING);
+                assert_eq!(margin.right + bleed.right, CARD_RING);
                 let bare = picture_bleed(ui, &palette, &photo, false);
-                assert_eq!(margin.bottom + bare.bottom, margin.top);
+                assert_eq!(margin.bottom + bare.bottom, CARD_RING);
             }
         });
         output.textures_delta.clear();
     }
 
     #[test]
-    fn only_lone_pictures_stand_without_a_bubble_in_messages() {
+    fn only_lone_pictures_stand_without_a_bubble_in_messages_and_whatsapp() {
         let photo = |caption: Option<&str>| Message {
             content: Content::Image {
                 caption: caption.map(Into::into),
@@ -15603,12 +15625,13 @@ mod reaction_tests {
             f32::from(widgets::MESSAGES_BUBBLE_RADIUS)
         );
         assert!(bare_picture(&Palette::messages_light(), &photo(None)));
-        // WhatsApp's bubbles keep their frame around every picture.
-        assert!(!bare_picture(&Palette::dark(), &photo(None)));
+        // WhatsApp now draws a lone photo frameless too; Zeus keeps its ring.
+        assert!(bare_picture(&Palette::dark(), &photo(None)));
         assert_eq!(
             picture_radius(&Palette::dark(), &photo(None)),
-            f32::from(widgets::BUBBLE_RADIUS) - 4.0
+            f32::from(widgets::BUBBLE_RADIUS)
         );
+        assert!(!bare_picture(&Palette::nothing_dark(), &photo(None)));
         // A caption, a quote or the forwarded label keep the bubble.
         assert!(!bare_picture(&messages, &photo(Some("Look"))));
         let mut forwarded = photo(None);
