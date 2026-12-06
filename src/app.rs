@@ -1102,6 +1102,9 @@ pub struct App {
     /// Sleep and wake as the system reports them. Tests and demo runs get a
     /// fixed one that reads nothing from the machine.
     power: fastframe_power::Power,
+    /// Last observed `power.conditions().online`, so a false -> true recovery
+    /// after sleep or a drop nudges every account to reconnect immediately.
+    network_online: bool,
     /// The desktop portal's light or dark preference, which winit does not
     /// report on Linux. Tests and demo runs read none.
     #[cfg(target_os = "linux")]
@@ -1552,6 +1555,7 @@ impl App {
             .ok();
         let power_waker = waker.clone();
         app.power = fastframe_power::Power::spawn(move || power_waker.wake());
+        app.network_online = app.power.conditions().online;
         #[cfg(target_os = "linux")]
         {
             let appearance_waker = waker.clone();
@@ -1913,6 +1917,7 @@ impl App {
             waker,
             tray: None,
             power: fastframe_power::Power::fixed(Default::default()),
+            network_online: true,
             #[cfg(target_os = "linux")]
             system_appearance: None,
             #[cfg(test)]
@@ -11481,6 +11486,7 @@ impl App {
     /// waiting for their debounced save are saved before the machine sleeps
     /// or the session ends.
     fn handle_power(&mut self) {
+        let mut nudge = false;
         for event in self.power.events() {
             match event {
                 fastframe_power::Event::Suspending(ack)
@@ -11491,10 +11497,21 @@ impl App {
                     ack.done();
                 }
                 fastframe_power::Event::Resumed => {
-                    for account in &self.accounts {
-                        account.backend.send(Command::Resumed);
-                    }
+                    nudge = true;
                 }
+            }
+        }
+        // Windows often fires Resumed before Wi-Fi/Ethernet comes back. When
+        // connectivity returns (false -> true), nudge every account again so
+        // it does not sit in slow reconnect backoff.
+        let online = self.power.conditions().online;
+        if !self.network_online && online {
+            nudge = true;
+        }
+        self.network_online = online;
+        if nudge {
+            for account in &self.accounts {
+                account.backend.send(Command::Resumed);
             }
         }
     }
@@ -16335,6 +16352,33 @@ mod tests {
         app.handle_power();
         assert!(!app.settings_dirty, "saved before sleeping");
         assert!(commands.try_recv().is_err());
+    }
+
+    /// Windows often reports the wake before Wi-Fi is back, so the network
+    /// coming back reconnects every account again, once per return.
+    #[test]
+    fn the_network_coming_back_reconnects_every_account_once() {
+        let mut app = app();
+        let (backend, mut commands) = Backend::recording();
+        app.backend = backend;
+        let online = |online| fastframe_power::Conditions {
+            online,
+            ..Default::default()
+        };
+        app.handle_power();
+        assert!(commands.try_recv().is_err(), "online from the start");
+        app.power.set_conditions(online(false));
+        app.handle_power();
+        assert!(commands.try_recv().is_err(), "going offline asks nothing");
+        app.power.set_conditions(online(true));
+        app.handle_power();
+        assert!(matches!(commands.try_recv(), Ok(Command::Resumed)));
+        assert!(commands.try_recv().is_err(), "once per return");
+        app.handle_power();
+        assert!(
+            commands.try_recv().is_err(),
+            "not again while it stays online"
+        );
     }
 
     /// A settings save hands its bytes to the file writer and returns while

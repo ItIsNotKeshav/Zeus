@@ -60,6 +60,12 @@ impl LinkStatus {
         matches!(self, Self::Connected)
     }
 
+    /// Dialing, or dropped with the library's automatic reconnection active:
+    /// a linked account that should be connected again soon.
+    pub fn is_recovering(&self) -> bool {
+        matches!(self, Self::Connecting | Self::Disconnected { .. })
+    }
+
     /// Stable, non-sensitive description suitable for the desktop log.
     pub(crate) fn log_label(&self) -> &'static str {
         match self {
