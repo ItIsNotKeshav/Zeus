@@ -6457,7 +6457,7 @@ mod tests {
     }
 
     #[test]
-    fn locked_folder_explains_its_read_only_state() {
+    fn locked_chats_can_be_written_to_once_the_folder_is_open() {
         let mut app = app();
         apply_flags(&mut app, Some("locked-open"));
         let ctx = egui::Context::default();
@@ -6467,30 +6467,93 @@ mod tests {
             app.search.is_empty(),
             "unlocking must not expose the code in search"
         );
-        ctx.enable_accesskit();
-        assert!(!app.current_chat().unwrap().can_send());
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(1180.0, 780.0),
-                )),
-                ..Default::default()
-            },
-            |ui| app.frame_ui(ui),
-        );
-        output.textures_delta.clear();
-        let tree = output.platform_output.accesskit_update.unwrap();
-        let labels: Vec<_> = tree
-            .nodes
-            .iter()
-            .filter_map(|(_, node)| node.label().or_else(|| node.value()))
-            .collect();
+        assert!(app.current_chat().unwrap().can_send());
+        let labels = accessible_labels(&mut app, &ctx);
         assert!(
-            labels.contains(&"Locked chats are read-only in Zeus"),
+            !labels.iter().any(|label| label.contains("read-only")),
             "{labels:?}"
         );
-        assert!(!labels.contains(&"admins"));
+    }
+
+    /// Settings' locked chats code takes what is typed: clicking the field and
+    /// typing a code stores it once Enter ends the typing.
+    #[test]
+    fn the_locked_chats_code_can_be_typed_in_settings() {
+        let mut app = app();
+        app.page = Page::Settings;
+        app.settings_search = "Locked chats code".into();
+        app.settings.set_chat_lock_code(None);
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        render(&mut app, &ctx);
+        let run = |app: &mut App, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            let scale = ctx.pixels_per_point() as f64;
+            output.platform_output.accesskit_update.and_then(|tree| {
+                tree.nodes.iter().find_map(|(_, node)| {
+                    (node.label() == Some("Secret code")).then(|| {
+                        let b = node.bounds().unwrap();
+                        egui::pos2(
+                            ((b.x0 + b.x1) / 2.0 / scale) as f32,
+                            ((b.y0 + b.y1) / 2.0 / scale) as f32,
+                        )
+                    })
+                })
+            })
+        };
+        let field = run(&mut app, Vec::new()).expect("the code field is drawn");
+        run(&mut app, vec![egui::Event::PointerMoved(field)]);
+        for pressed in [true, false] {
+            run(
+                &mut app,
+                vec![egui::Event::PointerButton {
+                    pos: field,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
+        for key in ["1", "2", "3", "4"] {
+            run(&mut app, vec![egui::Event::Text(key.into())]);
+            run(&mut app, Vec::new());
+        }
+        assert!(
+            app.settings.chat_lock_code_hash.is_none(),
+            "nothing is saved half typed"
+        );
+        run(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        run(&mut app, Vec::new());
+        assert!(
+            app.settings.verifies_chat_lock_code("1234"),
+            "the typed code is stored"
+        );
     }
 
     /// Every label and value in the accessibility tree of one frame.
