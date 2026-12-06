@@ -175,6 +175,11 @@ pub(super) fn theme_card(ui: &mut egui::Ui, app: &mut App) {
         accent_swatches(ui, app);
         ui.add_space(theme::SPACE_S);
     });
+    #[cfg(any(test, feature = "demo"))]
+    if app.demo_popup.take() == Some("accent-picker") {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(accent_modal_id(), true));
+    }
     accent_modal(ui.ctx(), app);
 }
 

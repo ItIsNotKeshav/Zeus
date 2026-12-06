@@ -701,6 +701,10 @@ fn title_menu(app: &mut App, ui: &mut egui::Ui, buttons: f32, _macos: bool) {
         .interact(rect, title_menu_id(), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     theme::reveal_focus(&response);
+    #[cfg(any(test, feature = "demo"))]
+    if app.demo_popup == Some("title-menu") {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+    }
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
     let label = format!(
         "{title}, {}",

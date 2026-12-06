@@ -786,6 +786,11 @@ pub struct App {
     /// wherever the pointer rests.
     #[cfg(any(test, feature = "demo"))]
     pub demo_carry: Option<String>,
+    /// Demo/test: hold a popup open for a screenshot: `title-menu` (the
+    /// chat list's title menu) or `accent-picker` (Appearance's colour
+    /// wheel).
+    #[cfg(any(test, feature = "demo"))]
+    pub demo_popup: Option<&'static str>,
     /// What the demo's PDF viewer searches for as it opens.
     pub demo_pdf_search: Option<String>,
     /// Demo/test: keep the open chat's header menu open.
@@ -1763,6 +1768,8 @@ impl App {
             open_chat_menu: None,
             #[cfg(any(test, feature = "demo"))]
             demo_carry: None,
+            #[cfg(any(test, feature = "demo"))]
+            demo_popup: None,
             demo_pdf_search: None,
             #[cfg(any(test, feature = "demo"))]
             open_header_menu: None,
