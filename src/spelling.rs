@@ -84,7 +84,8 @@ static LOADED: Mutex<Option<Loaded>> = Mutex::new(None);
 /// dictionary read, a word ignored. Part of the key a view caches marks by.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
-/// See [`GENERATION`].
+/// A count that goes up whenever the same text can get another answer: a
+/// dictionary read, a word ignored. Views cache their marks under it.
 pub fn generation() -> u64 {
     GENERATION.load(Ordering::Relaxed)
 }
