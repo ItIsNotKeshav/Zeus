@@ -7040,7 +7040,7 @@ impl App {
     }
 
     /// Files a picked mention for the demo's composer pages.
-    #[cfg(feature = "demo")]
+    #[cfg(any(test, feature = "demo"))]
     pub(crate) fn demo_pick_mention(&mut self, id: String, name: String) {
         self.composer_mentions.push(ComposerMention { id, name });
     }
