@@ -15336,9 +15336,15 @@ mod reaction_tests {
         // A photo, then text of the other side: the run ends, the text tails.
         let run = [text.clone(), photo.clone(), mine, text.clone()];
         assert!(last_bubble_of_run(&messages, &run, 0));
-        // WhatsApp frames the photo, so there it is the last bubble.
-        assert!(!last_bubble_of_run(
+        // WhatsApp draws a lone photo frameless now too; Zeus frames it, so
+        // there it is the last bubble.
+        assert!(last_bubble_of_run(
             &Palette::dark(),
+            &[text.clone(), photo.clone()],
+            0
+        ));
+        assert!(!last_bubble_of_run(
+            &Palette::nothing_dark(),
             &[text.clone(), photo.clone()],
             0
         ));
