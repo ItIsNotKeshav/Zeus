@@ -41,7 +41,7 @@ pub(super) fn swipe_to_reply(
         lane,
         pull,
         reply,
-        &view.palette,
+        &view.chat_palette,
     );
     // The hover buttons would ride along into the badge's space.
     ctx.data_mut(|data| data.insert_temp(id.with("swiping"), pulled > 0.0));
@@ -1869,7 +1869,8 @@ pub(super) fn editing_label(
         (bubble.left_top(), egui::Align2::LEFT_BOTTOM)
     };
     let label = crate::i18n::gettext(view.locale, "Editing message");
-    let palette = view.palette;
+    // It floats over the chat, above the bubble, so in the chat's colours.
+    let palette = view.chat_palette;
     egui::Area::new(id)
         .order(egui::Order::Tooltip)
         .interactable(false)
