@@ -5,11 +5,42 @@ The laptop is drawn here with Pillow, so there is no third-party artwork or
 licence to track. Usage:
 
     scripts/macbook-mockup.py shot.png out.png [--bg light|dark|#rrggbb]
+    scripts/macbook-mockup.py dark.png out.png --split light.png --bg split
+
+--split puts a second screenshot of the same size on the left of a diagonal
+cut, so one screen shows both (the README's light and dark hero). --bg split
+fades the backdrop from the light preset to the dark one to match.
 """
 import argparse
 from PIL import Image, ImageDraw, ImageFilter
 
 SS = 2  # draw at 2x and downsample for smooth edges
+
+
+PRESETS = {"light": (238, 240, 244), "dark": (24, 25, 29)}
+
+
+def backdrop(size, bg):
+    """A flat colour, or for "split" a left-to-right fade from light to dark."""
+    if bg != "split":
+        return Image.new("RGBA", size, bg + (255,))
+    w, h = size
+    a, b = PRESETS["light"], PRESETS["dark"]
+    row = Image.new("RGBA", (w, 1))
+    for x in range(w):
+        t = min(1.0, max(0.0, (x / (w - 1) - 0.3) / 0.4))
+        row.putpixel((x, 0), tuple(round(a[i] + (b[i] - a[i]) * t) for i in range(3)) + (255,))
+    return row.resize(size)
+
+
+def split(right, left):
+    """Show `left` on the left of a diagonal cut across `right`."""
+    w, h = right.size
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).polygon([(0, 0), (int(w * 0.58), 0), (int(w * 0.42), h), (0, h)], fill=255)
+    out = right.convert("RGB")
+    out.paste(left.convert("RGB").resize((w, h)), (0, 0), mask)
+    return out
 
 
 def frame(shot, bg):
@@ -23,7 +54,7 @@ def frame(shot, bg):
     cw = lid_w + 2 * pad
     ch = lid_h + base_h + 2 * pad
     s = SS
-    canvas = Image.new("RGBA", (cw * s, ch * s), bg + (255,))
+    canvas = backdrop((cw * s, ch * s), bg)
     lx, ly = pad * s, pad * s
 
     # soft ground shadow
@@ -73,11 +104,15 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("shot")
     p.add_argument("out")
-    p.add_argument("--bg", default="light", help="light, dark, or #rrggbb")
+    p.add_argument("--bg", default="light", help="light, dark, split, or #rrggbb")
+    p.add_argument("--split", help="a second shot to show left of a diagonal cut")
     a = p.parse_args()
-    presets = {"light": (238, 240, 244), "dark": (24, 25, 29)}
-    bg = presets.get(a.bg) or tuple(int(a.bg.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
-    frame(Image.open(a.shot), bg).convert("RGB").save(a.out, optimize=True)
+    bg = a.bg if a.bg == "split" else (
+        PRESETS.get(a.bg) or tuple(int(a.bg.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)))
+    shot = Image.open(a.shot)
+    if a.split:
+        shot = split(shot, Image.open(a.split))
+    frame(shot, bg).convert("RGB").save(a.out, optimize=True)
 
 
 if __name__ == "__main__":
