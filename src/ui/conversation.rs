@@ -2168,9 +2168,10 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                 };
                                 let wrap = ui.available_width();
                                 ui.ctx().data_mut(|data| data.insert_temp(wrap_id, wrap));
-                                let selection_before = egui::TextEdit::load_state(ui.ctx(), id)
-                                    .and_then(|state| state.cursor.char_range())
-                                    .filter(|range| !range.is_empty());
+                                let range_before = egui::TextEdit::load_state(ui.ctx(), id)
+                                    .and_then(|state| state.cursor.char_range());
+                                let selection_before =
+                                    range_before.filter(|range| !range.is_empty());
                                 let mut output = egui::TextEdit::multiline(&mut app.composer)
                                     .id(id)
                                     .frame(Frame::NONE)
@@ -2217,6 +2218,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                     output.cursor_range = Some(range);
                                     egui::TextEdit::store_state(ui.ctx(), id, output.state.clone());
                                 }
+                                reveal_caret(ui, id, &output, range_before);
                                 for (start, length, cluster) in &clusters {
                                     let Some(bounds) = crate::bidi::char_bounds(
                                         &output.galley,
@@ -2694,6 +2696,62 @@ const COMPOSER_INSET: i8 = 2;
 pub(crate) const COMPOSER_OUTER_GAP: f32 = 8.0;
 /// From the emoji button's edge to the text.
 pub(crate) const COMPOSER_TEXT_GAP: f32 = 10.0;
+
+/// How long after an edit or a caret move the composer keeps scrolling its
+/// caret back into view, in seconds: long enough to cover the frames the field
+/// takes to grow to its new height.
+const CARET_REVEAL: f64 = 0.3;
+
+/// Keeps the composer's caret in view once its draft outgrows the field.
+///
+/// egui scrolls to the caret only in the frame of the edit, while the scroll
+/// area still has the height of the text before it: a pasted paragraph or a
+/// new line past the sixth left the caret below the field, out of sight until
+/// the next keystroke, and a paste of many lines showed only the first six.
+/// For a short while after the text or the caret changes, scroll the caret
+/// into view again from the frame's own layout whenever it is out of view.
+fn reveal_caret(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    output: &egui::text_edit::TextEditOutput,
+    range_before: Option<egui::text::CCursorRange>,
+) {
+    let until_id = id.with("reveal-caret");
+    let now = ui.input(|input| input.time);
+    let response = &output.response.response;
+    let moved = response.changed()
+        || response.gained_focus()
+        || (output.cursor_range.is_some() && output.cursor_range != range_before);
+    let mut until = ui.ctx().data(|data| data.get_temp::<f64>(until_id));
+    if moved && response.has_focus() {
+        until = Some(now + CARET_REVEAL);
+    }
+    // Scrolling by hand takes over: the field must not pull the caret back.
+    if ui.input(|input| input.smooth_scroll_delta.y != 0.0)
+        && ui.rect_contains_pointer(ui.clip_rect())
+    {
+        until = None;
+    }
+    let Some(deadline) = until.filter(|deadline| now < *deadline) else {
+        ui.ctx().data_mut(|data| data.remove::<f64>(until_id));
+        return;
+    };
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(until_id, deadline));
+    let Some(range) = output.cursor_range.filter(|_| response.has_focus()) else {
+        return;
+    };
+    let caret = output
+        .galley
+        .pos_from_cursor(range.primary)
+        .translate(output.galley_pos.to_vec2() - vec2(output.galley.rect.left(), 0.0));
+    if !ui.clip_rect().contains_rect(caret) {
+        // At once, as a text field follows its caret: easing there behind
+        // each keystroke left the caret out of view while typing.
+        ui.scroll_to_rect_animation(caret, None, egui::style::ScrollAnimation::none());
+    }
+    ui.ctx().request_repaint();
+}
 
 /// Where the composer's text was painted in the frame's last pass, for
 /// layout tests.
