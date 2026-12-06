@@ -58,6 +58,7 @@ pub mod opener;
 pub mod pacing;
 pub mod paths;
 pub mod pdf;
+pub mod photo_crop;
 pub mod privacy;
 pub mod proxy;
 pub mod qr;

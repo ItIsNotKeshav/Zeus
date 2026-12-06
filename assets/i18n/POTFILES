@@ -18,6 +18,7 @@ src/ui/picker.rs
 src/ui/pane.rs
 src/privacy.rs
 src/ui/image_editor.rs
+src/ui/photo_crop.rs
 src/ui/image_preview.rs
 src/ui/lock.rs
 src/notify.rs
