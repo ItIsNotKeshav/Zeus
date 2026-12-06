@@ -8,14 +8,14 @@ pub(super) const QUOTE_SIDE: i8 = 10;
 pub(super) const CARD_RING: i8 = 6;
 
 /// How far a card at a bubble's edge (a quote, a link preview) reaches past
-/// the bubble's text padding, and how round it is. In the Nothing style it
-/// sits in a thin even ring, its corners following the bubble's 18, while
-/// the text keeps the wider padding; elsewhere it keeps to the padding.
+/// the bubble's text padding, and how round it is. In the Zeus and Messages
+/// styles it sits in a thin even ring, its corners following the bubble's,
+/// while the text keeps the wider padding; WhatsApp's keeps to the padding.
 pub(super) fn edge_card(ui: &egui::Ui, palette: &Palette, radius: u8) -> (Margin, u8) {
-    if palette.bubbles != theme::BubbleStyle::Nothing {
+    if palette.bubbles == theme::BubbleStyle::WhatsApp {
         return (Margin::ZERO, radius);
     }
-    let pad = NOTHING_TEXT_MARGIN;
+    let pad = text_bubble_margin(palette);
     // Nothing drawn above it yet: it meets the bubble's top too.
     let top = if ui.min_rect().height() < 1.0 {
         CARD_RING - pad.top
@@ -30,7 +30,7 @@ pub(super) fn edge_card(ui: &egui::Ui, palette: &Palette, radius: u8) -> (Margin
             top,
             bottom: 0,
         },
-        widgets::NOTHING_BUBBLE_RADIUS - CARD_RING as u8,
+        bubble_radius(palette) - CARD_RING as u8,
     )
 }
 
