@@ -2999,6 +2999,11 @@ pub(crate) fn reply_strip_id() -> egui::Id {
 #[derive(Clone)]
 struct View<'a> {
     palette: Palette,
+    /// The chat's own palette, outside any bubble. [`View::palette`] turns
+    /// into the bubble's inside a message (white text on the Black accent's
+    /// ink bubbles and on Light Messages' blue), so menus, popups and labels
+    /// that float over the chat from a bubble draw with this one instead.
+    chat_palette: Palette,
     locale: crate::i18n::Locale,
     chat: &'a Chat,
     /// The loaded messages, where a quote finds the picture it quotes.
@@ -3370,6 +3375,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     }
     let view = View {
         palette,
+        chat_palette: palette,
         locale: app.locale,
         chat,
         messages: &conversation.messages,
@@ -5260,18 +5266,18 @@ fn reaction_affordance(
     let opacity = |focused: bool| if focused { 1.0 } else { fade };
     if ui.is_rect_visible(rect) && opacity(response.has_focus()) > 0.0 {
         let opacity = opacity(response.has_focus());
-        floating_circle(ui, &view.palette, rect, response.hovered(), opacity);
+        floating_circle(ui, &view.chat_palette, rect, response.hovered(), opacity);
         theme::paint_icon(
             ui,
             Icon::Smile,
             rect.shrink(5.0),
             15.0,
             if response.hovered() {
-                view.palette.text
-            } else if view.palette.whatsapp && view.palette.dark {
+                view.chat_palette.text
+            } else if view.chat_palette.whatsapp && view.chat_palette.dark {
                 Color32::from_rgb(0xe3, 0xe4, 0xe4)
             } else {
-                view.palette.secondary
+                view.chat_palette.secondary
             }
             .gamma_multiply(opacity),
         );
@@ -5298,16 +5304,16 @@ fn reaction_affordance(
     theme::reveal_focus(&reply);
     if ui.is_rect_visible(reply_rect) && opacity(reply.has_focus()) > 0.0 {
         let opacity = opacity(reply.has_focus());
-        floating_circle(ui, &view.palette, reply_rect, reply.hovered(), opacity);
+        floating_circle(ui, &view.chat_palette, reply_rect, reply.hovered(), opacity);
         theme::paint_icon(
             ui,
             Icon::Reply,
             reply_rect.shrink(5.0),
             15.0,
             if reply.hovered() {
-                view.palette.text
+                view.chat_palette.text
             } else {
-                view.palette.secondary
+                view.chat_palette.secondary
             }
             .gamma_multiply(opacity),
         );
@@ -6422,10 +6428,16 @@ fn bubble_frame(
     } else {
         popup.at_pointer_fixed()
     };
-    let menu = popup.show_lifted(ui.ctx(), &palette, |ui| {
+    // The menu floats over the chat, not the bubble: in the bubble's own
+    // colours its text would be white on white glass under ink bubbles.
+    let menu_view = View {
+        palette: view.chat_palette,
+        ..*view
+    };
+    let menu = popup.show_lifted(ui.ctx(), &view.chat_palette, |ui| {
         context_menu(
             ui,
-            view,
+            &menu_view,
             menu_target,
             album.unwrap_or_default(),
             MenuOrigin::Chat,
@@ -7840,6 +7852,7 @@ pub(crate) fn list_menu(
     let keyboard_navigation = std::cell::Cell::new(false);
     let view = View {
         palette: app.palette,
+        chat_palette: app.palette,
         locale: app.locale,
         chat,
         messages: &[],
@@ -7908,6 +7921,7 @@ pub(crate) fn still_transcript(
     let said = status_rows(messages, chat.kind, app.account_receipts_off, now, false);
     let view = View {
         palette,
+        chat_palette: palette,
         locale: app.locale,
         chat,
         messages,
@@ -10470,14 +10484,14 @@ fn rich_body(
             egui::Popup::menu(&link)
                 .id(link.id.with("popup"))
                 .width(widgets::menu_width(ui, &menu_labels, true))
-                .frame(widgets::menu_frame(&view.palette))
+                .frame(widgets::menu_frame(&view.chat_palette))
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                 .show_frosted(ui.ctx(), |ui| {
                     #[cfg(test)]
                     let message_rect =
                         Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 28.0));
                     let message_clicked =
-                        widgets::menu_item(ui, &view.palette, None, message_number.as_ref());
+                        widgets::menu_item(ui, &view.chat_palette, None, message_number.as_ref());
                     #[cfg(test)]
                     ui.ctx().data_mut(|data| {
                         data.insert_temp(link.id.with("test-message-action"), message_rect);
@@ -10495,7 +10509,7 @@ fn rich_body(
                         Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 28.0));
                     let copy_clicked = widgets::menu_item(
                         ui,
-                        &view.palette,
+                        &view.chat_palette,
                         Some(Icon::Copy),
                         copy_number.as_ref(),
                     );
@@ -14402,6 +14416,7 @@ END:VCARD"
         let keyboard_navigation = std::cell::Cell::new(false);
         let view = View {
             palette: Palette::dark(),
+            chat_palette: Palette::dark(),
             locale: app.locale,
             chat: &chat,
             messages: &[],
@@ -14859,6 +14874,7 @@ END:VCARD"
                 palette.bubbles = style;
                 let view = View {
                     palette,
+                    chat_palette: palette,
                     time_inside: false,
                     ..*view
                 };
@@ -15934,7 +15950,11 @@ mod reaction_tests {
             for (style, captioned, (width, height), screen) in cases {
                 let mut palette = view.palette;
                 palette.bubbles = style;
-                let view = View { palette, ..*view };
+                let view = View {
+                    palette,
+                    chat_palette: palette,
+                    ..*view
+                };
                 let mut message = crate::archive::tests::message(&view.chat.id, "sent", 0, true);
                 message.content = Content::Image {
                     caption: captioned.then(|| "Caption fixture".to_owned()),
