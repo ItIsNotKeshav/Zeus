@@ -997,6 +997,7 @@ mod tests {
         let place = crate::chat_themes::CustomAccent {
             hue: 120.0,
             strength: 0.8,
+            gray: None,
         };
         let custom_rgb = place.rgb(true);
         let custom = doodle_accent(DoodleColor::Custom, Some(place), palette_accent, true).unwrap();

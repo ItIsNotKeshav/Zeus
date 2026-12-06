@@ -300,6 +300,16 @@ impl ChatFilter {
         Self::Channels,
     ];
 
+    /// The filters the chips under the search field offer: every one but
+    /// Channels, which the title's menu lists beside Chats.
+    pub const CHIPS: [Self; 5] = [
+        Self::All,
+        Self::Unread,
+        Self::Private,
+        Self::Favorites,
+        Self::Groups,
+    ];
+
     pub fn label(self, locale: crate::i18n::Locale) -> std::borrow::Cow<'static, str> {
         use crate::i18n::gettext;
         match self {

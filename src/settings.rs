@@ -2010,6 +2010,7 @@ mod tests {
             doodle_custom: Some(crate::chat_themes::CustomAccent {
                 hue: 200.0,
                 strength: 0.7,
+                gray: None,
             }),
             ..Settings::default()
         };
@@ -2028,6 +2029,7 @@ mod tests {
             custom_accent: Some(crate::chat_themes::CustomAccent {
                 hue: 42.0,
                 strength: 0.5,
+                gray: None,
             }),
             tint_wallpaper: true,
             ..Settings::default()

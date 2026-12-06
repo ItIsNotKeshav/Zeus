@@ -174,7 +174,10 @@ impl ChatTheme {
         // The picked accent washes the surfaces; with none, the theme's own hue.
         let mut base = base;
         if let Some(strength) = self.tint_strength(dark) {
+            // Black and greys would only darken or dull the theme: it keeps
+            // its own hue under them.
             let tint = chosen
+                .filter(|rgb| !neutral_rgb(*rgb))
                 .map(|[r, g, b]| Color32::from_rgb(r, g, b))
                 .or_else(|| self.own_tint(dark).map(rgb));
             if let Some(tint) = tint {
@@ -185,7 +188,9 @@ impl ChatTheme {
             return base;
         };
         let mut palette = base.with_accent(rgb);
-        if self == Self::Messages {
+        // Ink keeps its black bubbles in the dark: the Messages wash would
+        // turn them white under white text.
+        if self == Self::Messages && !(dark && rgb == crate::theme::INK_ACCENT) {
             // Messages draws your own balloons saturated, lightest at the
             // top of the view: the accent stands in for its blue, with the
             // accent itself as the deeper end.
@@ -228,6 +233,11 @@ pub enum Accent {
     /// The theme's own accent.
     #[default]
     Theme,
+    /// Ink black: buttons, and your own bubbles with white text on them.
+    /// A dark window keeps its light buttons, which black would hide.
+    Black,
+    /// A neutral grey for buttons, links and your own bubbles.
+    Gray,
     Red,
     Orange,
     Yellow,
@@ -239,8 +249,10 @@ pub enum Accent {
 }
 
 impl Accent {
-    pub const ALL: [Accent; 9] = [
+    pub const ALL: [Accent; 11] = [
         Self::Theme,
+        Self::Black,
+        Self::Gray,
         Self::Red,
         Self::Orange,
         Self::Yellow,
@@ -254,6 +266,8 @@ impl Accent {
     pub fn label(self) -> &'static str {
         match self {
             Self::Theme => "Theme",
+            Self::Black => "Black",
+            Self::Gray => "Gray",
             Self::Red => "Red",
             Self::Orange => "Orange",
             Self::Yellow => "Yellow",
@@ -275,11 +289,21 @@ impl Accent {
             .or_else(|| accent.rgb())
     }
 
+    /// Whether the accent has no hue: black or grey, which the wheel does
+    /// not hold, so a pick on it never lands on them.
+    pub fn neutral(self) -> bool {
+        matches!(self, Self::Black | Self::Gray)
+    }
+
     /// The accent as RGB, the system colours of macOS in Dark Aqua; `None`
     /// keeps the theme's.
     pub fn rgb(self) -> Option<[u8; 3]> {
         match self {
             Self::Theme => None,
+            // Pure black, which no place on the wheel gives: the palette
+            // draws it as ink (see `Palette::with_accent`).
+            Self::Black => Some(crate::theme::INK_ACCENT),
+            Self::Gray => Some([0x8e, 0x8e, 0x93]),
             Self::Red => Some([0xff, 0x45, 0x3a]),
             Self::Orange => Some([0xff, 0x9f, 0x0a]),
             Self::Yellow => Some([0xff, 0xd6, 0x0a]),
@@ -300,6 +324,12 @@ impl Accent {
 pub struct CustomAccent {
     pub hue: f32,
     pub strength: f32,
+    /// A grey from the picker's row of greys instead of a place on the
+    /// wheel: its OKLab lightness, the same in both modes. Zero is black,
+    /// drawn as [`Accent::Black`] is. Releases before it read the place on
+    /// the wheel and leave this out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gray: Option<f32>,
 }
 
 impl CustomAccent {
@@ -315,6 +345,9 @@ impl CustomAccent {
     /// at a fixed lightness, chroma growing with strength and pulled in
     /// until it fits sRGB.
     pub fn rgb(self, dark: bool) -> [u8; 3] {
+        if let Some(lightness) = self.gray {
+            return Self::gray_rgb(lightness);
+        }
         let l = Self::lightness(dark);
         let hue = self.hue.to_radians();
         let mut chroma = self.strength.clamp(0.0, 1.0) * Self::MAX_CHROMA;
@@ -327,9 +360,33 @@ impl CustomAccent {
         }
     }
 
+    /// A grey from the picker's row of greys, at `lightness`.
+    pub fn gray(lightness: f32) -> Self {
+        Self {
+            hue: 0.0,
+            strength: 1.0,
+            gray: Some(lightness.clamp(0.0, 1.0)),
+        }
+    }
+
+    /// The colour of a grey at OKLab `lightness`: black at zero, which the
+    /// palette draws as ink.
+    pub fn gray_rgb(lightness: f32) -> [u8; 3] {
+        if lightness <= 0.0 {
+            return crate::theme::INK_ACCENT;
+        }
+        let lin = oklab_to_linear(lightness.min(1.0), 0.0, 0.0);
+        lin.map(|c| (encode(c.clamp(0.0, 1.0)) * 255.0).round() as u8)
+    }
+
     /// The same, as a function of its parts, for drawing each dot of the wheel.
     pub fn wheel_rgb(hue: f32, strength: f32, dark: bool) -> [u8; 3] {
-        Self { hue, strength }.rgb(dark)
+        Self {
+            hue,
+            strength,
+            gray: None,
+        }
+        .rgb(dark)
     }
 
     /// The place on the wheel nearest an sRGB colour: its OKLCH hue, and its
@@ -340,8 +397,17 @@ impl CustomAccent {
         let [_, a, b] = linear_to_oklab(lin);
         let hue = b.atan2(a).to_degrees().rem_euclid(360.0);
         let strength = (a.hypot(b) / Self::MAX_CHROMA).clamp(0.0, 1.0);
-        Self { hue, strength }
+        Self {
+            hue,
+            strength,
+            gray: None,
+        }
     }
+}
+
+/// Whether `rgb` has next to no hue: black, white or a grey.
+fn neutral_rgb([r, g, b]: [u8; 3]) -> bool {
+    r.max(g).max(b) - r.min(g).min(b) < 8
 }
 
 fn decode(c: f32) -> f32 {
@@ -604,6 +670,7 @@ mod tests {
                     let own = CustomAccent {
                         hue: h as f32,
                         strength,
+                        gray: None,
                     };
                     let lin = own.rgb(dark).map(|c| decode(f32::from(c) / 255.0));
                     assert!(lin.iter().all(|c| (-0.01..=1.01).contains(c)));
@@ -621,6 +688,7 @@ mod tests {
         let own = CustomAccent {
             hue: 200.0,
             strength: 0.5,
+            gray: None,
         };
         let back = CustomAccent::nearest(own.rgb(true));
         assert!((back.strength - 0.5).abs() < 0.05, "{back:?}");
@@ -631,6 +699,7 @@ mod tests {
         let own = Some(CustomAccent {
             hue: 120.0,
             strength: 0.0,
+            gray: None,
         });
         for dark in [true, false] {
             let plain = ChatTheme::Zeus.palette(dark, Accent::Theme);
@@ -639,6 +708,7 @@ mod tests {
             let far = Some(CustomAccent {
                 hue: 120.0,
                 strength: 0.8,
+                gray: None,
             });
             let moved = ChatTheme::Zeus.palette_with(dark, Accent::Theme, far);
             assert_ne!(plain.accent, moved.accent);

@@ -6512,7 +6512,7 @@ struct QuoteColours {
 /// fills and blues of the macOS app. Elsewhere the bar and name take `tint`,
 /// the quoted sender's colour, over the window's.
 fn quote_colours(palette: &Palette, own: bool, tint: impl FnOnce() -> Color32) -> QuoteColours {
-    if own && palette.bubbles == theme::BubbleStyle::Messages {
+    if own && (palette.bubbles == theme::BubbleStyle::Messages || palette.own_bubble_inverted()) {
         return QuoteColours {
             fill: Color32::WHITE.gamma_multiply(0.15),
             bar: Color32::WHITE.gamma_multiply(0.6),

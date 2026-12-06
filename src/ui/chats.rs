@@ -483,7 +483,7 @@ fn header(app: &mut App, ui: &mut egui::Ui) -> Rect {
             ui.ctx()
                 .data_mut(|data| data.insert_temp(header_row_id(), row.response.rect));
 
-            ui.add_space(4.0);
+            ui.add_space(header_search_gap(ui.ctx()));
             search_and_filters(app, ui);
         })
         .response
@@ -587,6 +587,18 @@ fn sync_mark(app: &App, ui: &mut egui::Ui, width: f32) {
         .paint_at(ui, icon);
 }
 
+/// The room between the header's first row and the search field under it,
+/// which Settings' column keeps too, so the two headers match.
+pub(crate) fn header_search_gap(ctx: &egui::Context) -> f32 {
+    if theme::macos_chrome(ctx) { 8.0 } else { 4.0 }
+}
+
+/// How far into the header's first row the title's text starts, past the
+/// menu button's inset: where Settings' column puts its title too.
+pub(crate) fn title_text_lead(ui: &egui::Ui) -> f32 {
+    (title_lead(ui) - TITLE_INSET).max(0.0) + TITLE_INSET
+}
+
 /// How far into the header's first row its title starts: on the line of the
 /// rows' avatars, inside the cards the header spans, or right of the macOS
 /// traffic lights, which lie over the header now that the list runs to the
@@ -630,6 +642,28 @@ fn shown_list(app: &App) -> Destination {
     }
 }
 
+/// A row of the title's menu: one of the lists the rail led to, or the
+/// followed channels, which are the chat list under its Channels filter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TitleEntry {
+    List(Destination),
+    Channels,
+}
+
+/// What the title names: the list on screen, or Channels while the chat
+/// list shows only them.
+fn shown_entry(app: &App) -> TitleEntry {
+    let shown = shown_list(app);
+    if shown == Destination::Chats
+        && app.chat_filter == ChatFilter::Channels
+        && app.label_filter.is_none()
+    {
+        TitleEntry::Channels
+    } else {
+        TitleEntry::List(shown)
+    }
+}
+
 /// The lists the title's menu offers, in its order: Chats, Starred,
 /// Archived, and Locked chats while there are any (or while the folder is
 /// what the column shows).
@@ -645,6 +679,16 @@ fn title_menu_entries(app: &App) -> Vec<Destination> {
     entries
 }
 
+/// The title menu's rows: the lists, with Channels after Chats.
+fn title_menu_rows(app: &App) -> Vec<TitleEntry> {
+    let mut rows: Vec<_> = title_menu_entries(app)
+        .into_iter()
+        .map(TitleEntry::List)
+        .collect();
+    rows.insert(1, TitleEntry::Channels);
+    rows
+}
+
 /// A list's name, as the title and its menu write it.
 fn list_title(list: Destination) -> &'static str {
     match list {
@@ -655,6 +699,14 @@ fn list_title(list: Destination) -> &'static str {
     }
 }
 
+/// A row's name, as the title and its menu write it.
+fn entry_title(entry: TitleEntry) -> &'static str {
+    match entry {
+        TitleEntry::List(list) => list_title(list),
+        TitleEntry::Channels => "Channels",
+    }
+}
+
 /// A list's icon in the title's menu, the one the rail gives it.
 fn list_icon(list: Destination) -> Icon {
     match list {
@@ -662,6 +714,14 @@ fn list_icon(list: Destination) -> Icon {
         Destination::Archived => Icon::Archive,
         Destination::Locked => Icon::Lock,
         _ => Icon::MessageCircle,
+    }
+}
+
+/// A row's icon in the title's menu.
+fn entry_icon(entry: TitleEntry) -> Icon {
+    match entry {
+        TitleEntry::List(list) => list_icon(list),
+        TitleEntry::Channels => Icon::Megaphone,
     }
 }
 
@@ -679,17 +739,39 @@ fn title_menu_actions(app: &App, list: Destination) -> Vec<Action> {
     actions
 }
 
+/// What picking a row of the title's menu does. Chats shows every chat
+/// again, leaving the Channels filter; Channels is the chat list under that
+/// filter, reached from wherever the column is.
+fn title_entry_actions(app: &App, entry: TitleEntry) -> Vec<Action> {
+    match entry {
+        TitleEntry::List(list) => {
+            let mut actions = title_menu_actions(app, list);
+            if list == Destination::Chats && app.chat_filter == ChatFilter::Channels {
+                actions.push(Action::SetChatFilter(ChatFilter::All));
+            }
+            actions
+        }
+        TitleEntry::Channels => {
+            let mut actions = Destination::Chats.actions(app);
+            if app.chat_filter != ChatFilter::Channels || app.label_filter.is_some() {
+                actions.push(Action::SetChatFilter(ChatFilter::Channels));
+            }
+            actions
+        }
+    }
+}
+
 /// The Chats tab's title: the name of the list on screen and a chevron, a
-/// button that opens the menu of the lists the column shows (Chats, Starred,
-/// Archived and Locked chats), in place of the rail's buttons for them. The
-/// name is cut short before the buttons after it, `buttons` points wide,
-/// but the chevron always shows, as the menu is the only way to those lists.
-/// Beside the macOS traffic lights the other lists' longer names are a size
-/// smaller, as their titles were there.
+/// button that opens the menu of the lists the column shows (Chats,
+/// Channels, Starred, Archived and Locked chats), in place of the rail's
+/// buttons for them. The name is cut short before the buttons after it,
+/// `buttons` points wide, but the chevron always shows, as the menu is the
+/// only way to those lists. While Channels is on screen, a right-click on
+/// the title mutes or unmutes every channel, as the Channels chip's did.
 fn title_menu(app: &mut App, ui: &mut egui::Ui, buttons: f32, _macos: bool) {
     let palette = app.palette;
-    let shown = shown_list(app);
-    let title = crate::i18n::gettext(app.locale, list_title(shown));
+    let shown = shown_entry(app);
+    let title = crate::i18n::gettext(app.locale, entry_title(shown));
     let size = theme::TEXT_LIST_TITLE;
     let spacing = ui.spacing().item_spacing.x;
     let room = (ui.available_width() - buttons - spacing).max(0.0);
@@ -708,7 +790,7 @@ fn title_menu(app: &mut App, ui: &mut egui::Ui, buttons: f32, _macos: bool) {
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
     let label = format!(
         "{title}, {}",
-        crate::i18n::gettext(app.locale, "switch to Starred or Archived")
+        crate::i18n::gettext(app.locale, "switch to Channels, Starred or Archived")
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), &label)
@@ -753,42 +835,69 @@ fn title_menu(app: &mut App, ui: &mut egui::Ui, buttons: f32, _macos: bool) {
     // Back's place in the order: the title leads out of the starred
     // messages, the archive and the locked folder as Back did.
     let response = response.tab_stop(Stop::Back);
-    let entries = title_menu_entries(app);
+    if shown == TitleEntry::Channels {
+        let now = crate::util::now();
+        let all_muted = app
+            .chats
+            .iter()
+            .filter(|chat| chat.is_channel())
+            .all(|chat| chat.muted(now));
+        response.context_menu(|ui| {
+            let (icon, label) = if all_muted {
+                (Icon::Bell, "Unmute all channels")
+            } else {
+                (Icon::BellOff, "Mute all channels")
+            };
+            if widgets::menu_item(ui, &palette, Some(icon), label) {
+                app.actions.push(Action::MuteAllChannels(!all_muted));
+                ui.close();
+            }
+        });
+    }
+    let entries = title_menu_rows(app);
     let labels: Vec<_> = entries
         .iter()
-        .map(|list| crate::i18n::gettext(app.locale, list_title(*list)))
+        .map(|entry| crate::i18n::gettext(app.locale, entry_title(*entry)))
         .collect();
     let names: Vec<&str> = labels.iter().map(|label| label.as_ref()).collect();
     let menu_width = (widgets::menu_width(ui, &names, true) + TITLE_MENU_TRAIL).max(180.0);
     let archived_unread = u32::try_from(app.archived_unread()).unwrap_or(u32::MAX);
+    let channels_unread = u32::try_from(app.unread_chats(ChatFilter::Channels)).unwrap_or(u32::MAX);
     let mut picked = None;
     egui::Popup::menu(&response)
         .width(menu_width)
         .show_tight(ui.ctx(), &palette, |ui| {
-            for (list, name) in entries.iter().zip(&names) {
-                let badge = if *list == Destination::Archived {
-                    archived_unread
-                } else {
-                    0
+            for (entry, name) in entries.iter().zip(&names) {
+                let badge = match entry {
+                    TitleEntry::List(Destination::Archived) => archived_unread,
+                    TitleEntry::Channels => channels_unread,
+                    TitleEntry::List(_) => 0,
                 };
-                if title_menu_row(ui, &palette, *list, name, *list == shown, badge) {
-                    picked = Some(*list);
+                if title_menu_row(
+                    ui,
+                    &palette,
+                    entry_icon(*entry),
+                    name,
+                    *entry == shown,
+                    badge,
+                ) {
+                    picked = Some(*entry);
                 }
             }
         });
-    if let Some(list) = picked {
-        let actions = title_menu_actions(app, list);
+    if let Some(entry) = picked {
+        let actions = title_entry_actions(app, entry);
         app.actions.extend(actions);
     }
 }
 
-/// One list in the title's menu: its icon and name, with a check on the one
-/// on screen and, for the archive, the count of its unread chats, as the
-/// rail's Archived button carries. Returns whether it was picked.
+/// One row in the title's menu: its icon and name, with a check on the one
+/// on screen and, for the archive and the channels, the count of their
+/// unread chats. Returns whether it was picked.
 fn title_menu_row(
     ui: &mut egui::Ui,
     palette: &Palette,
-    list: Destination,
+    icon: Icon,
     name: &str,
     current: bool,
     badge: u32,
@@ -823,8 +932,8 @@ fn title_menu_row(
             palette.secondary
         };
         let middle = rect.center().y;
-        let icon = Rect::from_center_size(pos2(rect.left() + 18.0, middle), Vec2::splat(16.0));
-        list_icon(list).image(tint, 16.0).paint_at(ui, icon);
+        let at = Rect::from_center_size(pos2(rect.left() + 18.0, middle), Vec2::splat(16.0));
+        icon.image(tint, 16.0).paint_at(ui, at);
         let mut right = rect.right() - 10.0;
         if badge > 0 {
             let at = pos2(right - 10.0, middle);
@@ -1178,7 +1287,7 @@ fn macos_header(app: &mut App, ui: &mut egui::Ui) -> Rect {
             });
             ui.ctx()
                 .data_mut(|data| data.insert_temp(header_row_id(), row.response.rect));
-            ui.add_space(8.0);
+            ui.add_space(header_search_gap(ui.ctx()));
             search_and_filters(app, ui);
         })
         .response
@@ -1213,7 +1322,7 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
     let output = widgets::chip_scroll_row(ui, "chat-filters", |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = vec2(4.0, 6.0);
-            for filter in ChatFilter::EVERY {
+            for filter in ChatFilter::CHIPS {
                 let count = match filter {
                     ChatFilter::All => 0,
                     _ => app.unread_chats(filter),
@@ -1234,34 +1343,11 @@ fn filter_chips(app: &mut App, ui: &mut egui::Ui) {
                     ChatFilter::Unread => Stop::Unread,
                     ChatFilter::Private => Stop::Private,
                     ChatFilter::Favorites => Stop::Favorites,
-                    ChatFilter::Groups => Stop::Groups,
-                    ChatFilter::Channels => Stop::Channels,
+                    ChatFilter::Groups | ChatFilter::Channels => Stop::Groups,
                 });
                 // Store the chip rect for interaction tests.
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(filter_chip_id(filter), chip.rect));
-                let chip = if filter == ChatFilter::Channels {
-                    let now = crate::util::now();
-                    let all_muted = app
-                        .chats
-                        .iter()
-                        .filter(|chat| chat.is_channel())
-                        .all(|chat| chat.muted(now));
-                    chip.context_menu(|ui| {
-                        let (icon, label) = if all_muted {
-                            (Icon::Bell, "Unmute all channels")
-                        } else {
-                            (Icon::BellOff, "Mute all channels")
-                        };
-                        if widgets::menu_item(ui, &palette, Some(icon), label) {
-                            app.actions.push(Action::MuteAllChannels(!all_muted));
-                            ui.close();
-                        }
-                    });
-                    chip
-                } else {
-                    chip
-                };
                 if chip.clicked() {
                     // A second click on the active chip returns to every chat.
                     let next = if selected { ChatFilter::All } else { filter };
@@ -4089,6 +4175,40 @@ mod tests {
                 .count(),
             1,
             "Chats leaves the folder once"
+        );
+    }
+
+    /// Channels sits in the title's menu after Chats, not among the chips:
+    /// picking it filters the chat list to the channels and names the
+    /// title, and Chats shows every chat again.
+    #[test]
+    fn channels_are_a_row_of_the_title_menu() {
+        use Destination::{Archived, Chats, Starred};
+        let (_directory, mut app, _ids, _ctx) = rail_app(2);
+        assert_eq!(
+            title_menu_rows(&app),
+            [
+                TitleEntry::List(Chats),
+                TitleEntry::Channels,
+                TitleEntry::List(Starred),
+                TitleEntry::List(Archived),
+            ]
+        );
+        assert!(!ChatFilter::CHIPS.contains(&ChatFilter::Channels));
+        assert!(
+            title_entry_actions(&app, TitleEntry::Channels)
+                .contains(&Action::SetChatFilter(ChatFilter::Channels))
+        );
+        app.chat_filter = ChatFilter::Channels;
+        assert_eq!(shown_entry(&app), TitleEntry::Channels);
+        assert!(
+            title_entry_actions(&app, TitleEntry::List(Chats))
+                .contains(&Action::SetChatFilter(ChatFilter::All))
+        );
+        app.show_archived = true;
+        assert_eq!(shown_entry(&app), TitleEntry::List(Archived));
+        assert!(
+            title_entry_actions(&app, TitleEntry::Channels).contains(&Action::ShowArchived(false))
         );
     }
 

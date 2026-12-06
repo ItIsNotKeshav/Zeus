@@ -303,6 +303,7 @@ fn wheel_at(rect: Rect, pointer: Pos2) -> CustomAccent {
     CustomAccent {
         hue: (HUE_AT_RIGHT - angle).rem_euclid(360.0),
         strength,
+        gray: None,
     }
 }
 
@@ -334,20 +335,20 @@ fn current_place(app: &App) -> CustomAccent {
         CustomAccent {
             hue: 0.0,
             strength: 0.0,
+            gray: None,
         },
         CustomAccent::nearest,
     )
 }
 
-/// Whether the theme's own accent is in use, so its swatch shows as chosen
-/// and the wheel shows no knob. The accent is independent of the theme: it
-/// lies over any of them, theme files included.
-fn own_accent(app: &App) -> bool {
-    app.settings.accent == Accent::Theme
-        && app
-            .settings
-            .custom_accent
-            .is_none_or(|custom| custom.strength <= CustomAccent::CENTRE)
+/// Whether the accent in use is a place on the wheel, so the wheel shows
+/// its knob: not the theme's own, black or a grey, which the row of greys
+/// under the wheel marks instead.
+fn knob_on_wheel(app: &App) -> bool {
+    match app.settings.custom_accent {
+        Some(custom) if custom.strength > CustomAccent::CENTRE => custom.gray.is_none(),
+        _ => app.settings.accent != Accent::Theme && !app.settings.accent.neutral(),
+    }
 }
 
 /// What a pick at `place` becomes once let go: the theme's own in the
@@ -359,9 +360,10 @@ fn settle(place: CustomAccent, rect: Rect) -> Action {
     let at = wheel_point(rect, place);
     let reach = wheel_half(rect).min_elem() * SNAP;
     let named = Accent::ALL.into_iter().find(|accent| {
-        accent
-            .rgb()
-            .is_some_and(|rgb| wheel_point(rect, CustomAccent::nearest(rgb)).distance(at) < reach)
+        !accent.neutral()
+            && accent.rgb().is_some_and(|rgb| {
+                wheel_point(rect, CustomAccent::nearest(rgb)).distance(at) < reach
+            })
     });
     match named {
         Some(accent) => Action::SetAccent(accent),
@@ -458,7 +460,7 @@ fn colour_wheel(ui: &mut egui::Ui, app: &mut App) {
     // Where the knob stood before this frame's pick moved it, and whether
     // a press began on it: a tap there, not dragged away, takes the chosen
     // accent off again for the theme's own.
-    let shown = !own_accent(app);
+    let shown = knob_on_wheel(app);
     let before = wheel_point(rect, current_place(app));
     let on_knob = |pointer: Pos2| shown && pointer.distance(before) <= KNOB_REACH;
     let grabbed_id = response.id.with("knob");
@@ -507,10 +509,128 @@ fn colour_wheel(ui: &mut egui::Ui, app: &mut App) {
         &palette,
         true,
         place,
-        picked.is_some() || !own_accent(app),
+        picked.is_some() || knob_on_wheel(app),
         palette.accent,
         on_knob,
     );
+}
+
+/// How many greys the picker's row of them holds, white to black.
+const GRAY_STEPS: usize = 11;
+/// The lightest grey of the row, in OKLab lightness; the row runs from it
+/// to black.
+const GRAY_LIGHTEST: f32 = 0.9;
+/// How far apart the greys sit: every other column of the wheel's dots,
+/// so the row spans the field above it.
+const GRAY_GAP: f32 = 2.0 * DOT_GAP;
+/// A grey's dot, and the most it grows under the pointer.
+const GRAY_DOT: f32 = 7.0;
+
+/// The lightness of the row's grey at `index`: black last.
+fn gray_lightness(index: usize) -> f32 {
+    GRAY_LIGHTEST * (1.0 - index as f32 / (GRAY_STEPS - 1) as f32)
+}
+
+/// Which of the row's greys is in use: a grey from the row, or black.
+fn gray_in_use(app: &App) -> Option<usize> {
+    match app.settings.custom_accent {
+        Some(custom) if custom.strength > CustomAccent::CENTRE => custom.gray.map(|lightness| {
+            (0..GRAY_STEPS)
+                .min_by(|a, b| {
+                    let a = (gray_lightness(*a) - lightness).abs();
+                    let b = (gray_lightness(*b) - lightness).abs();
+                    a.total_cmp(&b)
+                })
+                .unwrap_or(0)
+        }),
+        _ => (app.settings.accent == Accent::Black).then_some(GRAY_STEPS - 1),
+    }
+}
+
+/// The greys under the wheel, which has none: a row of dots from near
+/// white to black. Black is the Black accent; the rest are greys of the
+/// reader's own. The one in use is ringed as the wheel's knob is.
+fn gray_row(ui: &mut egui::Ui, app: &mut App) {
+    let palette = app.palette;
+    let width = ui.available_width();
+    let (row, response) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+    theme::reveal_focus(&response);
+    let first = row.center().x - GRAY_GAP * (GRAY_STEPS - 1) as f32 / 2.0;
+    let center = |index: usize| pos2(first + GRAY_GAP * index as f32, row.center().y);
+    let hovered = response.hover_pos().and_then(|pointer| {
+        (0..GRAY_STEPS)
+            .min_by(|a, b| {
+                center(*a)
+                    .distance(pointer)
+                    .total_cmp(&center(*b).distance(pointer))
+            })
+            .filter(|index| center(*index).distance(pointer) <= GRAY_GAP / 2.0)
+    });
+    let chosen = gray_in_use(app);
+    if response.clicked()
+        && let Some(index) = hovered
+        && chosen != Some(index)
+    {
+        app.actions.push(if index == GRAY_STEPS - 1 {
+            Action::SetAccent(Accent::Black)
+        } else {
+            Action::SetCustomAccent(Some(CustomAccent::gray(gray_lightness(index))))
+        });
+    }
+    if hovered.is_some() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(
+            egui::WidgetType::Other,
+            true,
+            crate::i18n::gettext(app.locale, "Grays").as_ref(),
+        )
+    });
+    if !ui.is_rect_visible(row) {
+        return;
+    }
+    let edge = Stroke::new(1.0, palette.text.gamma_multiply(0.18));
+    for index in 0..GRAY_STEPS {
+        let at = center(index);
+        let [r, g, b] = CustomAccent::gray_rgb(gray_lightness(index));
+        let fill = Color32::from_rgb(r, g, b);
+        let id = response.id.with(("gray", index));
+        let lift = theme::animate(ui.ctx(), id, hovered == Some(index), theme::MOTION_QUICK);
+        let on = theme::animate(
+            ui.ctx(),
+            id.with("on"),
+            chosen == Some(index),
+            theme::MOTION_QUICK,
+        );
+        let radius = GRAY_DOT + 1.5 * lift + 1.0 * on;
+        let painter = ui.painter();
+        if on > 0.0 {
+            // The wheel's knob: a soft shadow and a white ring.
+            for (grow, alpha) in [(4.0, 10u8), (2.5, 16), (1.2, 24)] {
+                painter.circle_filled(
+                    at + vec2(0.0, 1.0),
+                    radius + 3.0 * on + grow,
+                    Color32::from_black_alpha((f32::from(alpha) * on) as u8),
+                );
+            }
+            painter.circle_filled(at, radius + 3.0 * on, Color32::WHITE.gamma_multiply(on));
+        }
+        painter.circle_filled(at, radius, fill);
+        painter.circle_stroke(at, radius, edge);
+    }
+}
+
+/// Closes the accent colour picker if it is open, as Escape does before it
+/// reaches Settings behind it. Returns whether it was open.
+pub(crate) fn close_accent_picker(ctx: &egui::Context) -> bool {
+    let open = ctx
+        .data(|data| data.get_temp::<bool>(accent_modal_id()))
+        .unwrap_or(false);
+    if open {
+        ctx.data_mut(|data| data.remove::<bool>(accent_modal_id()));
+    }
+    open
 }
 
 /// The doodle ink colour on its own map: every pick is stored as
@@ -891,11 +1011,26 @@ fn accent_swatches(ui: &mut egui::Ui, app: &mut App) {
         theme::reveal_focus(&response);
         let shown = accent.rgb().map_or(base, |rgb| base.with_accent(rgb));
         let chosen = !wheel_on && app.settings.accent == accent;
-        ring(ui, &response, center, chosen, shown.accent_fill);
+        // Black is ink through and through: one black disc, edged in the
+        // dark, where the other swatches show the button and the bubble.
+        let ink = accent == Accent::Black;
+        let ring_ink = if ink { palette.text } else { shown.accent_fill };
+        ring(ui, &response, center, chosen, ring_ink);
         if ui.is_rect_visible(rect) {
             let painter = ui.painter();
-            painter.circle_filled(center, diameter / 2.0, shown.accent_fill);
-            painter.circle_filled(center, diameter * 0.2, shown.bubble_out);
+            if ink {
+                painter.circle_filled(center, diameter / 2.0, INK_SWATCH);
+                if palette.dark {
+                    painter.circle_stroke(
+                        center,
+                        diameter / 2.0,
+                        Stroke::new(1.0, palette.text.gamma_multiply(0.22)),
+                    );
+                }
+            } else {
+                painter.circle_filled(center, diameter / 2.0, shown.accent_fill);
+                painter.circle_filled(center, diameter * 0.2, shown.bubble_out);
+            }
         }
         let label = crate::i18n::gettext(locale, accent.label());
         response.widget_info(|| {
@@ -911,12 +1046,18 @@ fn accent_swatches(ui: &mut egui::Ui, app: &mut App) {
     }
 }
 
+/// The Black swatch's fill.
+const INK_SWATCH: Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0a);
+
 /// Where the open flag of the colour wheel's dialog is kept.
 fn accent_modal_id() -> egui::Id {
     egui::Id::new("appearance-accent-modal-open")
 }
 
-/// The colour wheel in a dialog of its own, open while its flag is set.
+/// The colour wheel in a dialog of its own, open while its flag is set,
+/// with the row of greys under it. Like the other dialogs it stands on
+/// frosted glass and eases in and out about its middle; Escape closes it
+/// before Settings behind it ([`close_accent_picker`]).
 fn accent_modal(ctx: &egui::Context, app: &mut App) {
     if !ctx
         .data(|data| data.get_temp::<bool>(accent_modal_id()))
@@ -926,14 +1067,19 @@ fn accent_modal(ctx: &egui::Context, app: &mut App) {
     }
     let palette = app.palette;
     let locale = app.locale;
+    let id = egui::Id::new("appearance-accent-modal");
+    let layer = egui::LayerId::new(egui::Order::Foreground, id);
     let frame = egui::Frame::new()
         .fill(palette.menu_glass())
         .stroke(Stroke::new(1.0, palette.outline))
         .corner_radius(CornerRadius::same(theme::RADIUS_DIALOG))
         .inner_margin(egui::Margin::same(22))
         .shadow(palette.modal_shadow());
+    // Under the backdrop and the dialog, Settings frosted.
+    let frost = crate::ui::widgets::Frost::reserve(ctx, layer, theme::RADIUS_DIALOG);
     let mut done = false;
-    let response = egui::Modal::new(egui::Id::new("appearance-accent-modal"))
+    let mut content = None;
+    let response = egui::Modal::new(id)
         .frame(frame)
         .backdrop_color(palette.shadow)
         .show(ctx, |ui| {
@@ -946,6 +1092,8 @@ fn accent_modal(ctx: &egui::Context, app: &mut App) {
             );
             ui.add_space(theme::SPACE_M);
             colour_wheel(ui, app);
+            ui.add_space(theme::SPACE_S);
+            gray_row(ui, app);
             ui.add_space(theme::SPACE_M);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -953,7 +1101,13 @@ fn accent_modal(ctx: &egui::Context, app: &mut App) {
                     done = theme::pill_button(ui, &palette, &label, true).clicked();
                 });
             });
+            content = Some(ui.min_rect());
         });
+    if let Some(content) = content {
+        let outline = frame.widget_rect(content);
+        frost.place(outline);
+        crate::ui::closing::surface(ctx, layer, outline.center(), theme::MOTION_PANEL);
+    }
     if done || response.should_close() {
         ctx.data_mut(|data| data.remove::<bool>(accent_modal_id()));
     }
@@ -1794,7 +1948,11 @@ mod tests {
         let rect = Rect::from_min_size(pos2(10.0, 20.0), vec2(300.0, 160.0));
         for hue in [0.0, 45.0, 120.0, 200.0, 290.0, 359.0] {
             for strength in [0.2, 0.5, 1.0] {
-                let place = CustomAccent { hue, strength };
+                let place = CustomAccent {
+                    hue,
+                    strength,
+                    gray: None,
+                };
                 let back = wheel_at(rect, wheel_point(rect, place));
                 let turn = (back.hue - hue).rem_euclid(360.0);
                 assert!(
@@ -1813,6 +1971,7 @@ mod tests {
         let middle = CustomAccent {
             hue: 120.0,
             strength: 0.03,
+            gray: None,
         };
         assert_eq!(settle(middle, rect), Action::SetAccent(Accent::Theme));
     }
