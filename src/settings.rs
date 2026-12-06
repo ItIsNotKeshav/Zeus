@@ -916,6 +916,11 @@ pub struct Settings {
     pub enter_sends: bool,
     /// How fast the chat's springs and animations run.
     pub motion: MotionSpeed,
+    /// The composer's spell check language, or Off. `None` follows the
+    /// system's English region ([`crate::spelling::Spelling::detect`]).
+    pub spelling: Option<crate::spelling::Spelling>,
+    /// Words added to the dictionary from the composer's menu.
+    pub spelling_words: Vec<String>,
     /// Send read receipts, subject to the account privacy setting.
     pub send_read_receipts: bool,
     /// Send typing state while composing.
@@ -1137,6 +1142,8 @@ impl Default for Settings {
             info_pane_width: 380.0,
             enter_sends: true,
             motion: MotionSpeed::Default,
+            spelling: None,
+            spelling_words: Vec::new(),
             send_read_receipts: true,
             send_typing: true,
             auto_download: true,

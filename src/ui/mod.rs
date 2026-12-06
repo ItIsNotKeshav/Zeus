@@ -41,6 +41,7 @@ pub(crate) mod scroll_springs;
 pub mod settings;
 pub mod setup;
 pub mod skeleton;
+pub mod spelling;
 pub mod split;
 pub(crate) mod swipe;
 pub mod tabbar;

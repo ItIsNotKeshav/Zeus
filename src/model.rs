@@ -3740,6 +3740,19 @@ pub enum Action {
         start: usize,
         end: usize,
     },
+    /// Replaces the composer's characters `start..end`, still reading
+    /// `word`, with a spelling suggestion.
+    ReplaceComposerWord {
+        start: usize,
+        end: usize,
+        word: String,
+        with: String,
+    },
+    /// Adds a word to the spell check's dictionary, or with `false` takes it
+    /// out again.
+    SpellingWord(String, bool),
+    /// Stops the spell check marking a word until Zeus quits.
+    IgnoreSpelling(String),
     SendGif(Gif),
     React {
         chat: ChatId,

@@ -16,6 +16,14 @@ Enter sends and Shift+Enter adds a line. Pick **Ctrl+Enter to send** under **Sho
 to make Enter add a line and send with Ctrl+Enter (Command+Enter on macOS).
 `*bold*`, `_italic_`, `~strike~`, and ```` ```monospace ```` ```` format
 like WhatsApp, and a message of nothing but emoji shows large.
+Misspelled words in the message field get a wavy red underline once you
+move past them. Right-click one for up to four suggestions, **Add to
+dictionary** (kept in your settings), or **Ignore** (until Zeus quits); a word
+you added offers **Remove from dictionary**. Links, `@mentions`, `#tags`,
+monospace, words with digits or capitals inside (`WhatsApp`), and words in
+other scripts are not checked. The dictionaries are built in and checking
+happens on your computer. Pick **English (US)**, **English (UK)** or **Off**
+under **Spell check** in Settings > Chats.
 Paste text with Ctrl+V (Command+V on macOS) or Shift+Insert, as in other
 Linux applications.
 Mentions in a group are written with `@`. Choose **all** to mention

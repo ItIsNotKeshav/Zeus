@@ -65,6 +65,7 @@ pub mod safety;
 pub mod scheduled;
 pub mod settings;
 pub mod single_instance;
+pub mod spelling;
 pub mod sticker_meta;
 pub mod sticker_search;
 pub mod target;
