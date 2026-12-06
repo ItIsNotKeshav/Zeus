@@ -51,17 +51,18 @@ if [[ -n "${ZEUS_STILLS:-}" ]]; then
     "doodles|chat,zeus,mode-light,loaded,doodles-accent,doodle-style-travel,doodle-intensity-200"
   )
   mkdir -p "$raw/art" "$raw/out" "$raw/tour"
+  # at 2x (3200x2000 pixels), so the artwork stays sharp on high-density screens
   for entry in "${art[@]}"; do
-    xvfb-run -a -s "-screen 0 1600x1000x24" \
+    WINIT_X11_SCALE_FACTOR=2 xvfb-run -a -s "-screen 0 3400x2200x24" \
       "$bin" --demo-size 1600x1000 --demo-shot "$raw/art/${entry%%|*}.png" --demo-page "${entry#*|}"
   done
   python3 -I scripts/readme-art/stills.py "$ZEUS_STILLS" "$raw/art" "$raw/out"
   node scripts/readme-art/render.js "$raw/art" "$raw/out/still-dock.png" "$raw/out"
-  xvfb-run -a -s "-screen 0 1400x900x24" \
+  WINIT_X11_SCALE_FACTOR=2 xvfb-run -a -s "-screen 0 2800x1800x24" \
     "$bin" --demo-tour --demo-size 1280x800 --demo-fps 12 --demo-tour-frames "$raw/tour"
   python3 -I scripts/readme-art/demo-video.py "$raw/tour" "$raw/out" "$out"
   cp "$raw/out/"{hero,lights,themes,features}.png "$out/"
-  python3 -I -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).save(sys.argv[2], quality=88, optimize=True)' \
+  python3 -I -c 'import sys; from PIL import Image; im = Image.open(sys.argv[1]); im.resize((3000, round(im.height * 3000 / im.width)), Image.LANCZOS).save(sys.argv[2], quality=90, optimize=True)' \
     "$raw/out/still-color.png" "$out/still-color.jpg"
   # The flat artwork shrinks well with pngquant (if installed); the photo does not.
   if command -v pngquant >/dev/null; then

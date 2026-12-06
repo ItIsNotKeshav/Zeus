@@ -20,6 +20,13 @@ stills, shots, out = (Path(p) for p in sys.argv[1:4])
 root = Path(__file__).resolve().parents[2]
 FONT = str(root / "assets/fonts/Geist.ttf")
 ICON = root / "packaging/macos/zeus-1024.png"
+# Work at twice the photographs' size, so the app keeps its 2x detail.
+K = 2
+
+
+def photo(name):
+    im = Image.open(stills / name).convert("RGBA")
+    return im.resize((im.width * K, im.height * K), Image.LANCZOS)
 
 
 def window(shot, width):
@@ -68,30 +75,30 @@ def text(d, xy, s, size, weight=400):
 
 
 # The Dock still: Zeus where Safari's window was, its menus, its icon.
-dock = Image.open(stills / "dock.png").convert("RGBA")
-place(dock, Image.open(shots / "dark.png"), 362, 120, 1340)
-patch = dock.crop((312, 86, 716, 120)).filter(ImageFilter.GaussianBlur(9))
-dock.paste(patch, (312, 86))
+dock = photo("dock.png")
+place(dock, Image.open(shots / "dark.png"), 362 * K, 120 * K, 1340 * K)
+patch = dock.crop((312 * K, 86 * K, 716 * K, 120 * K)).filter(ImageFilter.GaussianBlur(9 * K))
+dock.paste(patch, (312 * K, 86 * K))
 d = ImageDraw.Draw(dock)
-x = 322
+x = 322 * K
 for i, word in enumerate(["Zeus", "File", "Edit", "View", "Chat", "Window", "Help"]):
-    x += text(d, (x, 103), word, 14, 650 if i == 0 else 450) + 21
+    x += text(d, (x, 103 * K), word, 14 * K, 650 if i == 0 else 450) + 21 * K
 icon = Image.open(ICON).convert("RGBA")
-icon = icon.crop(icon.getbbox()).resize((34, 34), Image.LANCZOS)
+icon = icon.crop(icon.getbbox()).resize((34 * K, 34 * K), Image.LANCZOS)
 # cover Safari's icon with the Dock's own glass, sampled from the gap beside it
-glass = dock.getpixel((594, 1047))
-ImageDraw.Draw(dock).rounded_rectangle((596, 1029, 634, 1066), 6, fill=glass)
-dock.alpha_composite(icon, (598, 1031))
+glass = dock.getpixel((594 * K, 1047 * K))
+ImageDraw.Draw(dock).rounded_rectangle((596 * K, 1029 * K, 634 * K, 1066 * K), 6 * K, fill=glass)
+dock.alpha_composite(icon, (598 * K, 1031 * K))
 dock.convert("RGB").save(out / "still-dock.png", optimize=True)
 
 # The colourful still: Zeus in Catppuccin over the wallpaper.
-color = Image.open(stills / "color.png").convert("RGBA")
-place(color, Image.open(shots / "catppuccin.png"), 500, 250, 1080)
+color = photo("color.png")
+place(color, Image.open(shots / "catppuccin.png"), 500 * K, 250 * K, 1080 * K)
 color.convert("RGB").save(out / "still-color.png", optimize=True)
 
 # The Pro still: the frame the demo tour plays in.
-pro = Image.open(stills / "pro.png").convert("RGBA")
+pro = photo("pro.png")
 black = Image.new("RGBA", (1280, 800), (17, 17, 17, 255))
-box = place(pro, black, 300, 215, 1070)
+box = place(pro, black, 300 * K, 215 * K, 1070 * K)
 pro.convert("RGB").save(out / "pro-frame.png", optimize=True)
 (out / "pro-window.json").write_text(json.dumps(box))

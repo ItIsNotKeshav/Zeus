@@ -32,10 +32,10 @@ with tempfile.TemporaryDirectory() as tmp:
         canvas.convert("RGB").save(f"{tmp}/{i:05d}.png")
     ff = ["ffmpeg", "-loglevel", "error", "-y", "-framerate", "12", "-i", f"{tmp}/%05d.png"]
     subprocess.run(ff + ["-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-                         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", str(out_dir / "demo.mp4")], check=True)
-    # the GIF: every second frame, 60% size, a palette tuned to what moves
+                         "-vf", "scale=2560:-2:flags=lanczos", str(out_dir / "demo.mp4")], check=True)
+    # the GIF: every second frame, 1600 px wide, a palette tuned to what moves
     gif = str(out_dir / "demo.gif")
-    vf = "select='not(mod(n\\,2))',setpts=N/6/TB,scale=iw*0.6:-1:flags=lanczos,split[a][b];" \
+    vf = "select='not(mod(n\\,2))',setpts=N/6/TB,scale=1600:-1:flags=lanczos,split[a][b];" \
          "[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle"
     subprocess.run(ff + ["-filter_complex", vf, "-r", "6", gif], check=True)
     if shutil.which("gifsicle"):
