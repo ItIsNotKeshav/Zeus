@@ -69,7 +69,7 @@ pub fn update_id() -> egui::Id {
 /// beside the rail leaves free at its left. Zero elsewhere and in full
 /// screen.
 pub fn lights_overhang(ctx: &egui::Context) -> f32 {
-    if !theme::macos_chrome(ctx) {
+    if !theme::buttons_in_headers(ctx) {
         return 0.0;
     }
     (theme::traffic_light_inset(ctx) - PANE_WIDTH).max(0.0)
@@ -192,12 +192,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
             let row_gap = ui.spacing().item_spacing.y;
             ui.spacing_mut().item_spacing.y = 0.0;
             let width = ui.available_width();
-            if theme::traffic_light_inset(ui.ctx()) > 0.0 {
-                // The traffic lights, or the caption buttons ZapFast draws where
-                // the desktop puts them on the left (GNOME's round ones end 42
-                // points down), take the rail's top; it starts under them.
+            // The traffic lights, or the round buttons Zeus draws on GNOME's
+            // title line (`ui::frame`), take the rail's top; it starts under
+            // them.
+            let clearance = if theme::macos_chrome(ui.ctx()) {
+                LIGHTS_CLEARANCE
+            } else {
+                super::frame::left_clearance(ui.ctx())
+            };
+            if theme::traffic_light_inset(ui.ctx()) > 0.0 && clearance > 0.0 {
                 let (strip, _) =
-                    ui.allocate_exact_size(vec2(width, LIGHTS_CLEARANCE), Sense::hover());
+                    ui.allocate_exact_size(vec2(width, clearance.max(GAP)), Sense::hover());
                 super::titlebar_drag(ui, strip);
             } else {
                 ui.add_space(GAP);

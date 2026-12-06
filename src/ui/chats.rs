@@ -462,6 +462,14 @@ fn header(app: &mut App, ui: &mut egui::Ui) -> Rect {
     if theme::macos_chrome(ui.ctx()) {
         return macos_header(app, ui);
     }
+    // Where Zeus draws the window's frame on GNOME, this header's top drags
+    // the window, as macOS's does.
+    if super::frame::drags_headers(ui.ctx()) {
+        let mut drag = ui.max_rect();
+        drag.min.y -= HEADER_DROP;
+        drag.max.y = drag.min.y + HEADER_DROP + 8.0 + super::conversation::HEADER_ROW;
+        super::titlebar_drag(ui, drag);
+    }
     // The same vertical margins as the conversation header beside it, and a
     // row as tall as its own, so the two titles share a centre line. Across,
     // the header spans the rows' hover and selection cards: the search field,
@@ -478,7 +486,10 @@ fn header(app: &mut App, ui: &mut egui::Ui) -> Rect {
             let row = ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), super::conversation::HEADER_ROW),
                 Layout::left_to_right(Align::Center),
-                |ui| header_row(app, ui, false),
+                |ui| {
+                    super::frame::clear_buttons(ui);
+                    header_row(app, ui, false);
+                },
             );
             ui.ctx()
                 .data_mut(|data| data.insert_temp(header_row_id(), row.response.rect));

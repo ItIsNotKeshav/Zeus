@@ -3,6 +3,26 @@
 Why things on this branch are the way they are. Newest first. Each entry
 says what was decided, why, and what it costs.
 
+## 2026-12-07: Draw the window frame on GNOME, and Frameless window everywhere
+
+- **Decision:** on GNOME under Wayland Zeus draws its own frame again
+  (`ui/frame.rs`): rounded corners as round as the chat card, a hairline,
+  edge resizing and GNOME's round buttons in the desktop's layout. Settings >
+  General > Experimental > Frameless window (Off, Slide down, Overlay) hides
+  the buttons until the pointer reaches the top; they come down over the
+  content, which never moves or re-lays out. The same setting works on
+  Windows (it takes the system frame away and draws the same frame, buttons
+  at the right) and on macOS (it hides AppKit's traffic lights; Slide down
+  centres them in the strip).
+- **Why:** winit's stand-in frame on GNOME had square corners and a grey bar.
+  The maintainer reversed the 2026-10-19 removal below for GNOME only, and
+  asked for the frameless mode to behave the same on every platform.
+- **Cost:** no shadow on GNOME or for a frameless Windows window; turning it
+  on in a running Windows copy keeps Windows 11's small rounding until the
+  next start (transparency is fixed when the window is made). The Windows and
+  macOS paths were compiled only by CI, never run by us. Slide or Overlay is
+  still to be chosen, then the other dropped.
+
 ## 2026-10-19: Read the call microphone through cpal with a timeout (`5c0266e`)
 
 - **Decision:** `src/call_audio.rs` reads the call microphone through cpal

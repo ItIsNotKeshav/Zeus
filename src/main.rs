@@ -369,6 +369,14 @@ fn run() -> eframe::Result<()> {
     let settings = settings::Settings::load(&dirs.settings_file());
     // The chosen icon, before the window, tray or Dock draw anything.
     zeus::app_icons::set_current(settings.app_icon);
+    // GNOME under Wayland gives the window no frame, and winit's stand-in has
+    // square corners and a grey bar: Zeus draws its own (`ui::frame`), with
+    // the desktop's button layout read once, before the first window. On
+    // Windows it does so while Frameless window is on.
+    if zeus::ui::frame::wanted(settings.frameless_window) {
+        fastframe_titlebar::init();
+        fastframe_titlebar::set_enabled(true);
+    }
     // A Cargo build has no application bundle to supply its Dock icon.
     #[cfg(target_os = "macos")]
     if let Err(error) = fastframe_dock::set_icon(DOCK_ICON) {
@@ -482,12 +490,14 @@ fn run() -> eframe::Result<()> {
             // with. Demo runs keep their fixed screenshot size.
             // Decided as each window is made: it cannot become transparent
             // later.
+            // The frame Zeus draws on GNOME rounds the window's corners, which
+            // needs a window that can be transparent there.
             let transparent = lease.peek(|app: &app::App| {
                 zeus::backdrop::transparent_window(
                     app.settings.vibrant_window(),
                     app.palette.window.a() < 255,
                 )
-            });
+            }) || zeus::ui::frame::needs_transparency();
             zeus::backdrop::set_window_transparent(transparent);
             let geometry = if demo_persistence.is_some() {
                 fastframe_shell::window::Geometry::default()
@@ -731,6 +741,9 @@ fn native_options(
         // Transparent where the Messages theme can show the desktop through
         // its sidebar; every other theme paints the window opaque.
         .with_transparent(transparent)
+        // No desktop frame where Zeus draws its own (`ui::frame`: GNOME, or
+        // Windows with Frameless window on).
+        .with_decorations(!fastframe_titlebar::enabled())
         .with_titlebar_shown(false)
         .with_title_shown(false);
     eframe::NativeOptions {
@@ -979,12 +992,22 @@ impl Shell {
         }
         // The chat header is 60 points and zooms; the linking screen keeps
         // AppKit's own 28-point strip.
-        let title_bar = if app.is_linked() && !app.app_lock.is_locked() {
+        // Frameless window's strip, while it is out, holds them instead.
+        let title_bar = if let Some(strip) = zeus::ui::frame::traffic_lights_bar(ctx) {
+            // The strip zooms with the rest of the window.
+            strip
+        } else if app.is_linked() && !app.app_lock.is_locked() {
             zeus::ui::chats::LIGHTS_BAR / ctx.zoom_factor()
         } else {
             28.0 / ctx.zoom_factor()
         };
         fastframe_titlebar::align_traffic_lights(frame, ctx, title_bar);
+        // Frameless window: the traffic lights wait for the pointer.
+        #[cfg(target_os = "macos")]
+        zeus::macos::traffic_lights(frame, zeus::ui::frame::traffic_lights_hidden(ctx));
+        // Windows 11 rounds a window drawn without the system's frame.
+        #[cfg(windows)]
+        zeus::ui::frame::round_corners(frame);
         zeus::backdrop::apply(frame, &app.palette, self.transparent);
         // A message carried out of the window last frame: its files go on
         // to the system's drag and drop.

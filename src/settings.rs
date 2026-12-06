@@ -885,6 +885,37 @@ pub enum NotificationSound {
     Custom(std::path::PathBuf),
 }
 
+/// Settings > General > Experimental > Frameless window: whether the window
+/// buttons (Zeus's own on GNOME and Windows, AppKit's on macOS; `ui::frame`)
+/// stay out of sight until the pointer comes near them, and how they show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FramelessWindow {
+    /// The buttons are always there, with room kept for them.
+    #[default]
+    Off,
+    /// Hidden; a strip holding them slides down from the window's top edge
+    /// over the window, which stays where it is.
+    Slide,
+    /// Hidden; they come down from the top edge over the window, which stays
+    /// where it is.
+    Overlay,
+}
+
+impl FramelessWindow {
+    /// Every choice, in the order the picker shows them.
+    pub const ALL: [FramelessWindow; 3] = [Self::Off, Self::Slide, Self::Overlay];
+
+    /// The name the picker shows.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Slide => "Slide down",
+            Self::Overlay => "Overlay",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -1085,6 +1116,9 @@ pub struct Settings {
     /// Experimental: our own messages on the left in group chats, with
     /// everyone else's, instead of on the right.
     pub own_messages_left_in_groups: bool,
+    /// Experimental: hide the window buttons (`ui::frame`) until the pointer
+    /// comes near them, on GNOME, Windows and macOS.
+    pub frameless_window: FramelessWindow,
     /// Chats whose new messages bring up their bubble while Zeus is in the
     /// background, collapsed to its picture: each turned on in its chat
     /// info. Only with [`Self::chat_bubbles`] on.
@@ -1231,6 +1265,7 @@ impl Default for Settings {
             chat_bubbles: false,
             scheduled_messages: false,
             own_messages_left_in_groups: false,
+            frameless_window: FramelessWindow::Off,
             auto_bubble_chats: Vec::new(),
             download_updates_automatically: true,
             save_contacts_to_phone: true,

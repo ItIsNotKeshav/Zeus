@@ -597,6 +597,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                             None => crate::i18n::gettext(locale, "Settings"),
                         };
                         ui.horizontal(|ui| {
+                            // Alone in a narrow window, the title row starts
+                            // after the buttons Zeus draws on GNOME.
+                            super::frame::clear_buttons(ui);
                             // Beside the categories the tab bar leads away;
                             // alone, the page keeps a way back (Esc too).
                             if !beside
@@ -719,7 +722,9 @@ pub fn sidebar(app: &mut App, ui: &mut egui::Ui) {
                     |ui| {
                         // The traffic lights have a row above; the title
                         // starts where the chat list's does, past its menu
-                        // button's inset, so the two columns' titles match.
+                        // button's inset, so the two columns' titles match,
+                        // and after the buttons Zeus draws there on GNOME.
+                        super::frame::clear_buttons(ui);
                         ui.add_space(super::chats::title_text_lead(ui));
                         theme::text(
                             ui,
@@ -1469,6 +1474,31 @@ fn sections(app: &App) -> Vec<Section> {
         ),
         |settings| &mut settings.own_messages_left_in_groups,
     );
+    // Where Zeus draws the window's frame (GNOME under Wayland), on Windows,
+    // and on macOS, whose traffic lights it can hide.
+    if super::frame::offered() {
+        experimental.row(
+            translated(locale, "Frameless window"),
+            translated(
+                locale,
+                "Hide the window buttons until the pointer reaches the top of the window. Slide down brings them in a strip you can drag the window by; Overlay brings them alone. Neither moves anything below.",
+            ),
+            |ui, app| {
+                let palette = app.palette;
+                let locale = app.locale;
+                let options: Vec<_> = crate::settings::FramelessWindow::ALL
+                    .into_iter()
+                    .map(|choice| (choice, crate::i18n::gettext(locale, choice.label())))
+                    .collect();
+                let current = app.settings.frameless_window;
+                if let Some(choice) =
+                    segmented(ui, &palette, "frameless-window", &options, Some(current), 92.0)
+                {
+                    app.actions.push(Action::SetFramelessWindow(choice));
+                }
+            },
+        );
+    }
 
     let mut about_section = Section::new(translated(locale, "About"));
     about_section.block(

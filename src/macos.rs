@@ -448,6 +448,54 @@ pub fn vibrancy(frame: &eframe::Frame, palette: &crate::theme::Palette, on: bool
     });
 }
 
+/// Hides or shows the window's traffic lights, for Settings > General >
+/// Experimental > Frameless window (`ui::frame::traffic_lights_hidden`).
+/// Cheap to call every frame: it asks AppKit only when the window or the
+/// wish changes.
+pub fn traffic_lights(frame: &eframe::Frame, hidden: bool) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSView;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    thread_local! {
+        static APPLIED: std::cell::Cell<Option<(usize, bool)>> = const { std::cell::Cell::new(None) };
+    }
+    if objc2::MainThreadMarker::new().is_none() {
+        return;
+    }
+    let Ok(handle) = frame.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return;
+    };
+    // SAFETY: eframe supplies a live NSView, and this runs on its main thread.
+    let content = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
+    // SAFETY: as above; a view not in a window answers null.
+    let window: *mut AnyObject = unsafe { msg_send![content, window] };
+    // SAFETY: a non-null window from AppKit, alive while its view is.
+    let Some(window) = (unsafe { window.as_ref() }) else {
+        return;
+    };
+    let key = (std::ptr::from_ref(window) as usize, hidden);
+    if APPLIED.get() == Some(key) {
+        return;
+    }
+    // Close, miniaturize and zoom: NSWindowButton's first three values.
+    for kind in 0_usize..3 {
+        // SAFETY: AppKit's getter on the main thread; null for a window
+        // without that button.
+        unsafe {
+            let button: *mut AnyObject = msg_send![window, standardWindowButton: kind];
+            if let Some(button) = button.as_ref() {
+                let _: () = msg_send![button, setHidden: hidden];
+            }
+        }
+    }
+    APPLIED.set(Some(key));
+}
+
 /// Sets the application's Dock icon from an encoded image, or, with `None`,
 /// gives it back to the bundle's own. Main thread only; returns whether it
 /// was applied.

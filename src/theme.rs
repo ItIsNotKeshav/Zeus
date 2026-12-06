@@ -1999,6 +1999,7 @@ fastframe_icons::icons! {
         Smartphone => lucide "smartphone",
         Smile => "smile",
         SparklesFill => "sparkles-fill",
+        Square => lucide "square",
         SquarePen => lucide "square-pen",
         Star => "star",
         StarFill => "star-fill",
@@ -2791,8 +2792,10 @@ pub fn preview_macos(ctx: &egui::Context) {
     ctx.data_mut(|data| data.insert_temp(egui::Id::new("macos-preview"), true));
 }
 
-/// Horizontal clearance for the macOS traffic lights at the left of the
-/// window's top edge, which do not scale with UI zoom. Zero elsewhere.
+/// Horizontal clearance for the window's buttons at the left of its top
+/// edge: the macOS traffic lights, which do not scale with UI zoom, or the
+/// round buttons Zeus draws on GNOME's title line (`ui::frame`). Zero
+/// elsewhere.
 pub fn traffic_light_inset(ctx: &egui::Context) -> f32 {
     if cfg!(target_os = "macos") {
         fastframe_titlebar::footprint(ctx, TOP_BAR_HEIGHT).left
@@ -2801,15 +2804,24 @@ pub fn traffic_light_inset(ctx: &egui::Context) -> f32 {
         // The demo's preview of the macOS layout on other platforms.
         fastframe_titlebar::TRAFFIC_LIGHTS_WIDTH / ctx.zoom_factor()
     } else {
-        0.0
+        crate::ui::frame::left_inset(ctx)
     }
 }
 
+/// Whether the window's buttons sit on the headers' title line at the top
+/// left, so the headers that reach that corner leave them room: the macOS
+/// traffic lights, or the buttons Zeus draws on GNOME when the desktop puts
+/// them all on the left.
+pub fn buttons_in_headers(ctx: &egui::Context) -> bool {
+    macos_chrome(ctx) || crate::ui::frame::in_headers(ctx)
+}
+
 /// Whether the headers run to the window's top edge and share it with the
-/// window's buttons: macOS's hidden title bar. Status banners then go under
-/// the open chat's header, not across the top.
+/// window's buttons: macOS's hidden title bar, or the frame Zeus draws on
+/// GNOME with its buttons on the title line. The headers' tops then drag the
+/// window.
 pub fn chrome_in_headers(ctx: &egui::Context) -> bool {
-    macos_chrome(ctx)
+    macos_chrome(ctx) || crate::ui::frame::drags_headers(ctx)
 }
 
 /// Traffic-light strip used only while linking, before the chat header exists.

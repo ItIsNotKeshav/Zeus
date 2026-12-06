@@ -15,6 +15,7 @@ pub mod controls;
 pub mod conversation;
 pub mod dialogs;
 pub(crate) mod focus;
+pub mod frame;
 pub mod glass;
 pub mod image_editor;
 pub mod image_preview;
@@ -62,6 +63,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     // The chat's glass this pass shares a sheet of its own.
     glass::new_sheet();
     track_keyboard_focus(ctx);
+    // What the window frame Zeus draws on GNOME shows this frame, before any
+    // header measures its room.
+    frame::begin(app, ctx);
     info::release_thumbnails(app, ctx);
     settings::release_unseen(ctx);
     // Locked, nothing else is drawn: no chat list, no messages, no dialogs,
@@ -71,6 +75,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         lock::show(app, ui);
         focus_ring(app, ctx);
         announce(app, ctx);
+        frame::finish(app, ui);
         return;
     }
     carry::begin(ctx);
@@ -117,6 +122,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         toasts(app, ctx, ctx.content_rect().bottom(), None);
         focus_ring(app, ctx);
         announce(app, ctx);
+        frame::finish(app, ui);
         return;
     }
     let narrow = narrow(ctx);
@@ -166,6 +172,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     bubbles::show(app, ctx);
     focus_ring(app, ctx);
     announce(app, ctx);
+    frame::finish(app, ui);
 }
 
 /// Whether a narrow window shows the list pane: the chat list with no chat
@@ -1185,6 +1192,10 @@ fn toast_pill(app: &App, ctx: &egui::Context, floor: f32) {
 /// Draggable space across the top of the linking and lock screens, which
 /// have no header, for the macOS traffic lights.
 fn titlebar_strip(app: &App, ui: &mut egui::Ui) {
+    // The strip or drag band of the frame Zeus draws on GNOME.
+    if frame::top(app, ui) {
+        return;
+    }
     if app.is_linked() && !app.app_lock.is_locked() {
         return;
     }

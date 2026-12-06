@@ -332,7 +332,33 @@ used, and the cache size limit.
 - **Log**: **Open** shows this run's log. See [The log](#the-log).
 
 *Experimental*: **Split view**, **Chat bubbles** and **Scheduled messages
-(beta)**, all off until turned on.
+(beta)**, all off until turned on, and **Frameless window**.
+
+**Frameless window** hides the window's minimize, maximize and close buttons
+until the pointer reaches the window's top edge, or the corner where they sit.
+It works the same on Linux (GNOME under Wayland), Windows and macOS. **Slide down** brings them in a strip that slides
+down over the top of the window, and back up once the pointer leaves it; hold
+the strip to drag the window. **Overlay** brings the buttons down alone. Either
+way they float over the window, and nothing in it moves. **Off** keeps them in view. With
+the buttons hidden, the headers' tops still drag the window.
+
+On Windows, turning it on takes away the system's title bar at once, and Zeus
+draws its own round buttons at the right, as on GNOME. Its rounded corners
+come with the next start; until then Windows 11 rounds the window a little.
+**Off** gives the system's title bar back. On macOS the traffic lights are
+hidden instead, and come back where they always sit (**Overlay**) or inside
+the strip (**Slide down**).
+
+On GNOME under Wayland, which gives windows no frame of their own, Zeus draws
+its window frame itself: rounded corners with a thin border, and GNOME's round
+buttons in the order and on the side the desktop's button layout sets. With
+every button on the left they sit on the chat list's title line; with any on
+the right they sit in a slim strip across the top. Drag the window by the
+headers' tops (or the strip), double-click there to maximize, and drag the
+window's edges to resize it. GNOME draws no shadow round such a window. Start
+Zeus with `ZEUS_SYSTEM_FRAME=1` to keep the plain frame instead (on Windows
+and macOS it also takes Frameless window away). Other desktops
+and X11 sessions keep the desktop's own frame.
 
 **Scheduled messages (beta)** adds **Schedule message** to the composer's **+**
 menu. Pick a day and a time (local time) and the text waits in the encrypted

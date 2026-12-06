@@ -694,9 +694,30 @@ reading files blindly:
   the content runs to the top. `src/macos.rs` keeps native application menus alive across window
   recreation; `fastframe_titlebar::align_traffic_lights` centres the traffic
   lights on the chat header. Linking retains
-  `ui::titlebar_strip`. Windows and Linux always use the desktop's own
-  frame; ZapFast draws no title bar or window buttons there.
-  `theme::chrome_in_headers` is true on macOS only. The connection, sync and
+  `ui::titlebar_strip`. Windows and other Linux desktops use the desktop's
+  own frame. GNOME under Wayland gives a window none (winit's stand-in is a
+  grey bar with square corners), so there Zeus draws its own (`ui/frame.rs`,
+  decided once by `frame::wanted`, `ZEUS_SYSTEM_FRAME=1` opts out): an
+  undecorated, transparent window whose corners a last GL pass clears outside
+  an arc as round as the chat card's (`chats::CARD_RADIUS`), a hairline, edge resizing, and GNOME's round buttons in the
+  desktop's layout. All on the left, they share the headers' title line like
+  the traffic lights (`theme::buttons_in_headers`, `traffic_light_inset`,
+  `frame::clear_buttons`); any on the right go in a strip across the top
+  (`frame::strip_height`). Settings > General > Experimental > Frameless
+  window (`Settings::frameless_window`) hides them until the pointer reaches
+  the top edge; they come down from above over the content, which never moves,
+  in a draggable strip (`Slide`) or alone (`Overlay`), and the headers' tops
+  drag the window
+  (`frame::drags_headers`). Windows and macOS work the same way. On Windows
+  the setting itself decides the frame (`frame::wanted`, `apply_choice` sends
+  `ViewportCommand::Decorations` on a change): on, the window is made
+  undecorated and transparent and gets the same frame and round buttons at
+  the right (`frame::round_corners` keeps DWM from clipping it, or rounds a
+  window made opaque before the change); off, the system's frame. On macOS
+  `macos::traffic_lights` hides AppKit's traffic lights
+  (`frame::traffic_lights_hidden`) and Slide down's strip centres them
+  (`frame::traffic_lights_bar`). `theme::chrome_in_headers` is
+  true on macOS and with GNOME's buttons on the title line. The connection, sync and
   update status (`ui::banner`) is a one-row toast at the bottom left, lifted
   above the composer when it would cover it. Beside the floating chat list, the chat header and the right-hand
   panes' headers sit `chats::HEADER_DROP` lower, so their rows share the

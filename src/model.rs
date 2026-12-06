@@ -3909,6 +3909,9 @@ pub enum Action {
     SetCustomAccent(Option<crate::chat_themes::CustomAccent>),
     SetTintWallpaper(bool),
     SetMotion(crate::motion::MotionPreference),
+    /// Hides the window buttons until the pointer comes
+    /// near them (Settings > General > Experimental).
+    SetFramelessWindow(crate::settings::FramelessWindow),
     /// Draws the interface in the platform's font or in the bundled Inter.
     SetFont(crate::settings::FontChoice),
     /// Shows an info toast whose Undo button applies `undo`.
