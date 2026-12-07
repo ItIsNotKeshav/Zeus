@@ -789,12 +789,14 @@ mod tests {
     #[test]
     fn nothing_is_drawn_or_reserved_without_the_frame() {
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(Default::default(), |ui| {
+        let mut output = ctx.run_ui(Default::default(), |ui| {
             assert!(!drawn(ui.ctx()));
             assert_eq!(left_inset(ui.ctx()), 0.0);
             assert_eq!(left_clearance(ui.ctx()), 0.0);
             assert_eq!(strip_height(ui.ctx()), 0.0);
         });
+        // The font atlas comes back as a texture change that must be handled.
+        output.textures_delta.clear();
     }
 
     #[test]
