@@ -24,4 +24,4 @@ Zeus 0.43.0 feels calmer and easier to use. Find your way around with a new bar 
 
 ## Thanks
 
-Every change in this release is by Pratyaksh Mehrotra ([@pratyakshm](https://github.com/pratyakshm)).
+Every change in this release is by Pratyaksh Mehrotra (@pratyakshm).

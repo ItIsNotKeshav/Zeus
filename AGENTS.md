@@ -999,7 +999,13 @@ a release bundles whatever is there. When asked:
    people using Zeus: a sentence or two of summary, then **New** and
    **Fixed** lists of what they will notice, in plain words, taken from
    `git log v<previous>..HEAD`. Leave out internal changes. No em dashes.
-   Publishing refuses to run without it.
+   Publishing refuses to run without it. End with a **Thanks** section that
+   names everyone who made something in the release with a plain mention,
+   `Rathnam S (@RathnamS089) made ...`, the maintainer included
+   (`@ItIsNotKeshav`). GitHub builds the release page's Contributors list
+   from plain `@login` mentions only: a mention inside a link,
+   `[@login](https://github.com/login)`, does not count. Every other `@word`
+   (`@all`, `@` keys) goes in backticks, or GitHub lists it as a person.
 3. Commit both as "Release Zeus <version>" and push `main`.
 4. Run `packaging\windows\build-zeus.cmd publish` (or
    `bash packaging/windows/publish-zeus.sh` from Git Bash; nothing is built on

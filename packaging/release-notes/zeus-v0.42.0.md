@@ -28,7 +28,7 @@ Zeus 0.42.0 brings a redesigned Appearance page, chat bubbles that can do much m
 
 This release is largely the work of two contributors:
 
-- **Rathnam S** ([@RathnamS089](https://github.com/RathnamS089)): view-once replies and quoted photos, community group tags, media in chat bubbles, the unread glow, dragging bubble cards and keeping bubbles on their desktop, drag and drop with the photo drawing tools, sharp video previews, HD photos and videos, network time limits, and the user guide.
-- **Pratyaksh Mehrotra** ([@pratyakshm](https://github.com/pratyakshm)): the Appearance redesign with the colour wheel and Motion setting, the regrouped Settings, the composer's opening and closing motion and the flatter chat, rubber-band overscroll, and the delivery label said once.
+- **Rathnam S** (@RathnamS089): view-once replies and quoted photos, community group tags, media in chat bubbles, the unread glow, dragging bubble cards and keeping bubbles on their desktop, drag and drop with the photo drawing tools, sharp video previews, HD photos and videos, network time limits, and the user guide.
+- **Pratyaksh Mehrotra** (@pratyakshm): the Appearance redesign with the colour wheel and Motion setting, the regrouped Settings, the composer's opening and closing motion and the flatter chat, rubber-band overscroll, and the delivery label said once.
 
 Not tried by us: the Linux and macOS builds. Chat bubbles and split view are experimental and off by default.

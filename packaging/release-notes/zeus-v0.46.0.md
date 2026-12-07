@@ -11,7 +11,7 @@ Zeus 0.46.0 checks your spelling as you type, moves Channels into the Chats menu
 - **Message from an info card.** A group member's card now has **Message**, which opens your chat with them.
 - **Select and copy text in PDFs.** Drag over the text, double-click a word or press Ctrl+A, then copy with Ctrl+C or the right-click menu.
 - **Another key for mentions.** Settings, Chats, Mention people with lets `/`, `+`, `#` or `&` open a group's member list as well as `@`. People you tag now show in bold while you write.
-- **@all shows as a mention.** A message that tags everyone, or tags your group in a community, now gives the chat its @ badge.
+- **`@all` shows as a mention.** A message that tags everyone, or tags your group in a community, now gives the chat its @ badge.
 - **Locked chats can be written to** while the locked folder is open.
 
 ## Fixed
@@ -29,6 +29,6 @@ Zeus 0.46.0 checks your spelling as you type, moves Channels into the Chats menu
 
 ## Thanks
 
-Rathnam S ([@RathnamS089](https://github.com/RathnamS089)) made the photo cropper, Message on info cards, PDF text selection, the extra mention keys and the draft and cursor fixes. Pedro Iglesias ([@iglesiaskun](https://github.com/iglesiaskun)) brought back the taskbar count on Windows. Keshav made spell check, the frameless window and the GNOME frame, Channels in the Chats menu, the new accents and contrast work, frameless media, the sleep and first-chat fixes and the rest.
+Rathnam S (@RathnamS089) made the photo cropper, Message on info cards, PDF text selection, the extra mention keys and the draft and cursor fixes. Pedro Iglesias (@iglesiaskun) brought back the taskbar count on Windows. Keshav (@ItIsNotKeshav) made spell check, the frameless window and the GNOME frame, Channels in the Chats menu, the new accents and contrast work, frameless media, the sleep and first-chat fixes and the rest.
 
 **Full changelog:** [v0.45.0...v0.46.0](https://github.com/ItIsNotKeshav/Zeus/compare/v0.45.0...v0.46.0)

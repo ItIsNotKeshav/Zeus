@@ -37,6 +37,6 @@ Zeus 0.44.1 reads your PDFs, picks your camera, and runs smoother on Windows. Li
 
 ## Thanks
 
-Pratyaksh Mehrotra ([@pratyakshm](https://github.com/pratyakshm)) made the livelier chats, per-chat wallpapers, the macOS and onboarding fixes and much of this release. Many fixes come from upstream [ZapFast](https://github.com/crmne/zapfast) by Carmine Paolino ([@crmne](https://github.com/crmne)), with contributions there from Sarmad Durrani, sonthomsen, Goodly58 and unheardpika. Keshav made the PDF viewer, the camera picker, link previews, themes and the Windows and Linux work.
+Pratyaksh Mehrotra (@pratyakshm) made the livelier chats, per-chat wallpapers, the macOS and onboarding fixes and much of this release. Many fixes come from upstream [ZapFast](https://github.com/crmne/zapfast) by Carmine Paolino ([@crmne](https://github.com/crmne)), with contributions there from Sarmad Durrani, sonthomsen, Goodly58 and unheardpika. Keshav (@ItIsNotKeshav) made the PDF viewer, the camera picker, link previews, themes and the Windows and Linux work.
 
 **Full changelog:** [v0.43.0...v0.44.1](https://github.com/ItIsNotKeshav/Zeus/compare/v0.43.0...v0.44.1)

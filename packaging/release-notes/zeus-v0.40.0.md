@@ -23,4 +23,4 @@ Zeus 0.40.0 brings in Pratyaksh's fork: ZapFast 0.20.1's group calls and group t
 
 ## Thanks
 
-Thanks to Pratyaksh Mehrotra ([@pratyakshm](https://github.com/pratyakshm)) for the fork this release is built on: bringing in ZapFast 0.20.1, the memory work, Metal on macOS, the new message animations, the rail update badge and the Open the last chat setting. Thanks also to everyone behind ZapFast 0.20.1, whose group calls, echo cancelling and group tools came with it.
+Thanks to Pratyaksh Mehrotra (@pratyakshm) for the fork this release is built on: bringing in ZapFast 0.20.1, the memory work, Metal on macOS, the new message animations, the rail update badge and the Open the last chat setting. Thanks also to everyone behind ZapFast 0.20.1, whose group calls, echo cancelling and group tools came with it.
