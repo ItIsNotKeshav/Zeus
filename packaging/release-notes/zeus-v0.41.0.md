@@ -37,6 +37,6 @@ Zeus 0.41.0 is a big catch-up release: a first-run setup, split view and floatin
 
 ## Thanks
 
-Thanks to Pratyaksh Mehrotra ([@pratyakshm](https://github.com/pratyakshm)) for settling the motion tests, and to [@RathnamS089](https://github.com/RathnamS089) for the search index and the gentler history loading. Blocking, disappearing messages, link previews, Lottie stickers, text formatting from the menu and groups in common come from upstream ZapFast by Carmine Paolino.
+Thanks to Pratyaksh Mehrotra (@pratyakshm) for settling the motion tests, and to Rathnam S (@RathnamS089) for the search index and the gentler history loading. Blocking, disappearing messages, link previews, Lottie stickers, text formatting from the menu and groups in common come from upstream ZapFast by Carmine Paolino.
 
 Not tried by us: the Linux and macOS builds. Split view and chat bubbles are experimental and off by default.

@@ -28,4 +28,4 @@ Zeus 0.36.0 is lighter and calmer: it uses much less memory, runs smoothly on hi
 
 ## Thanks
 
-Thanks to Rathnam S for letting go of pictures and stickers in an idle window.
+Thanks to Rathnam S (@RathnamS089) for letting go of pictures and stickers in an idle window.

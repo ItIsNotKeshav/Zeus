@@ -22,4 +22,4 @@ Zeus 0.35.0 is about calm and polish: the chat holds still while you scroll, eve
 
 ## Thanks
 
-Thanks to Rathnam S for the single frame sticker fix, the viewer memory fix, the favourite sticker fix, the frosted glass fix and the macOS Dock icon.
+Thanks to Rathnam S (@RathnamS089) for the single frame sticker fix, the viewer memory fix, the favourite sticker fix, the frosted glass fix and the macOS Dock icon.
