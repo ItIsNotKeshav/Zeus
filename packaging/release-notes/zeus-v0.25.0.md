@@ -11,3 +11,7 @@ Zeus 0.25.0 brings the recent look-and-feel work together and adds a choice of u
 ## Fixed
 
 - The update window no longer keeps an offer from a channel you have switched away from.
+
+## Thanks
+
+Keshav (@ItIsNotKeshav) made everything in this release.
