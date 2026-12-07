@@ -2035,6 +2035,7 @@ impl Worker {
                     | Event::Messages { .. }
                     | Event::MessageUpdated(_)
                     | Event::Incoming { .. }
+                    | Event::Reacted { .. }
                     | Event::Contacts(_)
                     | Event::SearchHits { .. }
                     | Event::Labels(_)
@@ -5888,21 +5889,58 @@ impl Worker {
         if let Some(updated) = self.apply_reaction(&chat, &target, &sender, from_me, body, secrets)
         {
             // As on WhatsApp, someone reacting to one of our messages brings
-            // the chat up the list; history (which passes its secrets) and a
-            // removed reaction do not.
-            let raised = secrets.is_none()
-                && !from_me
-                && updated.from_me
-                && updated
-                    .reactions
-                    .iter()
-                    .any(|reaction| reaction.sender == sender && !reaction.emoji.is_empty());
-            self.emit(Event::MessageUpdated(Box::new(updated)));
-            if raised {
+            // the chat up the list, shows there as "… reacted 😂 to …" and
+            // sends a quiet notification; history (which passes its secrets)
+            // and a removed reaction do not.
+            let to_us = secrets.is_none() && !from_me && updated.from_me;
+            let emoji = to_us
+                .then(|| {
+                    updated
+                        .reactions
+                        .iter()
+                        .find(|reaction| reaction.sender == sender && !reaction.emoji.is_empty())
+                        .map(|reaction| reaction.emoji.clone())
+                })
+                .flatten();
+            let reacted = emoji.as_ref().map(|emoji| {
                 let at = (sent_at / 1000).min(crate::util::now());
+                let preview = crate::model::LastReaction {
+                    sender: sender.clone(),
+                    emoji: emoji.clone(),
+                    target: target.clone(),
+                    summary: updated.content.summary(),
+                    labelled: updated.content.labelled(),
+                    at,
+                };
                 if let Err(error) = self.archive.touch_activity(&chat, at) {
                     log::warn!("could not date a chat by its reaction: {error}");
                 }
+                if let Err(error) = self.archive.set_last_reaction(&chat, &preview) {
+                    log::warn!("could not keep a reaction for the chat list: {error}");
+                }
+                Event::Reacted {
+                    chat: chat.clone(),
+                    message: Box::new(updated.clone()),
+                    sender: sender.clone(),
+                    emoji: emoji.clone(),
+                    at,
+                }
+            });
+            // A reaction taken back leaves the chat list's preview too.
+            let withdrawn = to_us
+                && emoji.is_none()
+                && self
+                    .archive
+                    .clear_last_reaction(&chat, &sender, &target)
+                    .unwrap_or_else(|error| {
+                        log::warn!("could not drop a reaction from the chat list: {error}");
+                        false
+                    });
+            self.emit(Event::MessageUpdated(Box::new(updated)));
+            if let Some(reacted) = reacted {
+                self.emit_chat(&chat);
+                self.emit(reacted);
+            } else if withdrawn {
                 self.emit_chat(&chat);
             }
         }
