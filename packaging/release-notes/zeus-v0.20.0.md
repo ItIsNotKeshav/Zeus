@@ -8,3 +8,7 @@ Zeus 0.20.0 gives the whole app a softer, rounder look, a new Settings page, and
 - **Check for updates.** Settings has a Check for updates button, and Zeus asks you when an update is found.
 - **Edit with the Up arrow.** Press Up in an empty message box to edit the last message you sent.
 - **Reply and Edit first.** The right-click menu on a message now starts with Reply, then Edit.
+
+## Thanks
+
+Keshav (@ItIsNotKeshav) made everything new in this release, on top of [ZapFast](https://github.com/crmne/zapfast) by Carmine Paolino ([@crmne](https://github.com/crmne)).

@@ -23,3 +23,7 @@ Zeus 0.30.0 is a big one: Halloween arrives, touchpad swipes come to every platf
 - The reply preview above the composer is back, with even padding on a reply quote.
 - The time stays visible on narrow pictures, and the typing row lines up with messages.
 - The search box's focus ring is quieter.
+
+## Thanks
+
+Keshav (@ItIsNotKeshav) made everything in this release.
