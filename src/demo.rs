@@ -350,6 +350,44 @@ fn message(chat: &str, id: &str, from_me: bool, timestamp: i64, content: Content
     }
 }
 
+/// The first direct chat after the opening one whose latest message is ours
+/// gets that message reacted to, so the chat list shows the reaction line
+/// ("Grace reacted 😂 to …") in place of the message.
+fn show_reaction_preview(app: &mut App) {
+    let Some(index) =
+        app.chats.iter().skip(1).position(|chat| {
+            !chat.is_group() && chat.last.as_ref().is_some_and(|last| last.from_me)
+        })
+    else {
+        return;
+    };
+    let index = index + 1;
+    let id = app.chats[index].id.clone();
+    let Some(message) = app
+        .conversations
+        .get_mut(&id)
+        .and_then(|conversation| conversation.messages.last_mut())
+    else {
+        return;
+    };
+    message.reactions.push(Reaction {
+        sender: id.clone(),
+        from_me: false,
+        emoji: "😂".into(),
+    });
+    let reaction = crate::model::LastReaction {
+        sender: id.clone(),
+        emoji: "😂".into(),
+        target: message.id.clone(),
+        summary: message.summary(),
+        labelled: message.content.labelled(),
+        at: message.timestamp + 60,
+    };
+    let chat = &mut app.chats[index];
+    chat.last_activity = chat.last_activity.max(reaction.at);
+    chat.last_reaction = Some(reaction);
+}
+
 /// Writes sample attachments and generated profile pictures to disk.
 fn plant_avatars(app: &mut App) {
     let dir = app.dirs.avatar_cache_dir();
@@ -627,6 +665,7 @@ pub fn populate(app: &mut App) {
         app.conversations.insert(sample.id.to_owned(), conversation);
         app.chats.push(chat);
     }
+    show_reaction_preview(app);
 
     plant_avatars(app);
     // Cover every supported bubble type in the first chat.

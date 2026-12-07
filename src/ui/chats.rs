@@ -3099,6 +3099,33 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
                 (badge_right - x).max(0.0),
                 1,
             )
+        } else if let Some(reaction) = &chat.last_reaction {
+            // Someone's reaction to one of our messages, newer than the last
+            // message, stands in for it as on WhatsApp. It counts as nothing
+            // unread, so it keeps the row's quiet colour.
+            let who = app.display_name_or(&reaction.sender, None);
+            let who = app.short_name(&reaction.sender, &who);
+            let quoted = crate::markup::plain(
+                &app.resolve_mention_tokens(&reaction.summary_in(app.locale)),
+                &[],
+            );
+            let line = crate::notify::reaction_line(app.locale, who, &reaction.emoji, &quoted);
+            let words = widgets::line(
+                ui,
+                &line,
+                theme::regular(theme::TEXT_CONTROL),
+                preview_color,
+                (badge_right - x).max(0.0),
+                1,
+            );
+            if words.galley.elided {
+                let area = Rect::from_min_max(
+                    pos2(left, line_y - 4.0),
+                    pos2(badge_right, line_y + words.size().y.max(16.0) + 4.0),
+                );
+                full_preview = Some((area, String::new(), line));
+            }
+            words
         } else if let Some(last) = &chat.last {
             let mut prefix = String::new();
             if last.from_me {

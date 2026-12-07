@@ -492,6 +492,40 @@ pub fn locked_lines(locale: crate::i18n::Locale) -> (String, String) {
     )
 }
 
+/// The body of a notification that hides who reacted and to what, for the
+/// app lock and hidden notification content.
+pub fn locked_reaction_lines(locale: crate::i18n::Locale) -> (String, String) {
+    (
+        "Zeus".to_owned(),
+        // Translators: the body of a notification that hides who reacted and
+        // to which message: someone reacted to one of ours.
+        crate::i18n::pgettext(locale, "notification", "New reaction").into_owned(),
+    )
+}
+
+/// The longest stretch of the reacted-to message a reaction line quotes.
+const REACTION_QUOTE: usize = 60;
+
+/// The words for someone's reaction to one of our messages, as WhatsApp puts
+/// them: `Asad reacted 😂 to "AMONG US CODE"`. The message is quoted by its
+/// first line, cut short when long.
+pub fn reaction_line(locale: crate::i18n::Locale, who: &str, emoji: &str, message: &str) -> String {
+    let line = message.lines().next().unwrap_or_default().trim();
+    let quote = if line.chars().count() > REACTION_QUOTE {
+        let cut: String = line.chars().take(REACTION_QUOTE).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        line.to_owned()
+    };
+    // Translators: someone reacted with an emoji to one of our messages,
+    // quoted. {name} is who reacted, {emoji} the reaction, {message} the
+    // start of the message.
+    crate::i18n::gettext(locale, "{name} reacted {emoji} to \"{message}\"")
+        .replace("{name}", who)
+        .replace("{emoji}", emoji)
+        .replace("{message}", &quote)
+}
+
 /// Builds the notification title and body, including the group sender.
 pub fn lines(chat_name: &str, is_group: bool, sender: &str, summary: &str) -> (String, String) {
     let body = if is_group {
@@ -809,6 +843,20 @@ mod tests {
             next.try_recv(),
             Err(tokio::sync::oneshot::error::TryRecvError::Closed)
         );
+    }
+
+    #[test]
+    fn a_reaction_line_quotes_the_first_line_cut_short() {
+        let locale = crate::i18n::Locale::default();
+        assert_eq!(
+            reaction_line(locale, "Asad", "😂", "AMONG US CODE\nsecond line"),
+            "Asad reacted 😂 to \"AMONG US CODE\""
+        );
+        let long = "a".repeat(REACTION_QUOTE + 10);
+        let line = reaction_line(locale, "Asad", "👍", &long);
+        assert!(line.ends_with("…\""), "{line}");
+        assert!(line.contains(&format!("\"{}…", "a".repeat(REACTION_QUOTE))));
+        assert!(!line.contains(&"a".repeat(REACTION_QUOTE + 1)));
     }
 
     #[test]

@@ -1473,6 +1473,16 @@ pub enum Event {
         chat: ChatId,
         message: Box<Message>,
     },
+    /// Someone reacted, live, to one of our messages (`message`), for a
+    /// quiet desktop notification. `sender` is their canonical id and `at`
+    /// the reaction's time in Unix seconds.
+    Reacted {
+        chat: ChatId,
+        message: Box<Message>,
+        sender: String,
+        emoji: String,
+        at: i64,
+    },
     /// Contacts loaded or changed, each the worker's own allocation rather
     /// than a copy, which the window keeps as it is (`model::Contacts`).
     Contacts(Vec<Arc<Contact>>),

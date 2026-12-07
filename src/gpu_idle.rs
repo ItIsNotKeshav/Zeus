@@ -245,7 +245,7 @@ pub fn wake_for(event: &Event, live: bool, open_chat: Option<&str>, syncing: boo
     match event {
         Event::Call(_) | Event::PhoneOnlyCall(_) => Wake::Now,
         _ if !live => Wake::No,
-        Event::Incoming { .. } | Event::Link(_) => Wake::Soon,
+        Event::Incoming { .. } | Event::Reacted { .. } | Event::Link(_) => Wake::Soon,
         Event::ChatUpdated(_) if !syncing => Wake::Soon,
         Event::Messages {
             chat, older: false, ..

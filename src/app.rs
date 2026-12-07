@@ -2682,6 +2682,93 @@ impl App {
         self.wants_attention = true;
     }
 
+    /// Sends a quiet desktop notification for someone's reaction to one of
+    /// our messages: "Asad reacted 😂 to "…"", as WhatsApp words it. It is
+    /// not a ping: it plays no sound, asks for no attention, floats up no
+    /// bubble and leaves the unread count alone. It follows the same switches
+    /// as a message's: notifications off, a muted, archived or locked chat,
+    /// and a chat being read show nothing, and the app lock or hidden
+    /// notification content leaves only "New reaction". A chat whose
+    /// notifications are limited shows none, so a reaction never uses up the
+    /// one notification its next message may give.
+    fn maybe_notify_reaction(
+        &mut self,
+        chat_id: &str,
+        message: &Message,
+        sender: &str,
+        emoji: &str,
+        at: i64,
+    ) {
+        if !self.account().settings.notifications || self.power.conditions().display_off {
+            return;
+        }
+        let Some(chat) = self.chat(chat_id) else {
+            return;
+        };
+        let now = crate::util::now();
+        if chat.archived || chat.muted(now) || chat.locked || now - at > 60 {
+            return;
+        }
+        if self
+            .account()
+            .settings
+            .limit_notifications
+            .applies(chat.is_group())
+        {
+            return;
+        }
+        let reading = !self.events_hidden
+            && !self.window_hidden
+            && !self.window_unseen
+            && !self.app_lock.is_locked()
+            && (self.window_focused || WINDOW_COVER_REPORTED)
+            && self.chat_view()
+            && self.on_screen(chat_id);
+        if reading {
+            return;
+        }
+        let target = crate::notify::NotificationTarget {
+            account: self.account().id.clone(),
+            chat: chat_id.to_owned(),
+            message: Some(message.id.clone()),
+        };
+        let waker = self.waker.clone();
+        if self.app_lock.is_locked() || !self.settings.notification_content {
+            let (title, body) = crate::notify::locked_reaction_lines(self.locale);
+            self.notifications.show(
+                title,
+                body,
+                None,
+                NotificationSound::None,
+                target,
+                std::sync::Arc::clone(&self.notification_opens),
+                move || waker.wake(),
+                false,
+            );
+            return;
+        }
+        let name = self.chat_title(chat);
+        let who = self.display_name_or(sender, None);
+        let who = self.short_name(sender, &who);
+        let body =
+            crate::notify::reaction_line(self.locale, &who, emoji, &self.message_text(message));
+        let picture = self
+            .avatar(sender)
+            .or_else(|| self.cached_avatar(sender))
+            .or_else(|| self.avatar(chat_id))
+            .or_else(|| self.cached_avatar(chat_id));
+        self.notifications.show(
+            name,
+            body,
+            picture,
+            NotificationSound::None,
+            target,
+            std::sync::Arc::clone(&self.notification_opens),
+            move || waker.wake(),
+            false,
+        );
+    }
+
     /// Announces a message while the app lock is on, or with notification
     /// content turned off: "New message" from ZapFast, without the chat, the
     /// sender, the text or a picture, so the desktop shows nothing the lock
@@ -4315,6 +4402,15 @@ impl App {
             Event::Incoming { chat, message } => {
                 self.stop_typing_on_message(&chat, &message);
                 self.maybe_notify(&chat, &message);
+            }
+            Event::Reacted {
+                chat,
+                message,
+                sender,
+                emoji,
+                at,
+            } => {
+                self.maybe_notify_reaction(&chat, &message, &sender, &emoji, at);
             }
             Event::Picked {
                 chat,
@@ -27298,6 +27394,55 @@ mod app_lock_tests {
             shown.sound, app.settings.message_sound,
             "the chat's own sound would name it"
         );
+    }
+
+    #[test]
+    fn a_reaction_to_our_message_notifies_quietly() {
+        let ctx = egui::Context::default();
+        let mut app = unlocked_app();
+        let mut message = incoming(&mut app);
+        app.chats[0].unread = 0;
+        message.from_me = true;
+        let now = crate::util::now();
+        app.maybe_notify_reaction(CHAT, &message, CHAT, "😂", now);
+        let shown = app.notifications.shown.last().unwrap().clone();
+        assert_eq!(shown.title, "Ada Lovelace");
+        assert!(
+            shown
+                .body
+                .ends_with(" reacted 😂 to \"the engine is ready\""),
+            "{}",
+            shown.body
+        );
+        assert_eq!(shown.sound, crate::settings::NotificationSound::None);
+        app.request_attention_on(&ctx, false);
+        assert!(!attention_requested(&ctx), "a reaction is not a ping");
+        assert_eq!(app.chats[0].unread, 0);
+
+        app.maybe_notify_reaction(CHAT, &message, CHAT, "😂", now - 120);
+        assert_eq!(
+            app.notifications.shown.len(),
+            1,
+            "an old reaction stays quiet"
+        );
+
+        app.lock_app();
+        app.maybe_notify_reaction(CHAT, &message, CHAT, "😂", now);
+        let shown = app.notifications.shown.last().unwrap();
+        assert_eq!(shown.title, "Zeus");
+        assert_eq!(shown.body, "New reaction");
+        assert_eq!(shown.picture, None);
+        assert_eq!(shown.sound, crate::settings::NotificationSound::None);
+    }
+
+    #[test]
+    fn reactions_in_a_muted_chat_do_not_notify() {
+        let mut app = unlocked_app();
+        let mut message = incoming(&mut app);
+        message.from_me = true;
+        app.chats[0].muted_until = Some(0);
+        app.maybe_notify_reaction(CHAT, &message, CHAT, "😂", crate::util::now());
+        assert!(app.notifications.shown.is_empty());
     }
 
     #[test]

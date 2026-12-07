@@ -258,7 +258,7 @@ const CHAT_COLUMNS: &str =
                     c.notification_sound, c.marked_unread,
                     (SELECT f.position FROM favorites f WHERE f.chat = c.id), c.left,
                     c.info_locked, c.group_admin, c.group_description, c.voice_speed,
-                    c.group_settings";
+                    c.group_settings, m.timestamp, c.last_reaction";
 
 /// Adds columns introduced after the initial schema when missing.
 const MIGRATIONS: &[(&str, &str, &str)] = &[
@@ -306,6 +306,9 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("chats", "voice_speed", "REAL"),
     // A group's permissions and admins as JSON; NULL until its metadata says.
     ("chats", "group_settings", "TEXT"),
+    // The newest reaction to one of our messages, as JSON, for the chat
+    // list's preview; NULL when there is none to show.
+    ("chats", "last_reaction", "TEXT"),
     ("contacts", "first_name", "TEXT"),
 ];
 const CHAT_JOIN: &str = "FROM chats c
@@ -334,6 +337,12 @@ fn chat_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
     };
     let kind: String = row.get(2)?;
     let participants: String = row.get(13)?;
+    // A reaction shows in the list only until a newer message comes.
+    let last_at: Option<i64> = row.get(28)?;
+    let last_reaction = row
+        .get::<_, Option<String>>(29)?
+        .and_then(|reaction| serde_json::from_str::<crate::model::LastReaction>(&reaction).ok())
+        .filter(|reaction| last_at.is_none_or(|last_at| reaction.at >= last_at));
     Ok(Chat {
         id: row.get(0)?,
         name: row.get(1)?,
@@ -368,6 +377,7 @@ fn chat_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
         group_settings: row
             .get::<_, Option<String>>(27)?
             .and_then(|settings| serde_json::from_str(&settings).ok()),
+        last_reaction,
     })
 }
 
@@ -1146,6 +1156,42 @@ impl Archive {
             "SELECT {CHAT_COLUMNS} {CHAT_JOIN} WHERE c.id = ?1"
         ))?;
         statement.query_row(params![id], chat_from_row).optional()
+    }
+
+    /// Keeps `reaction` as the chat list's preview for the chat.
+    pub fn set_last_reaction(
+        &self,
+        chat: &str,
+        reaction: &crate::model::LastReaction,
+    ) -> Result<()> {
+        self.connection.execute(
+            "UPDATE chats SET last_reaction = ?2 WHERE id = ?1",
+            params![chat, serde_json::to_string(reaction).unwrap_or_default()],
+        )?;
+        Ok(())
+    }
+
+    /// Drops the chat list's reaction preview when it is `sender`'s on
+    /// `target`, which they have just taken back. Returns whether it went.
+    pub fn clear_last_reaction(&self, chat: &str, sender: &str, target: &str) -> Result<bool> {
+        let ours = self
+            .connection
+            .query_row(
+                "SELECT last_reaction FROM chats WHERE id = ?1",
+                params![chat],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten()
+            .and_then(|reaction| serde_json::from_str::<crate::model::LastReaction>(&reaction).ok())
+            .is_some_and(|reaction| reaction.sender == sender && reaction.target == target);
+        if ours {
+            self.connection.execute(
+                "UPDATE chats SET last_reaction = NULL WHERE id = ?1",
+                params![chat],
+            )?;
+        }
+        Ok(ours)
     }
 
     pub fn bump_unread(&self, id: &str) -> Result<()> {
@@ -6128,6 +6174,52 @@ pub(crate) mod tests {
             .expect("react")
             .expect("exists");
         assert!(removed.reactions.is_empty());
+    }
+
+    #[test]
+    fn a_reaction_to_us_previews_until_a_newer_message_or_its_withdrawal() {
+        let archive = Archive::in_memory().expect("opens");
+        let chat = "1@s.whatsapp.net";
+        archive.ensure_chat(chat, "A").expect("chat");
+        archive
+            .insert_message(&message(chat, "m1", 100, true), None)
+            .expect("insert");
+        let reaction = crate::model::LastReaction {
+            sender: chat.into(),
+            emoji: "😂".into(),
+            target: "m1".into(),
+            summary: "AMONG US CODE".into(),
+            labelled: false,
+            at: 150,
+        };
+        archive.set_last_reaction(chat, &reaction).expect("keep");
+        let preview = |archive: &Archive| {
+            archive
+                .chat(chat)
+                .expect("read")
+                .expect("chat")
+                .last_reaction
+        };
+        assert_eq!(preview(&archive), Some(reaction.clone()));
+        assert!(
+            !archive
+                .clear_last_reaction(chat, "2@s.whatsapp.net", "m1")
+                .expect("clear"),
+            "someone else's withdrawal leaves it"
+        );
+        assert_eq!(preview(&archive), Some(reaction.clone()));
+        assert!(
+            archive
+                .clear_last_reaction(chat, chat, "m1")
+                .expect("clear")
+        );
+        assert_eq!(preview(&archive), None, "taken back, it goes");
+
+        archive.set_last_reaction(chat, &reaction).expect("keep");
+        archive
+            .insert_message(&message(chat, "m2", 200, false), None)
+            .expect("insert");
+        assert_eq!(preview(&archive), None, "a newer message takes its place");
     }
 
     #[test]
