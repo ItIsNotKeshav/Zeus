@@ -258,7 +258,12 @@ const CHAT_COLUMNS: &str =
                     c.notification_sound, c.marked_unread,
                     (SELECT f.position FROM favorites f WHERE f.chat = c.id), c.left,
                     c.info_locked, c.group_admin, c.group_description, c.voice_speed,
-                    c.group_settings, m.timestamp, c.last_reaction";
+                    c.group_settings, m.timestamp,
+                    CASE WHEN EXISTS (
+                        SELECT 1 FROM messages r
+                        WHERE r.chat = c.id AND r.id = json_extract(c.last_reaction, '$.target')
+                            AND json_extract(r.content, '$.kind') <> 'revoked'
+                    ) THEN c.last_reaction END";
 
 /// Adds columns introduced after the initial schema when missing.
 const MIGRATIONS: &[(&str, &str, &str)] = &[
@@ -6215,6 +6220,17 @@ pub(crate) mod tests {
         );
         assert_eq!(preview(&archive), None, "taken back, it goes");
 
+        archive.set_last_reaction(chat, &reaction).expect("keep");
+        archive.delete_message(chat, "m1").expect("delete");
+        assert_eq!(
+            preview(&archive),
+            None,
+            "a deleted message takes its quote along"
+        );
+
+        archive
+            .insert_message(&message(chat, "m1", 100, true), None)
+            .expect("insert");
         archive.set_last_reaction(chat, &reaction).expect("keep");
         archive
             .insert_message(&message(chat, "m2", 200, false), None)

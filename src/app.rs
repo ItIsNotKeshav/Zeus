@@ -2751,7 +2751,7 @@ impl App {
         let who = self.display_name_or(sender, None);
         let who = self.short_name(sender, &who);
         let body =
-            crate::notify::reaction_line(self.locale, &who, emoji, &self.message_text(message));
+            crate::notify::reaction_line(self.locale, who, emoji, &self.message_text(message));
         let picture = self
             .avatar(sender)
             .or_else(|| self.cached_avatar(sender))
