@@ -8258,6 +8258,8 @@ mod tests {
                     bring a jacket since it gets cold after sunset and the tail marker";
         let sender = "4930111222333@s.whatsapp.net";
         for chat in app.chats.iter_mut() {
+            // A reaction preview would stand in for the messages set here.
+            chat.last_reaction = None;
             if chat.id == group || chat.id == typing {
                 chat.last = Some(crate::model::LastMessage {
                     labelled: false,
