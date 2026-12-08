@@ -12977,19 +12977,21 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
                     );
                 });
             app.actions.extend(actions);
-            let (downloaded, missing) = app
+            let (downloaded, missing, pending) = app
                 .conversations
                 .get(chat)
                 .map(|conversation| selected_media(&conversation.messages, selected))
                 .unwrap_or_default();
             let has_media = !downloaded.is_empty() || !missing.is_empty();
+            // Save only once every selected attachment is on disk.
+            let ready = !missing.is_empty() || !pending;
             let save_label = if !missing.is_empty() {
                 crate::i18n::gettext(locale, "Download")
             } else {
                 crate::i18n::gettext(locale, "Save…")
             };
             let save = ui
-                .add_enabled_ui(has_media, |ui| {
+                .add_enabled_ui(has_media && ready, |ui| {
                     theme::pill_button(ui, &palette, &save_label, false)
                 })
                 .inner;
@@ -13003,7 +13005,7 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
                             message: id,
                         });
                     }
-                } else if !downloaded.is_empty() {
+                } else if !downloaded.is_empty() && !pending {
                     app.actions
                         .push(Action::SaveAttachments { files: downloaded });
                     app.actions.push(Action::CancelSelection);
@@ -13014,14 +13016,16 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
 }
 
 /// Splits the attachments among `selected` into already-downloaded `(path, name)`
-/// pairs ready to save and message ids that still need to be downloaded.
+/// pairs ready to save, message ids that still need to be downloaded, and
+/// whether any selected download is still in progress.
 fn selected_media(
     messages: &[Message],
     selected: &[String],
-) -> (Vec<(PathBuf, String)>, Vec<String>) {
+) -> (Vec<(PathBuf, String)>, Vec<String>, bool) {
     let wanted: HashSet<&str> = selected.iter().map(String::as_str).collect();
     let mut downloaded = Vec::new();
     let mut missing = Vec::new();
+    let mut pending = false;
     for message in messages {
         if !wanted.contains(message.id.as_str()) {
             continue;
@@ -13034,10 +13038,10 @@ fn selected_media(
             None if !matches!(media.state, MediaState::Downloading) => {
                 missing.push(message.id.clone());
             }
-            None => {}
+            None => pending = true,
         }
     }
-    (downloaded, missing)
+    (downloaded, missing, pending)
 }
 
 /// The file name to suggest when saving an attachment: the sender's name for
@@ -14033,6 +14037,43 @@ END:VCARD"
             "invoice_fdp.scr"
         );
         assert_eq!(attachment_name(&document("  "), cached), "abc123.pdf");
+    }
+
+    /// A selection with one attachment on disk and another still downloading
+    /// is not ready to save: the running download is reported as pending, not
+    /// dropped, so the selection bar holds Save until it lands.
+    #[test]
+    fn selected_media_holds_save_while_a_selected_download_runs() {
+        let picture = |id: &str, path: Option<&str>, state: MediaState| {
+            let mut message = album_picture(id, None, "sender@example");
+            let media = message.content.media_mut().unwrap();
+            media.path = path.map(PathBuf::from);
+            media.state = state;
+            message
+        };
+        let messages = [
+            picture("done", Some("/cache/media/done.jpg"), MediaState::Idle),
+            picture("running", None, MediaState::Downloading),
+            picture("absent", None, MediaState::Idle),
+        ];
+        let select = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+
+        let (downloaded, missing, pending) =
+            selected_media(&messages, &select(&["done", "running"]));
+        assert_eq!(downloaded.len(), 1);
+        assert!(missing.is_empty());
+        assert!(pending, "the running download must keep Save back");
+
+        let (downloaded, missing, pending) =
+            selected_media(&messages, &select(&["done", "absent"]));
+        assert_eq!(downloaded.len(), 1);
+        assert_eq!(missing, ["absent"]);
+        assert!(!pending);
+
+        let (downloaded, missing, pending) = selected_media(&messages, &select(&["done"]));
+        assert_eq!(downloaded.len(), 1);
+        assert!(missing.is_empty());
+        assert!(!pending, "everything on disk is ready to save");
     }
 
     /// Builds synthetic attachment metadata for media-state and album regression tests.
