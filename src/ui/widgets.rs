@@ -480,11 +480,26 @@ pub fn badge(ui: &Ui, palette: &Palette, at: egui::Pos2, count: u32, muted: bool
     };
     ui.painter().rect_filled(rect, 10.0, fill);
     ui.painter().galley(
-        rect.center() - galley.size() / 2.0,
+        ink_centered(&galley, rect.center()),
         galley,
         palette.on_accent,
     );
     width
+}
+
+/// Where to draw `galley` so its glyphs, not its line box, are centred
+/// vertically on `center`. A line box keeps room for the font's ascent and
+/// descent, so centring it leaves a glyph that sits low, like "@", or a
+/// font with uneven ascent and descent, off centre in a small round.
+/// Horizontally it stays centred on its advance, as text is.
+pub fn ink_centered(galley: &egui::Galley, center: egui::Pos2) -> egui::Pos2 {
+    let ink = galley.mesh_bounds;
+    let middle = if ink.is_positive() {
+        ink.center().y
+    } else {
+        galley.size().y / 2.0
+    };
+    pos2(center.x - galley.size().x / 2.0, center.y - middle)
 }
 
 /// What a chat row's unread badge remembers between frames, for its motion.
@@ -585,10 +600,7 @@ pub fn badge_animated(
     let slide = theme::ease_out(slide);
     let place = |galley: &std::sync::Arc<egui::Galley>, shift: f32, opacity: f32| {
         let mut shape = egui::Shape::galley(
-            pos2(
-                rect.center().x - galley.size().x / 2.0,
-                rect.center().y - galley.size().y / 2.0 + shift,
-            ),
+            ink_centered(galley, rect.center()) + vec2(0.0, shift),
             galley.clone(),
             palette.on_accent,
         );
@@ -743,7 +755,7 @@ pub fn mention_badge(ui: &Ui, palette: &Palette, at: egui::Pos2) -> f32 {
     ui.painter()
         .circle_filled(rect.center(), 10.0, palette.accent_fill);
     ui.painter().galley(
-        rect.center() - galley.size() / 2.0,
+        ink_centered(&galley, rect.center()),
         galley,
         palette.on_accent,
     );
@@ -3094,6 +3106,32 @@ pub fn card_corners(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A badge's text is centred by its glyphs: the ink of "@" and of a
+    /// count lands on the round's centre, whatever room the font keeps above
+    /// and below it, and the text stays centred across.
+    #[test]
+    fn badge_text_is_centred_by_its_glyphs() {
+        let ctx = egui::Context::default();
+        let mut checked = 0;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let center = pos2(40.5, 17.25);
+            for text in ["@", "18", "876"] {
+                let galley = ui.painter().layout_no_wrap(
+                    text.to_owned(),
+                    egui::FontId::proportional(12.0),
+                    Color32::WHITE,
+                );
+                let at = ink_centered(&galley, center);
+                let ink = galley.mesh_bounds.translate(at.to_vec2());
+                assert!((ink.center().y - center.y).abs() < 1e-3, "{text}: {ink:?}");
+                assert!((at.x + galley.size().x / 2.0 - center.x).abs() < 1e-3);
+                checked += 1;
+            }
+        });
+        output.textures_delta.clear();
+        assert_eq!(checked, 3);
+    }
 
     /// WhatsApp's chips take the official greens; other palettes keep the
     /// accent tint.
