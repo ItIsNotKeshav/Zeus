@@ -256,16 +256,25 @@ pub async fn websocket(
     stream: TcpStream,
     via: &str,
 ) -> Result<Link, anyhow::Error> {
-    let stream = connector
-        .get_or_init(default_tls_connector)
-        .wrap(host, stream)
-        .await
-        .map_err(|error| {
-            // The library's own line about this is reduced to a category, so
-            // the TLS error itself is kept here, under our own target.
-            log::warn!("TLS {via} failed: {error}");
-            anyhow::anyhow!("TLS {via} failed: {error}")
-        })?;
+    // The library returns an error when no TLS crypto provider is usable;
+    // that fails this dial rather than the process, and a later dial tries
+    // again. A racing dial that set it first wins, which is the same value.
+    let connector = match connector.get() {
+        Some(connector) => connector,
+        None => {
+            let built = default_tls_connector().map_err(|error| {
+                log::warn!("TLS {via} could not start: {error}");
+                anyhow::anyhow!("TLS {via} could not start: {error}")
+            })?;
+            connector.get_or_init(|| built)
+        }
+    };
+    let stream = connector.wrap(host, stream).await.map_err(|error| {
+        // The library's own line about this is reduced to a category, so
+        // the TLS error itself is kept here, under our own target.
+        log::warn!("TLS {via} failed: {error}");
+        anyhow::anyhow!("TLS {via} failed: {error}")
+    })?;
     let (ws, _) = tokio_websockets::ClientBuilder::from_uri(uri)
         .add_header(
             http::header::ORIGIN,
@@ -294,6 +303,13 @@ mod tests {
 
     fn v4(port: u16) -> SocketAddr {
         SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
+    }
+
+    /// The library no longer installs a TLS crypto provider of its own, so
+    /// one must come from its `ring` feature, or no connection could start.
+    #[test]
+    fn a_tls_connector_can_be_built() {
+        assert!(default_tls_connector().is_ok());
     }
 
     #[test]
