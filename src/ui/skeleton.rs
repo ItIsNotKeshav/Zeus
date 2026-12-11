@@ -318,3 +318,73 @@ pub fn list(ui: &mut Ui, palette: &Palette, label: &str, detail: &str) {
         theme::text(ui, detail, theme::regular(12.0), palette.dim);
     });
 }
+
+/// How long a chat's first page may take before its transcript shows
+/// placeholders. Most chats answer well within it, and a flash of bubbles
+/// that leave at once reads as flicker.
+pub const TRANSCRIPT_DELAY: f64 = 0.12;
+
+/// A transcript as placeholders, bubbles on either side from the bottom of
+/// `rect` up, while a chat's newest messages are read. `opacity` takes them
+/// in and out; drawn over the transcript, so they fade out over the
+/// messages that replace them, as the window's placeholders do.
+pub fn transcript(
+    ctx: &egui::Context,
+    painter: &Painter,
+    palette: &Palette,
+    rect: Rect,
+    opacity: f32,
+) {
+    if opacity <= 0.0 || rect.width() < 120.0 || rect.height() < 60.0 {
+        return;
+    }
+    let look = Look {
+        palette,
+        opacity,
+        shimmer: shimmer(ctx),
+        width: rect.width(),
+        left: rect.left(),
+    };
+    // Theirs and ours, short and long, one or two lines, so the column reads
+    // as a conversation rather than a pattern.
+    let bubbles = [
+        (false, 0.46, 40.0),
+        (true, 0.32, 40.0),
+        (true, 0.52, 58.0),
+        (false, 0.28, 40.0),
+        (false, 0.56, 58.0),
+        (true, 0.38, 40.0),
+        (false, 0.34, 40.0),
+        (true, 0.44, 58.0),
+    ];
+    let inset = 24.0;
+    let mut bottom = rect.bottom() - 16.0;
+    let mut index = 0;
+    loop {
+        let (own, share, height) = bubbles[index % bubbles.len()];
+        let top = bottom - height;
+        if top < rect.top() + 8.0 {
+            break;
+        }
+        // As wide as real bubbles get on a wide panel, not wider.
+        let width = ((rect.width() - 2.0 * inset) * share).clamp(80.0, 520.0 * share / 0.56);
+        let left = if own {
+            rect.right() - inset - width
+        } else {
+            rect.left() + inset
+        };
+        let bubble = Rect::from_min_size(pos2(left, top), vec2(width, height));
+        // Solid underneath, as a real bubble is, so the wallpaper's doodles
+        // do not show through the placeholder.
+        painter.rect_filled(
+            bubble,
+            CornerRadius::same(super::widgets::BUBBLE_RADIUS),
+            look.fill(palette.panel),
+        );
+        look.block(painter, bubble, super::widgets::BUBBLE_RADIUS);
+        // A run of one side sits closer together than a change of side.
+        let next_own = bubbles[(index + 1) % bubbles.len()].0;
+        bottom = top - if next_own == own { 6.0 } else { 14.0 };
+        index += 1;
+    }
+}
