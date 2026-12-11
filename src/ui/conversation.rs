@@ -3815,6 +3815,10 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     // rows put the plain colours back for their own widgets.
     let accent = ui.visuals().selection.stroke.color;
     let plain = handle_colors(ui.visuals_mut()).map(|color| std::mem::replace(color, accent));
+    // Placeholder bubbles while the chat's newest page is on its way, so a
+    // slow read never leaves the panel blank; the messages fade in under
+    // them as they fade out.
+    let placeholders = transcript_placeholders(ui.ctx(), &chat.id, &conversation);
     let output = egui::ScrollArea::vertical()
         .id_salt(("messages", &chat.id))
         .scroll_bar_rect(bar_rect)
@@ -3827,6 +3831,9 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
         })
         .animated(false)
         .show(ui, |ui| {
+            if placeholders > 0.0 {
+                ui.multiply_opacity(1.0 - placeholders);
+            }
             for (color, plain) in handle_colors(ui.visuals_mut()).into_iter().zip(plain) {
                 *color = plain;
             }
@@ -5003,6 +5010,13 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
             explicit,
         });
     }
+    super::skeleton::transcript(
+        ui.ctx(),
+        &ui.painter_at(bar_rect),
+        &palette,
+        bar_rect,
+        placeholders,
+    );
     swipe_chat(app, ui, chat, output.inner_rect, &mut actions);
     app.actions.extend(actions);
     if edge_scrolled_up {
@@ -5080,6 +5094,33 @@ fn floating_circle(ui: &egui::Ui, palette: &Palette, rect: Rect, hovered: bool, 
         rect.width() / 2.0,
         fill.gamma_multiply(opacity),
     );
+}
+
+/// How much of the transcript's placeholders shows, 0 to 1: they come in
+/// once the chat's first page has taken longer than
+/// [`super::skeleton::TRANSCRIPT_DELAY`] and leave when it lands, on the
+/// panel's motion.
+fn transcript_placeholders(ctx: &egui::Context, chat: &str, conversation: &Conversation) -> f32 {
+    let waiting = conversation.messages.is_empty() && !conversation.complete;
+    let since = egui::Id::new(("transcript-waiting", chat));
+    let due = if waiting {
+        let now = ctx.input(|input| input.time);
+        let started = ctx.data_mut(|data| *data.get_temp_mut_or(since, now));
+        let left = super::skeleton::TRANSCRIPT_DELAY - (now - started);
+        if left > 0.0 {
+            ctx.request_repaint_after(Duration::from_secs_f64(left));
+        }
+        left <= 0.0
+    } else {
+        ctx.data_mut(|data| data.remove::<f64>(since));
+        false
+    };
+    theme::animate(
+        ctx,
+        egui::Id::new(("transcript-placeholders", chat)),
+        due,
+        theme::MOTION_PANEL,
+    )
 }
 
 /// Loading state above the oldest visible message.

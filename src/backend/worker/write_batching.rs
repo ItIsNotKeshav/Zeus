@@ -149,7 +149,11 @@ fn entry(
 
 /// A sync of `chats` chats holding `messages` messages between them, a
 /// quarter of them groups, in chunks of `per_chunk` chats.
-fn synthetic_history(chats: usize, messages: usize, per_chunk: usize) -> Vec<ParsedHistory> {
+pub(super) fn synthetic_history(
+    chats: usize,
+    messages: usize,
+    per_chunk: usize,
+) -> Vec<ParsedHistory> {
     // Some chats are busy and most are quiet, as on a real phone.
     let weights: Vec<usize> = (0..chats).map(|i| 1 + 40 / (1 + i % 50)).collect();
     let total: usize = weights.iter().sum();

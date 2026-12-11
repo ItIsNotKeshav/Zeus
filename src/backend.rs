@@ -1875,10 +1875,52 @@ pub enum Unsent {
 /// Cross-thread window wake handle: repaints whichever window exists.
 pub use fastframe_shell::Waker;
 
+/// Chats the reader is opening, kept apart from every other command so the
+/// worker answers them first. After a sleep the worker has a backlog: the
+/// messages that came in meanwhile, and its own follow-ups to them (avatars,
+/// downloads, group details). Queued behind all of that, a click on a chat
+/// waited for the whole backlog while its transcript stayed blank. Each open
+/// keeps the time it was asked for, so a slow answer shows in the log.
+#[derive(Default)]
+pub(crate) struct ChatOpens {
+    waiting: std::sync::Mutex<std::collections::VecDeque<(Command, Instant)>>,
+    /// Wakes the worker's loop when an open arrives while it waits.
+    pub(crate) ready: tokio::sync::Notify,
+}
+
+impl ChatOpens {
+    /// Whether `command` opens a chat: its newest page, or its pins.
+    fn takes(command: &Command) -> bool {
+        matches!(
+            command,
+            Command::LoadChat { before: None, .. } | Command::LoadPins(_)
+        )
+    }
+
+    fn push(&self, command: Command) {
+        self.waiting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push_back((command, Instant::now()));
+        self.ready.notify_one();
+    }
+
+    /// The oldest open still waiting, and when it was asked for.
+    pub(crate) fn pop(&self) -> Option<(Command, Instant)> {
+        self.waiting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .pop_front()
+    }
+}
+
 /// UI handle to the backend runtime.
 pub struct Backend {
     startup: Option<tokio::sync::oneshot::Sender<()>>,
     commands: mpsc::UnboundedSender<Command>,
+    /// Where chat opens go, ahead of `commands`; `None` without a worker
+    /// behind it, as in demos and tests, where every command stays in order.
+    opens: Option<Arc<ChatOpens>>,
     events: std::sync::mpsc::Receiver<Event>,
     thread: Option<std::thread::JoinHandle<()>>,
     offline: bool,
@@ -1897,13 +1939,23 @@ impl Backend {
             .build()
             .expect("unable to start the async runtime");
         let worker_commands = command_tx.clone();
+        let opens = Arc::new(ChatOpens::default());
+        let worker_opens = opens.clone();
         let (startup, started) = tokio::sync::oneshot::channel();
         let thread = std::thread::Builder::new()
             .name("zapfast-backend".to_string())
             .spawn(move || {
                 runtime.block_on(async move {
                     if started.await.is_ok() {
-                        worker::run(dirs, event_tx, worker_commands, command_rx, waker).await;
+                        worker::run(
+                            dirs,
+                            event_tx,
+                            worker_commands,
+                            command_rx,
+                            worker_opens,
+                            waker,
+                        )
+                        .await;
                     }
                 });
                 runtime.shutdown_timeout(Duration::from_secs(3));
@@ -1913,6 +1965,7 @@ impl Backend {
         Self {
             startup: Some(startup),
             commands: command_tx,
+            opens: Some(opens),
             events: event_rx,
             thread: Some(thread),
             offline: false,
@@ -1929,6 +1982,7 @@ impl Backend {
             Self {
                 startup: None,
                 commands: command_tx,
+                opens: None,
                 events: event_rx,
                 thread: None,
                 offline: true,
@@ -1987,6 +2041,12 @@ impl Backend {
                     .unwrap_or_else(|p| p.into_inner())
                     .push(command);
             }
+            return;
+        }
+        if let Some(opens) = &self.opens
+            && ChatOpens::takes(&command)
+        {
+            opens.push(command);
             return;
         }
         let _ = self.commands.send(command);

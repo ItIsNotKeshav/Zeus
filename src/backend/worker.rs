@@ -59,6 +59,8 @@ mod new_group;
 mod phone_labels;
 mod photo_crop;
 pub(crate) use phone_labels::PhoneAnswer;
+#[cfg(test)]
+mod chat_open_bench;
 mod poll_history;
 mod polls;
 mod prefetch;
@@ -787,6 +789,7 @@ pub async fn run(
     events: std::sync::mpsc::Sender<Event>,
     commands: mpsc::UnboundedSender<Command>,
     mut inbox: mpsc::UnboundedReceiver<Command>,
+    opens: Arc<super::ChatOpens>,
     waker: Waker,
 ) {
     let launched = Instant::now();
@@ -1028,6 +1031,7 @@ pub async fn run(
         recovering_since: None,
         last_watch: None,
         forward_queue: None,
+        opens,
     };
     worker.load_state();
     worker.backfill();
@@ -1055,9 +1059,23 @@ pub async fn run(
     // Nothing the interface asks for, opening a chat included, is answered
     // before this point.
     log::info!("worker ready in {:.1?} after launch", launched.elapsed());
-    let mut wa_events = wa_events;
+    serve(worker, inbox, wa_events).await;
+}
+
+/// The worker's loop: commands from the interface, protocol events and the
+/// timers, until a shutdown. A chat being opened goes ahead of all of them
+/// (see [`ChatOpens`]).
+async fn serve(
+    mut worker: Worker,
+    mut inbox: mpsc::UnboundedReceiver<Command>,
+    mut wa_events: mpsc::UnboundedReceiver<RuntimeEvent>,
+) {
+    let opens = worker.opens.clone();
     let mut tick = tokio::time::interval(link_watch::CHECK_INTERVAL);
     loop {
+        // Before anything else waiting: a reader clicked a chat and looks
+        // at its empty transcript until this answers.
+        worker.serve_chat_opens();
         let deadline = worker.sync_deadline;
         let scheduled_wait = worker.scheduled_wait();
         // Cloned before the select so its branches never borrow the worker: a live call is the only
@@ -1069,6 +1087,7 @@ pub async fn run(
             .and_then(|runtime| runtime.frames.clone());
         let mut ticked = false;
         tokio::select! {
+            () = opens.ready.notified() => {}
             command = inbox.recv() => {
                 match command {
                     Some(Command::Shutdown) | None => break,
@@ -1159,7 +1178,28 @@ pub async fn run(
     worker.stop_bot().await;
 }
 
+/// A chat open that waited this long behind other work is logged.
+const SLOW_CHAT_OPEN: Duration = Duration::from_millis(250);
+
 impl Worker {
+    /// Answers the chats the reader is opening, oldest first. Called at the
+    /// top of every turn of the loop and between the items of long work
+    /// (a batch of events, a history chunk's chats), so a click is answered
+    /// in about the time one item takes, however long the backlog.
+    fn serve_chat_opens(&mut self) {
+        while let Some((command, asked)) = self.opens.pop() {
+            let waited = asked.elapsed();
+            match command {
+                Command::LoadChat { chat, before } => self.load_chat(chat, before),
+                Command::LoadPins(chat) => self.emit_pins(&chat),
+                other => log::warn!("not a chat open: {other:?}"),
+            }
+            if waited >= SLOW_CHAT_OPEN {
+                log::info!("a chat open waited {waited:.1?} for the worker");
+            }
+        }
+    }
+
     /// Handles `first` and the events already waiting behind it, up to
     /// `EVENT_BATCH` or `EVENT_BATCH_TIME`, with their archive writes
     /// committed together. A first sync brings thousands of deletions and
@@ -1172,6 +1212,7 @@ impl Worker {
     ) {
         let batched = self.open_batch();
         self.runtime_event(first).await;
+        self.serve_chat_opens();
         let started = Instant::now();
         for _ in 1..EVENT_BATCH {
             if started.elapsed() >= EVENT_BATCH_TIME {
@@ -1181,6 +1222,7 @@ impl Worker {
                 break;
             };
             self.runtime_event(event).await;
+            self.serve_chat_opens();
         }
         self.close_batch(batched);
     }
@@ -1708,6 +1750,8 @@ struct Worker {
     avatar_gate: Arc<tokio::sync::Semaphore>,
     /// Serial forward in flight. The next send waits for the running one.
     forward_queue: Option<ForwardQueue<ForwardJob>>,
+    /// Chats the reader is opening, answered before anything else waiting.
+    opens: Arc<super::ChatOpens>,
     call: Option<calls::CallRuntime>,
     /// Group calls ringing on the phone that this device does not join while group calls are off
     /// (`calls::GROUP_CALLS_ENABLED`): kept only so each is filed in its group as it ends, as a
@@ -6591,6 +6635,7 @@ impl Worker {
                 log_history_chat(&chat);
             }
             filed.extend(self.apply_history_chat(chat, !on_demand, &mut media_changed_in));
+            self.serve_chat_opens();
         }
         self.resume_search_index(paused);
         // The first pass read the same bytes through, so the second does not
@@ -6720,6 +6765,7 @@ impl Worker {
         let mut filed = Vec::new();
         for chat in parsed.chats {
             filed.extend(self.apply_history_chat(chat, metadata, &mut media_changed_in));
+            self.serve_chat_opens();
         }
         self.finish_history(&filed, media_changed_in);
         filed
@@ -21439,6 +21485,7 @@ mod receipt_tests {
             recovering_since: None,
             last_watch: None,
             forward_queue: None,
+            opens: Default::default(),
         };
         worker.archive.set_meta("me_pn", ME).unwrap();
         (worker, events_rx, inbox, wa_events)
