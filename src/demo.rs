@@ -277,6 +277,7 @@ fn pdf_sample(app: &mut App, search: bool, select: bool, open: bool) {
     app.actions.push(crate::model::Action::ViewDocument {
         path,
         title: "Quarterly mission report.pdf".into(),
+        mime: "application/pdf".into(),
         chat,
         message: "demo-pdf".into(),
     });
@@ -356,6 +357,7 @@ fn markdown_sample(app: &mut App, source: bool, window: bool) {
         app.actions.push(crate::model::Action::OpenDocumentWindow {
             path,
             title: name.into(),
+            mime: "text/markdown".into(),
             chat,
             message: "demo-markdown".into(),
         });
@@ -364,6 +366,7 @@ fn markdown_sample(app: &mut App, source: bool, window: bool) {
     app.actions.push(crate::model::Action::ViewDocument {
         path,
         title: name.into(),
+        mime: "text/markdown".into(),
         chat,
         message: "demo-markdown".into(),
     });
@@ -4196,6 +4199,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.actions.push(crate::model::Action::OpenDocumentWindow {
                         path,
                         title: "Quarterly mission report.pdf".into(),
+                        mime: "application/pdf".into(),
                         chat,
                         message: "demo-pdf".into(),
                     });

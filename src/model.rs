@@ -3475,6 +3475,9 @@ pub enum Action {
         path: PathBuf,
         /// The name the document was sent with.
         title: String,
+        /// The MIME type it was sent with, which names Markdown sent
+        /// without an extension.
+        mime: String,
         chat: ChatId,
         message: String,
     },
@@ -3489,6 +3492,7 @@ pub enum Action {
     OpenDocumentWindow {
         path: PathBuf,
         title: String,
+        mime: String,
         chat: ChatId,
         message: String,
     },

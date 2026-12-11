@@ -8617,6 +8617,7 @@ fn context_menu(
                         actions.push(Action::OpenDocumentWindow {
                             path: path.clone(),
                             title: attachment_name(&message.content, path),
+                            mime: media.mime.clone(),
                             chat: chat.clone(),
                             message: message.id.clone(),
                         });
@@ -12254,6 +12255,7 @@ fn attachment(
             Some(path) if document => actions.push(Action::ViewDocument {
                 path: path.clone(),
                 title: title.to_owned(),
+                mime: media.mime.clone(),
                 chat: view.chat.id.clone(),
                 message: message.id.clone(),
             }),

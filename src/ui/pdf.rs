@@ -893,6 +893,7 @@ fn paint_selection(
 }
 
 /// Why the document is not shown, and the way to read it anyway.
+#[allow(clippy::too_many_arguments)]
 fn failed(
     ui: &mut egui::Ui,
     palette: &Palette,

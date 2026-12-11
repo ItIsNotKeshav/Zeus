@@ -8769,9 +8769,10 @@ impl App {
             Action::ViewDocument {
                 path,
                 title,
+                mime,
                 chat,
                 message,
-            } => self.view_document(path, title, chat, message, ctx),
+            } => self.view_document(path, title, &mime, chat, message, ctx),
             Action::CloseMarkdown => {
                 if let Some(reader) = self.markdown_viewer.take() {
                     self.markdown_retired = Some((ctx.input(|input| input.time), reader));
@@ -8787,9 +8788,10 @@ impl App {
             Action::OpenDocumentWindow {
                 path,
                 title,
+                mime,
                 chat,
                 message,
-            } => self.open_document_window(path, title, chat, message, ctx),
+            } => self.open_document_window(path, title, &mime, chat, message, ctx),
             Action::CloseDocumentWindow(window) => self.close_document_window(window),
             Action::ClosePdf => {
                 if let Some(viewer) = self.pdf_viewer.take() {
@@ -12195,6 +12197,7 @@ impl App {
         &mut self,
         path: PathBuf,
         title: String,
+        mime: &str,
         chat: ChatId,
         message: String,
         ctx: &egui::Context,
@@ -12204,7 +12207,7 @@ impl App {
             return;
         }
         if path.is_file()
-            && (crate::markdown::is_markdown(&title, "")
+            && (crate::markdown::is_markdown(&title, mime)
                 || crate::markdown::is_markdown(&path.to_string_lossy(), ""))
         {
             self.view_markdown(path, title, chat, message, ctx);

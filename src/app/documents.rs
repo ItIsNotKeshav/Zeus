@@ -20,6 +20,8 @@ pub struct DocWindow {
     pub focus: bool,
 }
 
+/// At most eight are open, so the two kinds differing in size costs little.
+#[allow(clippy::large_enum_variant)]
 pub enum Doc {
     Pdf(crate::pdf::Viewer),
     Markdown(crate::markdown::Reader),
@@ -239,6 +241,7 @@ impl App {
         &mut self,
         path: PathBuf,
         title: String,
+        mime: &str,
         chat: ChatId,
         message: String,
         ctx: &egui::Context,
@@ -250,7 +253,7 @@ impl App {
         let title = title_or_name(title, &path);
         let id = self.next_window();
         let markdown = path.is_file()
-            && (crate::markdown::is_markdown(&title, "")
+            && (crate::markdown::is_markdown(&title, mime)
                 || crate::markdown::is_markdown(&path.to_string_lossy(), ""));
         if markdown {
             match crate::markdown::Reader::open(path.clone(), title, chat, message) {

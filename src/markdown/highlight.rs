@@ -663,9 +663,9 @@ fn code_spans(lang: &Lang, code: &str) -> Vec<(Range<usize>, Token)> {
                 Some(Token::Number)
             } else if c == '$' {
                 Some(Token::Type)
-            } else if bytes.get(end) == Some(&b'!') && std::ptr::eq(lang, &RUST) {
-                Some(Token::Function)
-            } else if next_non_space(code, end) == Some('(') {
+            } else if bytes.get(end) == Some(&b'!') && std::ptr::eq(lang, &RUST)
+                || next_non_space(code, end) == Some('(')
+            {
                 Some(Token::Function)
             } else if lang.capital_types && c.is_uppercase() {
                 Some(Token::Type)
@@ -802,10 +802,13 @@ fn diff_spans(code: &str) -> Vec<(Range<usize>, Token)> {
     spans
 }
 
+/// Lines of a source as byte ranges, each with its coloured spans.
+pub type Lines = Vec<(Range<usize>, Vec<(Range<usize>, Token)>)>;
+
 /// The source of a Markdown document as lines, each with its colours, for
 /// the reader's source view: headings, list marks, quotes, fences and the
 /// code in them, inline code, links, emphasis and HTML.
-pub fn markdown_lines(source: &str) -> Vec<(Range<usize>, Vec<(Range<usize>, Token)>)> {
+pub fn markdown_lines(source: &str) -> Lines {
     let mut lines = Vec::new();
     let mut fence: Option<(String, String)> = None;
     let mut start = 0;

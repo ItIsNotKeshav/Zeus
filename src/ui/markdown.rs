@@ -492,6 +492,7 @@ fn reader_view(
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default(),
                 path,
+                mime: String::new(),
                 chat: reader.chat.clone(),
                 message: reader.message.clone(),
             }),
@@ -1303,7 +1304,8 @@ fn local_image(folder: Option<&Path>, src: &str) -> Option<std::path::PathBuf> {
     }
     let name = src.strip_prefix("file://").unwrap_or(src);
     let name = name.split(['?', '#']).next().unwrap_or(name);
-    let path = Path::new(name);
+    let name = crate::markdown::percent_decode(name);
+    let path = Path::new(&name);
     let path = if path.is_absolute() {
         path.to_path_buf()
     } else {

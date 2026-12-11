@@ -1071,7 +1071,7 @@ pub struct Reader {
     pub source: String,
     pub document: Document,
     /// The source's lines, as byte ranges, each with its highlighting.
-    pub lines: Vec<(Range<usize>, Vec<(Range<usize>, Token)>)>,
+    pub lines: highlight::Lines,
     /// Whether the source shows instead of the rendered text.
     pub show_source: bool,
     /// Where each top-level block's top lies, and the width they were laid
@@ -1209,16 +1209,23 @@ pub enum Target {
     Nowhere,
 }
 
-fn percent_decode(text: &str) -> String {
+/// Turns `%20` and the like back into the bytes they stand for. Works on
+/// bytes, so a `%` next to a character of several bytes is kept as it is.
+pub(crate) fn percent_decode(text: &str) -> String {
+    fn hex(byte: u8) -> Option<u8> {
+        char::from(byte).to_digit(16).map(|digit| digit as u8)
+    }
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let Ok(byte) = u8::from_str_radix(&text[i + 1..i + 3], 16)
+            && let (Some(high), Some(low)) = (
+                bytes.get(i + 1).copied().and_then(hex),
+                bytes.get(i + 2).copied().and_then(hex),
+            )
         {
-            out.push(byte);
+            out.push(high << 4 | low);
             i += 3;
             continue;
         }
@@ -1231,6 +1238,15 @@ fn percent_decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_decoding_keeps_text_it_cannot_read() {
+        assert_eq!(percent_decode("My%20Notes.md"), "My Notes.md");
+        assert_eq!(percent_decode("caf%C3%A9"), "café");
+        assert_eq!(percent_decode("%é1"), "%é1");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%4"), "%4");
+    }
 
     #[test]
     fn markdown_is_known_by_name_or_type() {
