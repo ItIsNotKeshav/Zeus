@@ -614,6 +614,9 @@ pub enum VideoTick {
     RemoteFrom { sender: Jid, image: Arc<ColorImage> },
     /// The peer's picture could not be decoded: the peer is asked for a keyframe.
     Lost,
+    /// The peer's picture lost a reference and is held still until a keyframe: the peer is asked
+    /// for one at once, since nothing moves until it comes.
+    Frozen,
 }
 
 /// The most group members whose pictures are decoded at once. Each has a decoder of its own; a new
@@ -639,6 +642,8 @@ struct RemoteStream {
     /// Whether a keyframe has arrived, which is where a decoder can start.
     started: bool,
     waiting: FirstKeyframe,
+    /// Catches a picture that lost its reference, which openh264 decodes into smeared blocks.
+    loss: crate::call_video_loss::LossWatch,
     orientation: u8,
 }
 
@@ -1531,6 +1536,7 @@ fn decode_remote(
                             decoder,
                             started: false,
                             waiting: FirstKeyframe::default(),
+                            loss: crate::call_video_loss::LossWatch::default(),
                             orientation: 0,
                         },
                     );
@@ -1539,7 +1545,14 @@ fn decode_remote(
                     continue;
                 };
                 if !stream.started {
-                    if !frame.keyframe {
+                    let idr = crate::call_diag::has_idr(&frame.data);
+                    if frame.keyframe && !idr {
+                        // Parameter sets on their own: the IDR after them needs them.
+                        let _ = stream.loss.intact(&frame.data);
+                        let _ = stream.decoder.decode(&frame.data);
+                        continue;
+                    }
+                    if !idr {
                         // The peer's video is flowing and none of it can be decoded: its first
                         // keyframe went missing, or went out before this side could read it. A peer
                         // sends another only when asked, so the screen would otherwise say its
@@ -1551,6 +1564,18 @@ fn decode_remote(
                         continue;
                     }
                     stream.started = true;
+                }
+                // A picture whose reference went missing would decode into blocks smeared over
+                // the last good picture until the peer's next keyframe, seconds away. The last
+                // good picture stays on screen instead, and a keyframe is asked for at once. Only
+                // one to one: a group's members are not asked for keyframes.
+                if !stream.loss.intact(&frame.data) && key.is_none() {
+                    diag.counters.undecodable();
+                    log::debug!("[CALL] the peer's video lost a reference picture; holding it");
+                    stream.started = false;
+                    stream.waiting.asked_now(Instant::now());
+                    let _ = ticks.try_send(VideoTick::Frozen);
+                    continue;
                 }
                 // The peer's camera rotation, which the frames carry so a phone held upright arrives
                 // upright. It rides the same bits on a keyframe and on a delta frame, and a peer
@@ -1672,6 +1697,11 @@ impl FirstKeyframe {
         }
         self.asked = Some(now);
         true
+    }
+
+    /// A keyframe was just asked for another way: the next ask waits its interval from now.
+    fn asked_now(&mut self, now: Instant) {
+        self.asked = Some(now);
     }
 }
 

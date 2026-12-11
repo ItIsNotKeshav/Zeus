@@ -374,7 +374,11 @@ reading files blindly:
   frame that is already running. The camera is thinned to every nth frame of its measured rate and
   stamped from capture time, never thinned by elapsed time; the peer's access
   units decode on a thread of their own and reach the window as
-  `Event::CallVideo` frames. A camera that cannot open leaves a video call
+  `Event::CallVideo` frames. openh264 decodes a picture whose reference was
+  lost into smeared blocks without an error, so `call_video_loss::LossWatch`
+  reads each slice's `frame_num`: on a gap in a 1:1 call the last good picture
+  stays up and a keyframe is asked for at once (`VideoTick::Frozen`,
+  `KeyframeUrgency::Immediate`) until the next IDR. A camera that cannot open leaves a video call
   receive-only rather than refusing it. Call history is `Content::Call`
   messages: the phone's own `callLogMessage`s and `CALL_MISSED_*` stubs, plus
   local entries (ids prefixed `CALL_ENTRY_PREFIX`) for calls made here,

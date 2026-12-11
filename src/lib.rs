@@ -21,6 +21,7 @@ pub mod call_access;
 pub mod call_audio;
 pub mod call_diag;
 pub mod call_tones;
+pub mod call_video_loss;
 pub mod calls;
 pub mod camera;
 pub mod camera_check;
