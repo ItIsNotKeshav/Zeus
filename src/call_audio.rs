@@ -48,6 +48,13 @@ const BLOCK_MS: usize = 20;
 /// comment claimed. Five frames is the 300 ms the design wants, and it still sits above the
 /// engine's own jitter cushion rather than under it.
 pub const SPEAKER_QUEUE: usize = 5;
+/// The most of the peer's voice the speaker may hold queued before its oldest frame is let go.
+///
+/// The writer hands every frame to the sink at once, so the channel above never fills: a burst
+/// after a network hiccup, or a device clock a little slower than the engine's, piles up in the
+/// sink instead, and the call stays that far behind for good. Anything past the engine's own jitter
+/// cushion is only delay, so the sink is held to this and the oldest frame skipped beyond it.
+const SPEAKER_BACKLOG: Duration = Duration::from_millis(200);
 /// How long the sink may hold audio without playing any of it before the stream is restarted.
 ///
 /// A device that stops draining is not a slow consumer to catch up with: the queue only grows and
@@ -535,6 +542,24 @@ impl Sink {
             }
             #[cfg(test)]
             Sink::Fake(speaker) => speaker.failed(),
+        }
+    }
+
+    /// How many frames the sink holds, the one playing included.
+    fn queued(&self) -> usize {
+        match self {
+            Sink::Real { player, .. } => player.len(),
+            #[cfg(test)]
+            Sink::Fake(_) => 0,
+        }
+    }
+
+    /// Lets the frame playing now go, so the next one starts at once.
+    fn skip_oldest(&self) {
+        match self {
+            Sink::Real { player, .. } => player.skip_one(),
+            #[cfg(test)]
+            Sink::Fake(_) => {}
         }
     }
 
@@ -1264,8 +1289,12 @@ fn write_speaker(
         if stop.load(Ordering::Relaxed) {
             return;
         }
+        let frame_length = Duration::from_secs_f64(frame.len() as f64 / f64::from(RATE));
         sink.append(sink.layout().convert(&frame));
         accepted.store(true, Ordering::Relaxed);
+        if over_backlog(sink.queued(), frame_length) {
+            sink.skip_oldest();
+        }
         if sink.failed() {
             // Reopened the way a stalled stream is.
             log::warn!("[CALL] the speaker stream keeps failing; reopening it");
@@ -1310,6 +1339,11 @@ fn write_speaker(
         }
         last_position = position;
     }
+}
+
+/// Whether `queued` frames of `frame_length` each hold more than [`SPEAKER_BACKLOG`].
+fn over_backlog(queued: usize, frame_length: Duration) -> bool {
+    queued > 1 && frame_length.saturating_mul(queued as u32) > SPEAKER_BACKLOG
 }
 
 /// How long the sink is still excused from the stall clock, if a relink is in flight.
@@ -1867,6 +1901,17 @@ mod tests {
             got <= 4 + 4 + 5 + 2,
             "the engine got {got} frames in 300 ms: the microphone fell behind while it waited"
         );
+    }
+
+    #[test]
+    fn the_speaker_holds_no_more_than_its_backlog() {
+        let sixty = Duration::from_millis(60);
+        let twenty = Duration::from_millis(20);
+        assert!(!over_backlog(1, Duration::from_secs(1)));
+        assert!(!over_backlog(3, sixty));
+        assert!(over_backlog(4, sixty));
+        assert!(!over_backlog(10, twenty));
+        assert!(over_backlog(11, twenty));
     }
 
     #[test]
