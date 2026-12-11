@@ -30,7 +30,7 @@ const CONTROL_GAP: f32 = 16.0;
 const PREVIEW_SHARE: f32 = 0.24;
 /// The plate under words drawn over a video picture: dark in either theme,
 /// because the picture is not themed.
-const VIDEO_SCRIM: Color32 = Color32::from_black_alpha(150);
+pub(crate) const VIDEO_SCRIM: Color32 = Color32::from_black_alpha(150);
 
 /// Draws the call surface over the window, when a call wants the screen.
 /// A call the reader stepped away from is drawn by [`strip`] instead.
@@ -1234,7 +1234,7 @@ pub(crate) fn paint_link_avatar(ui: &egui::Ui, palette: &Palette, rect: Rect) {
 
 /// A tile's ground: a shade off the window in either theme, where a light
 /// theme's surface is the window's own colour.
-fn tile_fill(palette: &Palette) -> Color32 {
+pub(crate) fn tile_fill(palette: &Palette) -> Color32 {
     theme::blend(
         palette.window,
         palette.text,
@@ -1281,7 +1281,7 @@ fn video_tile(ui: &mut egui::Ui, name: &str, texture: egui::TextureId, size: Vec
 
 /// The part of a picture of `image` size that covers a tile of `tile` size:
 /// the middle of it, cut down on whichever side is too long.
-fn cover_uv(image: Vec2, tile: Vec2) -> Rect {
+pub(crate) fn cover_uv(image: Vec2, tile: Vec2) -> Rect {
     let full = Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
     if image.x <= 0.0 || image.y <= 0.0 || tile.x <= 0.0 || tile.y <= 0.0 {
         return full;
@@ -1396,12 +1396,12 @@ fn answer(
 }
 
 /// A picture's size as a vector.
-fn image_size(image: &egui::ColorImage) -> Vec2 {
+pub(crate) fn image_size(image: &egui::ColorImage) -> Vec2 {
     vec2(image.width() as f32, image.height() as f32)
 }
 
 /// The largest rect with `size`'s shape that fits inside `area`, centred.
-fn fit_inside(area: Rect, size: Vec2) -> Rect {
+pub(crate) fn fit_inside(area: Rect, size: Vec2) -> Rect {
     if size.x <= 0.0 || size.y <= 0.0 {
         return area;
     }

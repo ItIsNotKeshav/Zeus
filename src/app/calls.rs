@@ -48,6 +48,17 @@ pub struct CallPerson {
     pub video: bool,
 }
 
+/// The live call floating in a small always-on-top window of its own
+/// (picture in picture), drawn by `ui::call_pip`. It opens by itself when the
+/// main window loses the focus over a video call's screen, and stays while
+/// the reader browses Zeus, until its red control brings the call screen back
+/// or its yellow one minimizes it to the strip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallPip {
+    /// Whether it opened by itself, rather than at the reader's asking.
+    pub auto: bool,
+}
+
 /// How long a call may stay placing with no word from its worker before the
 /// screen gives up on it. Placing waits on device checks, the camera (whose
 /// first use on macOS asks permission) and the peer's devices, so this is
@@ -68,6 +79,49 @@ impl App {
             .as_ref()
             .is_some_and(|call| call.phase.is_live() && call.phase != CallPhase::Incoming)
             && !self.call_surface_hidden
+    }
+
+    /// Whether the call floats in its picture-in-picture window.
+    pub fn call_pip_open(&self) -> bool {
+        self.call_pip.is_some()
+    }
+
+    /// Whether the call may float in a window of its own at all: a live call
+    /// that is not ringing, whose chat the lock is not hiding, while the app
+    /// lock is off.
+    fn call_pip_allowed(&self) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|call| call.phase.is_live() && call.phase != CallPhase::Incoming)
+            && !self.call_is_private()
+            && !self.app_lock.is_locked()
+    }
+
+    /// Opens and closes the floating call window from the main window's
+    /// focus (`root_focused`, `None` while the platform does not say). A
+    /// video call whose screen the reader leaves for another app floats on
+    /// its own; coming back to Zeus leaves it floating, so chats can be read
+    /// beside it. It goes when the call can no longer float.
+    fn tick_call_pip(&mut self, root_focused: Option<bool>) {
+        let was = self.call_pip_root_focused;
+        if root_focused.is_some() {
+            self.call_pip_root_focused = root_focused;
+        }
+        if !self.call_pip_allowed() {
+            self.call_pip = None;
+            return;
+        }
+        let left = was == Some(true) && root_focused == Some(false);
+        if left
+            && self.call_pip.is_none()
+            && self.call_surface_open()
+            && self.call.as_ref().is_some_and(|call| call.video)
+        {
+            self.call_pip = Some(CallPip { auto: true });
+            // The window's own screen steps aside for the strip, so the
+            // call is never drawn twice.
+            self.call_surface_hidden = true;
+        }
     }
 
     /// Whether this chat of the account on screen has the live call, which is
@@ -753,6 +807,7 @@ impl App {
             }
             self.handle_call_update(call.not_placed());
         }
+        self.tick_call_pip(ctx.input(|input| input.viewport().focused));
         // Full screen belongs to the call surface while the reader is looking
         // at it: however the surface was put aside, the window comes back.
         if self.call_fullscreen && !self.call_surface_open() {
@@ -819,11 +874,28 @@ impl App {
             Action::ReturnToCall if self.call.is_some() => {
                 if !self.call_is_private() {
                     self.call_surface_hidden = false;
+                    // The screen and the floating window never both show it.
+                    self.call_pip = None;
                 } else if self.call_account.as_ref() == Some(&self.account().id) {
                     self.apply(Action::OpenLockedFolder, ctx);
                 }
             }
             Action::ReturnToCall => {}
+            // Yellow: the floating window goes; the call goes on in the strip.
+            Action::CloseCallPip => self.call_pip = None,
+            // Red: the call screen takes the main window again, which comes
+            // forward from wherever it was.
+            Action::ExpandCallPip => {
+                self.call_pip = None;
+                if self.call.is_some() {
+                    self.apply(Action::ReturnToCall, ctx);
+                    ctx.send_viewport_cmd_to(
+                        egui::ViewportId::ROOT,
+                        egui::ViewportCommand::Minimized(false),
+                    );
+                    ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::Focus);
+                }
+            }
             Action::ToggleCallFullscreen => {
                 if self.call.is_some() {
                     let fullscreen = !self.call_fullscreen;
@@ -978,6 +1050,80 @@ mod tests {
         let (mut app, _) = app(directory.path());
         app.handle_call_update(ended(3, CallOutcome::Failed));
         assert!(app.call.is_none());
+    }
+
+    #[test]
+    fn leaving_zeus_over_a_video_call_floats_it_until_red_or_yellow() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, mut commands) = app(directory.path());
+        let ctx = egui::Context::default();
+        let mut video = update(1, CallPhase::Active);
+        video.video = true;
+        app.handle_call_update(video);
+        app.tick_call_pip(Some(true));
+        assert!(
+            !app.call_pip_open(),
+            "nothing floats while Zeus has the focus"
+        );
+        app.tick_call_pip(Some(false));
+        assert_eq!(app.call_pip, Some(CallPip { auto: true }));
+        assert!(
+            !app.call_surface_open(),
+            "the strip stands in for the screen"
+        );
+        // Coming back to Zeus leaves it floating beside the chats.
+        app.tick_call_pip(Some(true));
+        assert!(app.call_pip_open());
+        // Red: the call screen takes the window again.
+        app.apply(Action::ExpandCallPip, &ctx);
+        assert!(!app.call_pip_open());
+        assert!(app.call_surface_open());
+        // Red brought the window forward; away again, then yellow: the call
+        // goes on in the strip.
+        app.tick_call_pip(Some(true));
+        app.tick_call_pip(Some(false));
+        assert!(app.call_pip_open());
+        app.apply(Action::CloseCallPip, &ctx);
+        assert!(!app.call_pip_open());
+        assert!(!app.call_surface_open());
+        // Leaving again from the strip does not float it back.
+        app.tick_call_pip(Some(true));
+        app.tick_call_pip(Some(false));
+        assert!(!app.call_pip_open());
+        assert!(
+            !sent(&mut commands)
+                .iter()
+                .any(|command| matches!(command, Command::HangupCall)),
+            "none of that hangs up"
+        );
+    }
+
+    #[test]
+    fn only_a_live_video_call_floats_and_its_end_takes_the_window_down() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut app, _) = app(directory.path());
+        // A voice call stays where it is.
+        app.handle_call_update(update(1, CallPhase::Active));
+        app.tick_call_pip(Some(true));
+        app.tick_call_pip(Some(false));
+        assert!(!app.call_pip_open());
+        // A ringing one is answered, not floated.
+        let mut ringing = update(2, CallPhase::Incoming);
+        ringing.video = true;
+        app.handle_call_update(ringing);
+        app.tick_call_pip(Some(true));
+        app.tick_call_pip(Some(false));
+        assert!(!app.call_pip_open());
+        let mut video = update(2, CallPhase::Active);
+        video.video = true;
+        app.handle_call_update(video);
+        app.call_surface_hidden = false;
+        app.tick_call_pip(Some(true));
+        app.tick_call_pip(Some(false));
+        assert!(app.call_pip_open());
+        app.handle_call_update(ended(2, CallOutcome::Answered));
+        app.tick_call_pip(Some(false));
+        assert!(!app.call_pip_open(), "an ended call does not float");
     }
 
     #[test]

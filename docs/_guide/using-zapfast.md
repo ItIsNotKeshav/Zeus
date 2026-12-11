@@ -607,6 +607,28 @@ microphone (by at most the same amount voice messages are raised), but it never
 changes your system's microphone volume. With headphones there is no echo to
 take out and your voice goes out as it is; there is nothing to switch.
 
+### Picture in picture
+
+During a video call, switching to another app while the call screen is up
+floats the call in a small window that stays above your other windows. It
+starts in the bottom-right corner of the screen and keeps a 16:9 shape. It
+shows the other side's video; a group call shows up to four people. Your own
+camera sits in a small corner, and a muted sign shows while you are muted. The
+floating call stays when you come back to Zeus, so you can read and write in
+any chat while you watch it.
+
+Hover over it for the name and length of the call, the window buttons at its
+top left (on every system), and round buttons to mute, turn the camera off and
+on, and hang up. The red button (x) brings the full call screen back in Zeus's
+window. The yellow button (minus) puts the floating call away, and the call
+goes on in the strip at the bottom of Zeus's window, where **Return to the
+call** brings the call screen back. Drag it anywhere to move it, and drag its
+edges to resize it.
+
+It closes when the call ends, never shows a locked chat's call, and hides
+while the app lock is on. On Wayland the compositor decides whether a window
+stays on top, and some let other windows cover it.
+
 ### Group calls
 
 Group calls are experimental. A group's header has the same call buttons as

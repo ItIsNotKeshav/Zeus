@@ -6,6 +6,7 @@ pub mod benchmark;
 mod blocking;
 pub mod bubbles;
 pub mod call;
+mod call_pip;
 pub mod calls;
 pub(crate) mod carry;
 mod chat_export;
@@ -170,6 +171,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     split::drag(app, ctx);
     split::pop_out(app, ctx);
     bubbles::show(app, ctx);
+    call_pip::show(app, ctx);
     focus_ring(app, ctx);
     announce(app, ctx);
     frame::finish(app, ui);

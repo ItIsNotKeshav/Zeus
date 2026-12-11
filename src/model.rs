@@ -3266,6 +3266,12 @@ pub enum Action {
     /// Takes the call surface full screen, or leaves full screen again. The window moves; the call
     /// does not.
     ToggleCallFullscreen,
+    /// Minimizes the floating call window (picture in picture): it goes away
+    /// and the call goes on in the strip.
+    CloseCallPip,
+    /// Closes the floating call window and brings the call screen back in
+    /// the main window, which comes forward.
+    ExpandCallPip,
     /// Creates and opens a chat for a contact without one.
     StartChat {
         id: ChatId,

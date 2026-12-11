@@ -259,6 +259,15 @@ reading files blindly:
   call per account; the window (`app/calls.rs`) holds one call across all
   accounts with its `AccountId`, routes call actions to that account's
   backend, and declines another account's offer while one is up.
+  Picture in picture is `ui/call_pip.rs`, an immediate egui viewport
+  (`zeus-call-pip`): borderless, always on top, 16:9, with no button that
+  opens it. Its state is `App::call_pip` (`CallPip { auto }`), applied in
+  `app/calls.rs`: `Action::ExpandCallPip` (its red button) returns to the
+  call screen and `Action::CloseCallPip` (yellow) leaves the call in the
+  strip. `tick_call` opens it (`CallPip { auto: true }`) when the root
+  window's focus goes from true to false over an open call surface of a live
+  video call, and closes it when the call is no longer live, rings, is
+  private, or the app locks. Nothing docks it when focus returns.
   Group calls are experimental: `calls::GROUP_CALLS_ENABLED` is `true` since
   0.20. A three-person test carried audio every way and video both ways, but
   our video froze every few seconds, since the library sends video FEC in
