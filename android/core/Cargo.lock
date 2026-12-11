@@ -970,6 +970,7 @@ version = "0.40.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
 dependencies = [
+ "cc",
  "pkg-config",
  "vcpkg",
 ]
@@ -2440,6 +2441,7 @@ name = "zeus-core"
 version = "0.1.0"
 dependencies = [
  "android_logger",
+ "libsqlite3-sys",
  "log",
  "qrcode",
  "thiserror",

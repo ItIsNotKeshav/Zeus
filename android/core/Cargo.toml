@@ -26,6 +26,8 @@ bindgen = ["uniffi/cli"]
 # Same protocol library and commit as desktop Zeus, so both clients behave the
 # same to WhatsApp: a normal linked device. No `voip` yet; calls come later.
 whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "d950e60f3199533e59fcd8254912558ee6ca96c9", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "ring"] }
+# Android has no system SQLite to link against, so build it in.
+libsqlite3-sys = { version = "0.40", features = ["bundled"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs"] }
 uniffi = "0.29"
 log = "0.4"
