@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -491,7 +492,7 @@ private fun Waveform(seed: String, progress: Float, modifier: Modifier, onSeek: 
     }
     androidx.compose.foundation.Canvas(
         modifier.pointerInput(seed) {
-            androidx.compose.foundation.gestures.detectTapGestures { offset -> onSeek(offset.x / size.width) }
+            detectTapGestures { offset -> onSeek(offset.x / size.width) }
         },
     ) {
         val gap = 2.dp.toPx()

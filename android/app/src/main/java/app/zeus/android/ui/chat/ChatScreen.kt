@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -93,6 +94,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.zeus.android.engine.Engine
 import app.zeus.android.ZeusApp
 import app.zeus.android.data.MessageEntity
 import app.zeus.android.data.Status
@@ -571,7 +573,7 @@ private fun Composer(
                     Column(Modifier.weight(1f)) {
                         Text("Replying to ${name ?: ""}", color = colors.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         Text(
-                            app.zeus.android.engine.Engine.previewText(message),
+                            Engine.previewText(message),
                             color = colors.secondary,
                             fontSize = 13.sp,
                             maxLines = 1,
