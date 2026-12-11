@@ -254,6 +254,12 @@ pub fn can_open_attachment(path: &Path) -> bool {
             | "ods"
             | "odp"
             | "rtf"
+            | "md"
+            | "markdown"
+            | "mdown"
+            | "mkd"
+            | "mkdn"
+            | "mdwn"
     )
 }
 
@@ -424,7 +430,14 @@ mod tests {
 
     #[test]
     fn only_recognized_document_and_media_extensions_can_launch() {
-        for name in ["photo.JPG", "document.pdf", "voice.ogg", "sheet.xlsx"] {
+        for name in [
+            "photo.JPG",
+            "document.pdf",
+            "voice.ogg",
+            "sheet.xlsx",
+            "notes.md",
+            "README.Markdown",
+        ] {
             assert!(can_open_attachment(Path::new(name)), "{name}");
         }
         for name in [

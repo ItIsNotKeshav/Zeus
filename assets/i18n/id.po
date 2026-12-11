@@ -656,6 +656,12 @@ msgstr "Simpan sebagai…"
 msgid "Show in folder"
 msgstr "Tampilkan di folder"
 
+msgid "Open in new window"
+msgstr "Buka di jendela baru"
+
+msgid "Open in default app"
+msgstr "Buka di aplikasi default"
+
 #: src/ui/conversation.rs:5659 src/ui/conversation.rs:6195
 msgid "Downloading…"
 msgstr "Mengunduh…"

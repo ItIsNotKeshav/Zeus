@@ -44,6 +44,7 @@ pub mod ime;
 pub mod lottie;
 #[cfg(target_os = "macos")]
 pub mod macos;
+pub mod markdown;
 pub mod markup;
 pub mod media_pause;
 pub mod memory;

@@ -657,6 +657,12 @@ msgstr "Salvar como…"
 msgid "Show in folder"
 msgstr "Mostrar na pasta"
 
+msgid "Open in new window"
+msgstr "Abrir em nova janela"
+
+msgid "Open in default app"
+msgstr "Abrir no app padrão"
+
 #: src/ui/conversation.rs:5659 src/ui/conversation.rs:6195
 msgid "Downloading…"
 msgstr "Baixando…"
