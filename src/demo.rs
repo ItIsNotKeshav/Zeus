@@ -282,6 +282,96 @@ fn pdf_sample(app: &mut App, search: bool, select: bool, open: bool) {
     });
 }
 
+/// A made-up launch checklist, every kind of block the reader draws.
+const MARKDOWN_SAMPLE: &str = r#"# Launch day checklist
+
+Everything the crew needs before **Zephyr 2** leaves the pad. Times are *local*,
+and anything marked ~~tentative~~ is now confirmed.
+
+> [!NOTE]
+> The weather window opens at `09:40` and closes at `11:15`.
+
+## Before fuelling
+
+1. Walk the pad and clear the flame trench.
+2. Check the umbilical seals, then the [range safety link](https://example.com/range).
+3. Brief the recovery boat.
+
+- [x] Batteries charged to 100%
+- [x] Telemetry ground station online
+- [ ] Final go from the flight director
+
+## Fuel and pressure
+
+| Stage | Propellant | Load (kg) | Status |
+|:------|:-----------|----------:|:------:|
+| First | Kerosene / LOX | 18,400 | Ready |
+| Second | Methalox | 3,150 | Loading |
+| Kick | Hydrazine | 42 | Ready |
+
+```rust
+fn countdown(from: u32) {
+    for second in (1..=from).rev() {
+        println!("T-{second}"); // one tick a second
+    }
+}
+```
+
+> Fly safe, come home, and bring back the camera.[^crew]
+
+---
+
+[^crew]: Signed by the whole crew, including the cat.
+"#;
+
+/// A Markdown file sent in the open chat, opened in the reader.
+fn markdown_sample(app: &mut App, source: bool, window: bool) {
+    let chat = app.open_chat.clone().expect("demo chat");
+    let name = "Launch checklist.md";
+    let path = app.dirs.media_cache_dir().join(name);
+    let _ = std::fs::create_dir_all(app.dirs.media_cache_dir());
+    if let Err(error) = std::fs::write(&path, MARKDOWN_SAMPLE) {
+        log::warn!("demo: could not write the sample Markdown: {error}");
+        return;
+    }
+    let mut attachment = media("text/markdown", MARKDOWN_SAMPLE.len() as u64, None, None);
+    attachment.path = Some(path.clone());
+    let row = message(
+        &chat,
+        "demo-markdown",
+        false,
+        crate::util::now(),
+        Content::Document {
+            media: attachment,
+            file_name: name.into(),
+            caption: None,
+            pages: None,
+        },
+    );
+    if let Some(conversation) = app.conversations.get_mut(&chat) {
+        conversation.messages.push(row);
+    }
+    app.scroll_to_bottom = true;
+    if window {
+        app.actions.push(crate::model::Action::OpenDocumentWindow {
+            path,
+            title: name.into(),
+            chat,
+            message: "demo-markdown".into(),
+        });
+        return;
+    }
+    app.actions.push(crate::model::Action::ViewDocument {
+        path,
+        title: name.into(),
+        chat,
+        message: "demo-markdown".into(),
+    });
+    if source {
+        app.actions.push(crate::model::Action::ToggleMarkdownSource);
+    }
+}
+
 /// Builds synthetic attachment metadata for media-state and album regression tests.
 fn media(mime: &str, size: u64, width: Option<u32>, height: Option<u32>) -> Media {
     Media {
@@ -4089,6 +4179,29 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             // The same PDF in the chat, its card showing its first page.
             "pdf-card" => pdf_sample(app, false, false, false),
+            // A Markdown file sent in the demo chat, open in the reader; with
+            // `markdown-source`, showing its source.
+            "markdown" | "markdown-source" => {
+                markdown_sample(app, part == "markdown-source", false)
+            }
+            // The sample PDF and Markdown file, each popped out into a
+            // window of its own (run with `--demo`, not a shot).
+            "document-windows" => {
+                pdf_sample(app, false, false, false);
+                if let Some(chat) = app.open_chat.clone() {
+                    let path = app
+                        .dirs
+                        .media_cache_dir()
+                        .join("Quarterly mission report.pdf");
+                    app.actions.push(crate::model::Action::OpenDocumentWindow {
+                        path,
+                        title: "Quarterly mission report.pdf".into(),
+                        chat,
+                        message: "demo-pdf".into(),
+                    });
+                }
+                markdown_sample(app, false, true);
+            }
             // Shows the native image preview over the demo chat.
             "preview" => {
                 // Three photos with a text between the second and the third,

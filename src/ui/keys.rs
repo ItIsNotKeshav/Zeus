@@ -53,6 +53,10 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         pdf_keys(app, ctx);
         return;
     }
+    if app.markdown_viewer.is_some() {
+        markdown_keys(app, ctx);
+        return;
+    }
     if app.sticker_view.is_some() {
         sticker_view_keys(app, ctx);
         return;
@@ -621,6 +625,30 @@ fn pdf_keys(app: &mut App, ctx: &egui::Context) {
             input
                 .events
                 .retain(|event| !crate::image_preview::consumes_key(event));
+        }
+    });
+    app.actions.extend(actions);
+}
+
+/// Handles keys while a Markdown document is open: no chat shortcut runs.
+/// Escape closes it and Ctrl+U switches to its source and back; the arrows,
+/// Page Up and Down, Space, Home and End are left for it to scroll by, and
+/// Ctrl+C for the text swept in it.
+fn markdown_keys(app: &mut App, ctx: &egui::Context) {
+    let typing = ctx.text_edit_focused();
+    let mut actions = Vec::new();
+    ctx.input_mut(|input| {
+        if input.consume_key(Modifiers::NONE, Key::Escape) {
+            actions.push(Action::CloseMarkdown);
+        }
+        if input.consume_key(Modifiers::COMMAND, Key::U) {
+            actions.push(Action::ToggleMarkdownSource);
+        }
+        if !typing {
+            // Copy stays, for the text swept in the document.
+            input.events.retain(|event| {
+                matches!(event, egui::Event::Copy) || !crate::image_preview::consumes_key(event)
+            });
         }
     });
     app.actions.extend(actions);

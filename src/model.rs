@@ -3479,6 +3479,23 @@ pub enum Action {
         message: String,
     },
     ClosePdf,
+    /// Closes the Markdown reader's card.
+    CloseMarkdown,
+    /// Moves the document on the card (a PDF or Markdown) into a window of
+    /// its own, so several can be open at once.
+    PopOutDocument,
+    /// Opens a downloaded document from a chat straight in a window of its
+    /// own: a PDF or Markdown, anything else in its default app.
+    OpenDocumentWindow {
+        path: PathBuf,
+        title: String,
+        chat: ChatId,
+        message: String,
+    },
+    /// Closes a document's window, by its number.
+    CloseDocumentWindow(u64),
+    /// Switches the Markdown reader between the text and its source.
+    ToggleMarkdownSource,
     /// Opens the PDF viewer's search, or gives it the keyboard if open.
     FindInPdf,
     ClosePdfSearch,
