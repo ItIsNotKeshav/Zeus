@@ -168,6 +168,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             return;
         }
         let card = contents(app, ui, &call, &shown, see_through);
+        // macOS clips the window itself, so its corners are round even when
+        // the main window, and so this one, is opaque.
+        crate::backdrop::round_window(title.as_ref(), f32::from(RADIUS));
         if see_through {
             // Windows frames even a borderless window with a hairline and
             // square corners: the window is cut down to the card.

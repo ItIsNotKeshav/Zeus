@@ -159,6 +159,17 @@ pub fn keep_on_its_desktop(title: &str) {
     let _ = title;
 }
 
+/// Rounds the corners of this app's borderless window titled `title` to
+/// `radius` points (macOS), clipping what it draws, opaque window or not.
+/// Does nothing on other systems, and nothing until the window exists, so
+/// call it on each frame the window is shown.
+pub fn round_window(title: &str, radius: f32) {
+    #[cfg(target_os = "macos")]
+    crate::macos::round_window(title, radius);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (title, radius);
+}
+
 /// Cuts the see-through window titled `title` down to `shapes` (rects in
 /// points, with their corner radius), so the rest of it is not part of the
 /// window at all: nothing of it shows, however the system composes a

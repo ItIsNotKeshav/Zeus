@@ -140,6 +140,63 @@ pub fn keep_on_its_desktop(title: &str) {
     }
 }
 
+/// See [`crate::backdrop::round_window`]. The content view's layer gets the
+/// corner radius and clips to it, which clips the Metal layer drawn in it
+/// too, so this works whether or not the window was made transparent. The
+/// radius is checked each frame, since the renderer may give the view a new
+/// layer after the window first shows.
+pub fn round_window(title: &str, radius: f32) {
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    /// The window last made see-through around its corners, by its number.
+    static CLEARED: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+    let Some(main) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(main);
+    for window in app.windows().iter() {
+        if window.title().to_string() != title {
+            continue;
+        }
+        let Some(view) = window.contentView() else {
+            return;
+        };
+        let radius = f64::from(radius);
+        let mut changed = false;
+        let number = window.windowNumber();
+        if CLEARED.swap(number, std::sync::atomic::Ordering::Relaxed) != number {
+            // The corners cut away show the desktop, not the window's grey.
+            window.setOpaque(false);
+            // SAFETY: NSColor's class getter and NSWindow's setter, on the
+            // main thread.
+            unsafe {
+                let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+                let _: () = msg_send![&*window, setBackgroundColor: clear];
+            }
+            changed = true;
+        }
+        view.setWantsLayer(true);
+        // SAFETY: a layer-backed view's CALayer, read and set on the main
+        // thread; cornerRadius is a CGFloat and masksToBounds a BOOL.
+        unsafe {
+            let layer: *mut AnyObject = msg_send![&*view, layer];
+            if let Some(layer) = layer.as_ref() {
+                let current: f64 = msg_send![layer, cornerRadius];
+                if (current - radius).abs() > f64::EPSILON {
+                    let _: () = msg_send![layer, setCornerRadius: radius];
+                    let _: () = msg_send![layer, setMasksToBounds: true];
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            // The shadow follows the window's new outline.
+            window.invalidateShadow();
+        }
+        return;
+    }
+}
+
 pub fn attach(ctx: &egui::Context, waker: &Waker) {
     ctx.add_plugin(MenuInput(Arc::clone(&EDIT_EVENTS)));
     // Layout tests use headless contexts on test threads, without an NSApp.
