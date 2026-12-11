@@ -8,7 +8,11 @@ plugins {
 
 android {
     namespace = "app.zeus.android"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "app.zeus.android"
