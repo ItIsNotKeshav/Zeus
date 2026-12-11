@@ -8,7 +8,70 @@
 //! 7.4.3), so a jump past the next number is a lost reference, and a picture whose first slice does
 //! not start at macroblock 0 lost its first slice.
 
+use std::time::{Duration, Instant};
+
 use crate::call_diag::nal_units;
+
+/// The longest the last good picture is held while a keyframe is awaited. A peer that does not
+/// answer would otherwise leave the picture still until its own next keyframe, seconds away, which
+/// is worse than the blocks: past this the live picture shows again, damaged as it is.
+pub const FREEZE_LIMIT: Duration = Duration::from_millis(1000);
+/// How often a damaged picture asks for a keyframe again until one comes.
+const ASK_AGAIN: Duration = Duration::from_millis(1000);
+
+/// How a keyframe is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Urgency {
+    /// A picture just lost its reference: ask at once.
+    Now,
+    /// The last ask went unanswered: ask again, at the engine's usual pace.
+    Again,
+}
+
+/// How one peer's picture recovers from a lost reference: held still first, then shown damaged
+/// once the hold has lasted [`FREEZE_LIMIT`], asking for a keyframe until one arrives.
+#[derive(Debug, Default)]
+pub struct Recovery {
+    /// When the last good picture began to be held.
+    frozen_since: Option<Instant>,
+    /// The hold ran out with no keyframe: the live picture shows, damaged.
+    damaged: bool,
+    /// When a keyframe was last asked for.
+    asked: Option<Instant>,
+}
+
+impl Recovery {
+    /// One decoded picture: whether to show it, and whether to ask for a keyframe now.
+    pub fn frame(&mut self, idr: bool, intact: bool, now: Instant) -> (bool, Option<Urgency>) {
+        if idr && intact {
+            *self = Self::default();
+            return (true, None);
+        }
+        if !intact && self.frozen_since.is_none() && !self.damaged {
+            self.frozen_since = Some(now);
+            self.asked = Some(now);
+            return (false, Some(Urgency::Now));
+        }
+        if let Some(since) = self.frozen_since {
+            if now.duration_since(since) < FREEZE_LIMIT {
+                return (false, None);
+            }
+            self.frozen_since = None;
+            self.damaged = true;
+        }
+        if !self.damaged {
+            return (true, None);
+        }
+        if self
+            .asked
+            .is_some_and(|at| now.duration_since(at) < ASK_AGAIN)
+        {
+            return (true, None);
+        }
+        self.asked = Some(now);
+        (true, Some(Urgency::Again))
+    }
+}
 
 /// Watches one peer's stream for pictures that cannot decode cleanly.
 #[derive(Debug, Default)]
@@ -285,7 +348,58 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_reference_holds_the_picture_until_a_keyframe() {
+        let start = Instant::now();
+        let mut recovery = Recovery::default();
+        assert_eq!(recovery.frame(false, true, start), (true, None));
+        assert_eq!(
+            recovery.frame(false, false, start),
+            (false, Some(Urgency::Now))
+        );
+        let later = start + Duration::from_millis(300);
+        assert_eq!(recovery.frame(false, true, later), (false, None));
+        assert_eq!(recovery.frame(false, false, later), (false, None));
+        let keyframe = start + Duration::from_millis(400);
+        assert_eq!(recovery.frame(true, true, keyframe), (true, None));
+        assert_eq!(recovery.frame(false, true, keyframe), (true, None));
+    }
+
+    #[test]
+    fn an_unanswered_hold_shows_the_live_picture_and_keeps_asking() {
+        let start = Instant::now();
+        let mut recovery = Recovery::default();
+        assert_eq!(
+            recovery.frame(false, false, start),
+            (false, Some(Urgency::Now))
+        );
+        let limit = start + FREEZE_LIMIT;
+        // The hold runs out, and its first ask is a second old, so the next goes with it.
+        assert_eq!(
+            recovery.frame(false, true, limit),
+            (true, Some(Urgency::Again))
+        );
+        let soon = limit + Duration::from_millis(500);
+        assert_eq!(recovery.frame(false, true, soon), (true, None));
+        // Further losses while damaged do not freeze it again.
+        assert_eq!(recovery.frame(false, false, soon), (true, None));
+        let next = limit + ASK_AGAIN;
+        assert_eq!(
+            recovery.frame(false, true, next),
+            (true, Some(Urgency::Again))
+        );
+        assert_eq!(recovery.frame(true, true, next), (true, None));
+        // Clean again: the next loss holds once more.
+        assert_eq!(
+            recovery.frame(false, false, next),
+            (false, Some(Urgency::Now))
+        );
+    }
+
+    #[test]
     fn emulation_prevention_bytes_are_taken_out() {
-        assert_eq!(unescape(&[1, 0, 0, 3, 1, 0, 0, 3, 0]), vec![1, 0, 0, 1, 0, 0, 0]);
+        assert_eq!(
+            unescape(&[1, 0, 0, 3, 1, 0, 0, 3, 0]),
+            vec![1, 0, 0, 1, 0, 0, 0]
+        );
     }
 }

@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use egui::ColorImage;
 
+use crate::call_video_loss::Urgency;
 use crate::model::CallDirection;
 use crate::video_rate::{Cadence, Change as RateChange, FrameClock, RateControl, RateShare};
 use whatsapp_rust::prelude::{Client, Jid};
@@ -644,6 +645,8 @@ struct RemoteStream {
     waiting: FirstKeyframe,
     /// Catches a picture that lost its reference, which openh264 decodes into smeared blocks.
     loss: crate::call_video_loss::LossWatch,
+    /// Whether such a picture is being held, and when to ask for a keyframe again.
+    recovery: crate::call_video_loss::Recovery,
     orientation: u8,
 }
 
@@ -1537,6 +1540,7 @@ fn decode_remote(
                             started: false,
                             waiting: FirstKeyframe::default(),
                             loss: crate::call_video_loss::LossWatch::default(),
+                            recovery: crate::call_video_loss::Recovery::default(),
                             orientation: 0,
                         },
                     );
@@ -1544,8 +1548,8 @@ fn decode_remote(
                 let Some(stream) = streams.get_mut(&key) else {
                     continue;
                 };
+                let idr = crate::call_diag::has_idr(&frame.data);
                 if !stream.started {
-                    let idr = crate::call_diag::has_idr(&frame.data);
                     if frame.keyframe && !idr {
                         // Parameter sets on their own: the IDR after them needs them.
                         let _ = stream.loss.intact(&frame.data);
@@ -1565,18 +1569,31 @@ fn decode_remote(
                     }
                     stream.started = true;
                 }
-                // A picture whose reference went missing would decode into blocks smeared over
-                // the last good picture until the peer's next keyframe, seconds away. The last
-                // good picture stays on screen instead, and a keyframe is asked for at once. Only
-                // one to one: a group's members are not asked for keyframes.
-                if !stream.loss.intact(&frame.data) && key.is_none() {
+                // A picture whose reference went missing decodes into blocks smeared over the
+                // last good picture until the peer's next keyframe, seconds away. The last good
+                // picture is held instead while a keyframe is asked for, and every picture is
+                // still decoded, so the live one is current when the hold ends. Only one to one:
+                // a group's members are not asked for keyframes.
+                let intact = stream.loss.intact(&frame.data);
+                if !intact {
                     diag.counters.undecodable();
-                    log::debug!("[CALL] the peer's video lost a reference picture; holding it");
-                    stream.started = false;
-                    stream.waiting.asked_now(Instant::now());
-                    let _ = ticks.try_send(VideoTick::Frozen);
-                    continue;
                 }
+                let show = if key.is_none() {
+                    let (show, ask) = stream.recovery.frame(idr, intact, Instant::now());
+                    match ask {
+                        Some(Urgency::Now) => {
+                            log::debug!("[CALL] the peer's video lost a reference picture; holding it");
+                            let _ = ticks.try_send(VideoTick::Frozen);
+                        }
+                        Some(Urgency::Again) => {
+                            let _ = ticks.try_send(VideoTick::Lost);
+                        }
+                        None => {}
+                    }
+                    show
+                } else {
+                    true
+                };
                 // The peer's camera rotation, which the frames carry so a phone held upright arrives
                 // upright. It rides the same bits on a keyframe and on a delta frame, and a peer
                 // that turns its phone changes it mid-call, so it is read per frame rather than once.
@@ -1599,6 +1616,9 @@ fn decode_remote(
                         if (width, height) != size {
                             size = (width, height);
                             log::info!("[CALL] the peer's video decodes at {width}x{height}");
+                        }
+                        if !show {
+                            continue;
                         }
                         // A member's picture fills a tile of a grid, never the window, so it is
                         // converted at a tile's size: a dozen full pictures a frame would be more
@@ -1697,11 +1717,6 @@ impl FirstKeyframe {
         }
         self.asked = Some(now);
         true
-    }
-
-    /// A keyframe was just asked for another way: the next ask waits its interval from now.
-    fn asked_now(&mut self, now: Instant) {
-        self.asked = Some(now);
     }
 }
 
