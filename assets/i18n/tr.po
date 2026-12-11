@@ -654,6 +654,12 @@ msgstr "Farklı kaydet…"
 msgid "Show in folder"
 msgstr "Klasörde göster"
 
+msgid "Open in new window"
+msgstr "Yeni pencerede aç"
+
+msgid "Open in default app"
+msgstr "Varsayılan uygulamada aç"
+
 #: src/ui/conversation.rs:5659 src/ui/conversation.rs:6195
 msgid "Downloading…"
 msgstr "İndiriliyor…"

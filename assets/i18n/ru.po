@@ -660,6 +660,12 @@ msgstr "Сохранить как…"
 msgid "Show in folder"
 msgstr "Показать в папке"
 
+msgid "Open in new window"
+msgstr "Открыть в новом окне"
+
+msgid "Open in default app"
+msgstr "Открыть в приложении по умолчанию"
+
 #: src/ui/conversation.rs:5659 src/ui/conversation.rs:6195
 msgid "Downloading…"
 msgstr "Скачивание…"

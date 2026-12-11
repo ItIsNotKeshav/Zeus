@@ -16016,9 +16016,16 @@ mod reaction_tests {
                 note: false,
             }),
             row(Content::Sticker {
-                media: media("image/webp", path, Idle),
+                media: media("image/webp", path.clone(), Idle),
                 animated: false,
                 audio: None,
+            }),
+            // A downloaded PDF also opens in a window or its default app.
+            row(Content::Document {
+                media: media("application/pdf", path, Idle),
+                file_name: "Report.pdf".into(),
+                caption: None,
+                pages: None,
             }),
         ]
     }
