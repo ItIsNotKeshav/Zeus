@@ -47,9 +47,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let people = app.call_people();
     let me = app.call_self();
     let caller = app.call_caller_name();
-    // The whole window, minus the strip macOS keeps for the traffic lights.
+    // The whole window: on macOS the traffic lights sit over its top, and
+    // that strip drags the window as a title bar would.
     let screen = ctx.content_rect();
-    let screen = screen.with_min_y(screen.top() + theme::titlebar_inset(ctx));
+    let title_bar = theme::titlebar_inset(ctx);
     egui::Area::new(egui::Id::new(SURFACE))
         .order(egui::Order::Foreground)
         .fixed_pos(screen.min)
@@ -69,6 +70,21 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 egui::Id::new(SURFACE).with("backdrop"),
                 egui::Sense::click_and_drag(),
             );
+            if title_bar > 0.0 {
+                let bar = screen.with_max_y(screen.top() + title_bar);
+                let drag = ui.interact(
+                    bar,
+                    egui::Id::new(SURFACE).with("title-bar"),
+                    egui::Sense::click_and_drag(),
+                );
+                if drag.drag_started() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if drag.double_clicked() {
+                    let maximized = ctx.input(|input| input.viewport().maximized.unwrap_or(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                }
+            }
             let inner = screen.shrink(PADDING);
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                 let picture = picture.as_deref();

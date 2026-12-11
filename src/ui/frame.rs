@@ -218,6 +218,9 @@ pub fn begin(app: &App, ctx: &egui::Context) {
     let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
     let macos = cfg!(target_os = "macos") && !fullscreen && !system_frame_forced();
     if !drawn(ctx) && !macos {
+        // Full screen on macOS: AppKit brings the traffic lights down with
+        // the menu bar, so nothing of ours may keep them hidden.
+        ctx.data_mut(|data| data.insert_temp(state_id(), State::default()));
         return;
     }
     let mode = app.settings.frameless_window;
@@ -238,7 +241,9 @@ pub fn begin(app: &App, ctx: &egui::Context) {
         || app.pdf_viewer.is_some()
         || app.picture_edit.is_some()
         || app.sticker_view.is_some()
-        || (app.call.is_some() && !app.call_surface_hidden);
+        // The call screen has no close or minimize of its own, and on macOS
+        // it leaves the traffic lights their corner.
+        || (!cfg!(target_os = "macos") && app.call.is_some() && !app.call_surface_hidden);
     ctx.data_mut(|data| {
         data.insert_temp(
             state_id(),
