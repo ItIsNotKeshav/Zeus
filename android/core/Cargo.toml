@@ -1,0 +1,43 @@
+[package]
+name = "zeus-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+description = "The WhatsApp engine behind Zeus for Android, exposed to Kotlin through UniFFI"
+publish = false
+
+# Its own workspace, so the desktop app's Cargo.toml and lock stay untouched.
+[workspace]
+
+[lib]
+name = "zeus_core"
+crate-type = ["cdylib", "lib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+# Same protocol library and commit as desktop Zeus, so both clients behave the
+# same to WhatsApp: a normal linked device. No `voip` yet; calls come later.
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "d950e60f3199533e59fcd8254912558ee6ca96c9", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "ring"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs"] }
+uniffi = "0.29"
+log = "0.4"
+thiserror = "2"
+qrcode = { version = "0.14", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "unwind"

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Zeus's bolt-Z mark (scripts/app-icons.py), centred in the adaptive safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:pivotX="64"
+        android:pivotY="64"
+        android:scaleX="0.62"
+        android:scaleY="0.62"
+        android:translateX="-10"
+        android:translateY="-10">
+        <path
+            android:fillColor="#F5F5F5"
+            android:pathData="M36.60 31.00Q35.00 31.00 35.00 32.60L35.00 41.90Q35.00 43.50 36.60 43.50L66.40 43.50Q68.00 43.50 66.91 44.67L48.24 64.83Q47.15 66.00 48.75 66.00L55.55 66.00Q57.15 66.00 56.06 67.17L41.09 83.33Q40.00 84.50 38.40 84.50L36.60 84.50Q35.00 84.50 35.00 86.10L35.00 95.40Q35.00 97.00 36.60 97.00L91.40 97.00Q93.00 97.00 93.00 95.40L93.00 86.10Q93.00 84.50 91.40 84.50L61.60 84.50Q60.00 84.50 61.09 83.33L79.76 63.17Q80.85 62.00 79.25 62.00L72.45 62.00Q70.85 62.00 71.94 60.83L86.91 44.67Q88.00 43.50 89.60 43.50L91.40 43.50Q93.00 43.50 93.00 41.90L93.00 32.60Q93.00 31.00 91.40 31.00Z" />
+    </group>
+</vector>
