@@ -102,7 +102,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 # `ring` is the TLS crypto provider for the WebSocket and media downloads:
 # since #2203 the library no longer installs one itself, and without it
 # every connection fails with a missing crypto provider.
-whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "d950e60f3199533e59fcd8254912558ee6ca96c9", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "voip", "ring"] }
+whatsapp-rust = { git = "https://github.com/oxidezap/whatsapp-rust", rev = "3f8915e8f932abdb2c62f95f154acade06436e85", default-features = false, features = ["sqlite-storage", "tokio-transport", "tokio-runtime", "ureq-client", "tokio-native", "voip", "ring"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "fs", "net", "io-util"] }
 # Queue between the call's audio streams and the engine.
 async-channel = "2.5"
