@@ -552,6 +552,7 @@ fn central_frame(app: &App) -> Frame {
 fn history_buttons(app: &mut App, ctx: &egui::Context) {
     if app.image_preview.is_some()
         || app.pdf_viewer.is_some()
+        || app.reader.is_some()
         || app.dialog.is_some()
         || app.show_update
         || app.picker.is_some()

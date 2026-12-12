@@ -22,6 +22,9 @@ const HEADER: f32 = 56.0;
 const COLUMN: f32 = 640.0;
 const BODY: f32 = 17.0;
 const BODY_LINE: f32 = 27.0;
+/// Pictures held before far-off ones are let go: at 1600 px wide, about
+/// 120 MB of textures at most.
+const KEPT_PICTURES: usize = 12;
 
 fn id() -> egui::Id {
     egui::Id::new("link-reader")
@@ -482,23 +485,19 @@ fn article_view(
                     });
                 ui.add_space(theme::SPACE_L);
             }
-            Block::Image { src, caption, alt } => {
-                if picture(ui, view, palette, src, column, false) {
-                    if let Some(caption) = caption
-                        .as_deref()
-                        .or((!alt.is_empty()).then_some(""))
-                        .filter(|c| !c.is_empty())
-                    {
-                        ui.add_space(-theme::SPACE_M);
-                        plain(
-                            ui,
-                            caption,
-                            theme::regular(theme::TEXT_CAPTION),
-                            palette.secondary,
-                            column,
-                        );
-                        ui.add_space(theme::SPACE_XL);
-                    }
+            Block::Image { src, caption, .. } => {
+                if picture(ui, view, palette, src, column, false)
+                    && let Some(caption) = caption.as_deref().filter(|c| !c.is_empty())
+                {
+                    ui.add_space(-theme::SPACE_M);
+                    plain(
+                        ui,
+                        caption,
+                        theme::regular(theme::TEXT_CAPTION),
+                        palette.secondary,
+                        column,
+                    );
+                    ui.add_space(theme::SPACE_XL);
                 }
             }
             Block::Caption(text) => {
@@ -672,6 +671,13 @@ fn picture(
         size,
     );
     match view.textures.get(src) {
+        // A long article keeps only the pictures near the view once it holds
+        // many: one far away is let go and fetched again if it comes back.
+        Some(Texture::Ready(_))
+            if view.textures.len() > KEPT_PICTURES && !ui.is_rect_visible(rect.expand(2000.0)) =>
+        {
+            view.textures.remove(src);
+        }
         Some(Texture::Ready(texture)) => {
             egui::Image::new((texture.id(), size))
                 .corner_radius(CornerRadius::same(theme::RADIUS))

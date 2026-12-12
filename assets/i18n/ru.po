@@ -623,6 +623,9 @@ msgstr "Выбрать"
 msgid "Copy text"
 msgstr "Копировать текст"
 
+msgid "Open in Reader"
+msgstr "Открыть в режиме чтения"
+
 #: src/ui/conversation.rs:5650 src/ui/conversation.rs:6097
 msgid "Edit"
 msgstr "Изменить"

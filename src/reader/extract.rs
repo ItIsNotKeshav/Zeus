@@ -663,9 +663,7 @@ impl<'r, 'd> Writer<'r, 'd> {
         let mut space = text.starts_with(char::is_whitespace);
         let ends_space = text.ends_with(char::is_whitespace);
         for word in text.split_whitespace() {
-            if space && !out.is_empty() {
-                out.push(' ');
-            } else if space && out.is_empty() {
+            if space {
                 out.push(' ');
             }
             out.push_str(word);

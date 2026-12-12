@@ -8905,6 +8905,9 @@ impl App {
                         if reader.current() != link {
                             reader.stack.push(link);
                             reader.changed = ctx.input(|input| input.time);
+                            // Only the page on screen keeps its pictures.
+                            reader.textures.clear();
+                            crate::reader::forget_pictures();
                         }
                     }
                     _ => self.apply(Action::OpenUrl(url), ctx),
@@ -8915,6 +8918,8 @@ impl App {
                     if reader.stack.len() > 1 {
                         reader.stack.pop();
                         reader.changed = ctx.input(|input| input.time);
+                        reader.textures.clear();
+                        crate::reader::forget_pictures();
                     } else {
                         self.reader = None;
                         crate::reader::forget_pictures();

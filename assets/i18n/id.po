@@ -619,6 +619,9 @@ msgstr "Pilih"
 msgid "Copy text"
 msgstr "Salin teks"
 
+msgid "Open in Reader"
+msgstr "Buka di Pembaca"
+
 #: src/ui/conversation.rs:5650 src/ui/conversation.rs:6097
 msgid "Edit"
 msgstr "Edit"
