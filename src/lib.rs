@@ -28,6 +28,7 @@ pub mod camera_check;
 pub mod chat_themes;
 #[cfg(target_os = "linux")]
 pub mod clipboard;
+pub mod control_click;
 #[cfg(any(test, feature = "demo"))]
 pub mod demo;
 pub mod diagnostics;
