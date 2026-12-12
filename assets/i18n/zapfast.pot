@@ -722,6 +722,9 @@ msgstr ""
 msgid "Copy text"
 msgstr ""
 
+msgid "Open in Reader"
+msgstr ""
+
 #: src/ui/conversation.rs:5683 src/ui/conversation.rs:6130
 msgid "Edit"
 msgstr ""

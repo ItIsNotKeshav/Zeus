@@ -2047,6 +2047,10 @@ fn item_menu(
                     app.actions.push(Action::OpenUrl(link.url.clone()));
                     ui.close();
                 }
+                if widgets::menu_item(ui, &palette, Some(Icon::FileText), &tr("Open in Reader")) {
+                    app.actions.push(Action::OpenInReader(link.url.clone()));
+                    ui.close();
+                }
                 if widgets::menu_item(ui, &palette, Some(Icon::Copy), &tr("Copy link")) {
                     app.actions.push(Action::CopyText(link.url.clone()));
                     ui.close();
@@ -2889,7 +2893,7 @@ fn links_list(app: &mut App, ui: &mut egui::Ui, listing: &ChatMedia) {
                     &link.message,
                 ) && response.clicked()
                 {
-                    app.actions.push(Action::OpenUrl(link.url.clone()));
+                    app.actions.push(Action::ReadLink(link.url.clone()));
                 }
             }
         });

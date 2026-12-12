@@ -3513,6 +3513,17 @@ pub enum Action {
         files: Vec<(PathBuf, String)>,
     },
     OpenUrl(String),
+    /// A web link clicked in a message: the browser, or the link reader when
+    /// Alt (Option) is held or Settings opens links there (then Ctrl or
+    /// Command picks the browser).
+    ReadLink(String),
+    /// Opens a web link in the link reader, as the message menu does.
+    OpenInReader(String),
+    /// Follows a link inside the reader, keeping the page it came from.
+    ReaderFollow(String),
+    /// Returns to the reader's previous page.
+    ReaderBack,
+    CloseReader,
     /// Joins a call link once its confirmation is accepted.
     JoinCallLink {
         token: String,

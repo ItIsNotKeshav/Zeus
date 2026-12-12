@@ -52,7 +52,7 @@ use early_events::WaitingReaction;
 mod favorite_chats;
 mod group_admin;
 mod interactive;
-mod link_preview;
+pub(crate) mod link_preview;
 mod link_preview_setting;
 mod link_watch;
 mod new_group;
