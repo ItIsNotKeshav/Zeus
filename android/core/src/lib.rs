@@ -8,6 +8,7 @@
 
 mod convert;
 mod history;
+mod logging;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -177,6 +178,21 @@ pub trait CoreListener: Send + Sync {
     fn on_names(&self, names: Vec<ContactName>);
     fn on_typing(&self, chat: String, sender: String, typing: bool);
     fn on_sync_progress(&self, percent: u32, syncing: bool);
+    /// Someone's profile picture changed or was removed.
+    fn on_picture_changed(&self, id: String, removed: bool);
+}
+
+/// Where to fetch a profile picture. `id` changes when the picture does.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Picture {
+    pub id: String,
+    pub url: String,
+}
+
+/// Turns detailed logging on or off for the engine's log file.
+#[uniffi::export]
+pub fn set_verbose_logging(on: bool) {
+    logging::set_verbose(on);
 }
 
 struct Inner {
@@ -243,10 +259,11 @@ impl ZeusCore {
     #[uniffi::constructor]
     pub fn new(
         data_dir: String,
+        log_dir: String,
         device_name: String,
         listener: Arc<dyn CoreListener>,
     ) -> Result<Arc<Self>, CoreError> {
-        init_logging();
+        logging::init(std::path::Path::new(&log_dir));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("zeus-core")
@@ -590,6 +607,63 @@ impl ZeusCore {
         });
     }
 
+    /// Looks up a chat's or contact's profile picture: `None` when they have
+    /// none or hide it from us. `full` asks for the large one.
+    pub fn profile_picture(&self, id: String, full: bool) -> Result<Option<Picture>, CoreError> {
+        use whatsapp_rust::wacore_binary::jid::JidExt;
+        use whatsapp_rust::{ProfilePictureRequest, ProfilePictureTarget, ProfilePictureType};
+        let client = self.inner.client()?;
+        let me = self.inner.me.lock().unwrap().clone();
+        let jid: Jid = id.parse().map_err(CoreError::failed)?;
+        // Our own picture may sit under either of our ids.
+        let mut candidates = vec![jid];
+        if me.as_deref() == Some(id.as_str())
+            && let Some(lid) = client.lid()
+        {
+            candidates.push(lid.to_non_ad());
+        }
+        self.runtime.block_on(async move {
+            let mut failure = None;
+            for jid in &candidates {
+                let target = if jid.is_group() {
+                    ProfilePictureTarget::Group(jid)
+                } else {
+                    ProfilePictureTarget::Contact(jid)
+                };
+                let size = if full {
+                    ProfilePictureType::Full
+                } else {
+                    ProfilePictureType::Preview
+                };
+                let request = ProfilePictureRequest::new(target, size);
+                let lookup = tokio::time::timeout(
+                    Duration::from_secs(20),
+                    client.pictures().lookup(request),
+                )
+                .await;
+                match lookup {
+                    Ok(Ok(found)) => {
+                        if let Some(found) = found.into_found() {
+                            return Ok(Some(Picture {
+                                id: found.id,
+                                url: found.url,
+                            }));
+                        }
+                    }
+                    Ok(Err(error)) => failure = Some(error.to_string()),
+                    Err(_) => failure = Some("timed out".to_owned()),
+                }
+            }
+            match failure {
+                Some(reason) => {
+                    log::info!("picture lookup failed: {reason}");
+                    Err(CoreError::Failed { reason })
+                }
+                None => Ok(None),
+            }
+        })
+    }
+
     /// Unlinks this device from the account and forgets the session.
     pub fn logout(&self) -> Result<(), CoreError> {
         let client = self.inner.client()?;
@@ -633,15 +707,6 @@ fn now() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as i64)
         .unwrap_or(0)
-}
-
-fn init_logging() {
-    #[cfg(target_os = "android")]
-    android_logger::init_once(
-        android_logger::Config::default()
-            .with_max_level(log::LevelFilter::Info)
-            .with_tag("ZeusCore"),
-    );
 }
 
 /// Turns library events into listener calls.
@@ -776,6 +841,9 @@ impl wa_events::EventHandler for Events {
                         name,
                     }]);
                 }
+            }
+            Event::PictureUpdate(update) => {
+                listener.on_picture_changed(inner.canonical(&update.jid), update.removed);
             }
             Event::HistorySync(lazy) => {
                 let bytes = lazy.compressed_bytes().clone();

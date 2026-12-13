@@ -12,8 +12,29 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.zeus.android.R
+import app.zeus.android.ui.common.LocalAvatars
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -72,19 +93,104 @@ fun ZeusRoot(app: ZeusApp, requestedChat: MutableStateFlow<String?>) {
     }
     BackHandler(enabled = screen is Screen.Chat) { openChat = null }
 
-    Box(Modifier.fillMaxSize().background(Zeus.colors.window)) {
-        AnimatedContent(
-            targetState = screen,
-            contentKey = { it::class },
-            transitionSpec = { transition(initialState, targetState) },
-            label = "screen",
-        ) { target ->
-            when (target) {
-                Screen.Link -> LinkScreen(engine)
-                Screen.Home -> HomeScreen(app, onOpenChat = { openChat = it })
-                is Screen.Chat -> ChatScreen(app, target.id, onBack = { openChat = null })
+    CompositionLocalProvider(LocalAvatars provides engine.avatars) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(Zeus.colors.window)) {
+            val layout = Layout.of(maxWidth, maxHeight)
+            AnimatedContent(
+                targetState = if (screen is Screen.Link) Screen.Link else Screen.Home,
+                contentKey = { it::class },
+                transitionSpec = { transition(initialState, targetState) },
+                label = "linked",
+            ) { top ->
+                when {
+                    top is Screen.Link -> LinkScreen(engine)
+                    layout.split -> SplitHome(app, openChat, layout) { openChat = it }
+                    else -> PhoneHome(app, screen)  { openChat = it }
+                }
             }
         }
+    }
+}
+
+/**
+ * How the window is shared out. A phone shows one thing at a time. From
+ * 600 dp wide (a tablet or an open foldable, either way up) the chats sit
+ * beside the open chat: about 40% in portrait, 35% in landscape, never
+ * narrower than a phone's list or so wide the chat feels cramped.
+ */
+private data class Layout(val split: Boolean, val listWidth: Dp) {
+    companion object {
+        fun of(width: Dp, height: Dp): Layout {
+            if (width < 600.dp) return Layout(false, width)
+            val landscape = width > height
+            val share = if (landscape) 0.35f else 0.40f
+            val list = (width * share).coerceIn(300.dp, if (landscape) 440.dp else 380.dp)
+            return Layout(true, list)
+        }
+    }
+}
+
+@Composable
+private fun PhoneHome(app: ZeusApp, screen: Screen, onOpenChat: (String?) -> Unit) {
+    AnimatedContent(
+        targetState = screen,
+        contentKey = { it::class },
+        transitionSpec = { transition(initialState, targetState) },
+        label = "screen",
+    ) { target ->
+        when (target) {
+            is Screen.Chat -> ChatScreen(app, target.id, onBack = { onOpenChat(null) })
+            else -> HomeScreen(app, selected = null, onOpenChat = { onOpenChat(it) })
+        }
+    }
+}
+
+@Composable
+private fun SplitHome(app: ZeusApp, openChat: String?, layout: Layout, onOpenChat: (String?) -> Unit) {
+    val colors = Zeus.colors
+    Row(Modifier.fillMaxSize()) {
+        Box(Modifier.width(layout.listWidth).fillMaxHeight()) {
+            HomeScreen(app, selected = openChat, onOpenChat = { onOpenChat(it) })
+        }
+        Box(Modifier.width(1.dp).fillMaxHeight().background(colors.outline))
+        Box(Modifier.weight(1f).fillMaxHeight().background(colors.chat)) {
+            // Switching chats: the new one rises a little and fades in over the old.
+            AnimatedContent(
+                targetState = openChat,
+                transitionSpec = {
+                    (fadeIn(Motion.panel()) + slideInVertically(Motion.panel()) { it / 24 })
+                        .togetherWith(fadeOut(Motion.closing(Motion.PANEL)))
+                },
+                label = "pane",
+            ) { chat ->
+                if (chat == null) {
+                    EmptyPane()
+                } else {
+                    ChatScreen(app, chat, onBack = { onOpenChat(null) }, showBack = false)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyPane() {
+    val colors = Zeus.colors
+    Column(
+        Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            painterResource(R.drawable.ic_notification),
+            null,
+            tint = colors.dim,
+            modifier = Modifier.size(56.dp),
+        )
+        Spacer(Modifier.height(16.dp))
+        Text("Pick a chat to start", color = colors.secondary, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.height(6.dp))
+        Text("Your messages stay end-to-end encrypted.", color = colors.dim, fontSize = 14.sp)
     }
 }
 

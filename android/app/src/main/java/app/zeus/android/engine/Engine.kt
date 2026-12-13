@@ -2,13 +2,13 @@ package app.zeus.android.engine
 
 import android.content.Context
 import android.os.Build
-import android.util.Log
 import app.zeus.android.data.ChatEntity
 import app.zeus.android.data.ContactEntity
 import app.zeus.android.data.MessageEntity
 import app.zeus.android.data.ReactionEntity
 import app.zeus.android.data.Status
 import app.zeus.android.data.ZeusDatabase
+import app.zeus.android.diag.Logs
 import app.zeus.android.notify.Notifier
 import app.zeus.core.ChatRecord
 import app.zeus.core.ContactName
@@ -47,8 +47,11 @@ data class Typing(val sender: String, val until: Long)
 class Engine(private val context: Context, val db: ZeusDatabase) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val writes = Mutex()
-    private val notifier = Notifier(context, this)
     private var core: ZeusCore? = null
+
+    /** Profile pictures, fetched as avatars come on screen. */
+    val avatars = Avatars(context, scope) { core?.takeIf { _link.value == LinkState.Connected } }
+    private val notifier = Notifier(context, this)
 
     private val _link = MutableStateFlow<LinkState>(LinkState.Starting)
     val link: StateFlow<LinkState> = _link.asStateFlow()
@@ -83,7 +86,9 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
 
     private val listener = object : CoreListener {
         override fun onLinkState(state: LinkState) {
+            if (_link.value != state) Logs.i(TAG, "link: ${state.describe()}")
             _link.value = state
+            avatars.setConnected(state == LinkState.Connected)
             when (state) {
                 LinkState.Connected -> {
                     prefs.edit().putBoolean("linked", true).apply()
@@ -110,10 +115,12 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
         }
 
         override fun onChats(chats: List<ChatRecord>) {
+            Logs.d(TAG, "${chats.size} chats from the phone")
             scope.launch { fileChats(chats) }
         }
 
         override fun onMessages(messages: List<MessageRecord>, live: Boolean) {
+            Logs.d(TAG, "${messages.size} messages, live=$live")
             scope.launch { fileMessages(messages, live) }
         }
 
@@ -160,7 +167,14 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
         }
 
         override fun onSyncProgress(percent: UInt, syncing: Boolean) {
-            _sync.value = if (syncing) percent.toInt() else null
+            val next = if (syncing) percent.toInt() else null
+            if (next == null && _sync.value != null) Logs.i(TAG, "history sync finished")
+            if (next != null && _sync.value == null) Logs.i(TAG, "history sync started")
+            _sync.value = next
+        }
+
+        override fun onPictureChanged(id: String, removed: Boolean) {
+            avatars.changed(id, removed)
         }
     }
 
@@ -183,14 +197,31 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
         try {
             System.loadLibrary("zeus_core")
             val name = "Zeus (${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL})"
-            core = ZeusCore(File(context.filesDir, "engine").path, name, listener).also { it.start() }
+            app.zeus.core.setVerboseLogging(prefs.getBoolean("verbose_logs", false))
+            core = ZeusCore(
+                File(context.filesDir, "engine").path,
+                Logs.dir(context).path,
+                name,
+                listener,
+            ).also { it.start() }
+            Logs.i(TAG, "engine started")
         } catch (error: Throwable) {
-            Log.e(TAG, "engine failed to start", error)
+            Logs.e(TAG, "engine failed to start", error)
             _link.value = LinkState.Failed("The WhatsApp engine could not start: ${error.message}")
         }
     }
 
+    /** A one-line state summary for an exported log; no names or numbers. */
+    suspend fun summary(): String = withContext(Dispatchers.IO) {
+        val chats = db.chats().count()
+        val messages = db.messages().count()
+        val pictures = avatars.files.value.size
+        "Link: ${_link.value.describe()}\nLinked before: $linkedBefore\nChats: $chats, messages: $messages, pictures: $pictures\n" +
+            "History sync: ${_sync.value?.let { "$it%" } ?: "idle"}\nIn front: $foreground"
+    }
+
     fun setForeground(value: Boolean) {
+        Logs.d(TAG, "foreground=$value")
         foreground = value
         core?.setOnline(value)
         if (value) openChat?.let { markRead(it) }
@@ -285,7 +316,7 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
                     if (!file.exists()) requireCore().downloadMedia(media, file.path)
                     db.messages().setLocalPath(message.chat, message.id, file.path)
                 } catch (error: Exception) {
-                    Log.w(TAG, "download failed", error)
+                    Logs.w(TAG, "download failed: ${error.reasonText()}")
                     errors.trySend("Could not download: ${error.reasonText()}")
                 } finally {
                     synchronized(downloads) { downloads.remove(key) }
@@ -321,7 +352,7 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
             val core = core ?: return@launch
             owed.groupBy { if (group) it.sender else null }.forEach { (sender, messages) ->
                 runCatching { core.markRead(chat, sender, messages.map { it.id }) }
-                    .onFailure { Log.w(TAG, "receipts not sent", it) }
+                    .onFailure { Logs.w(TAG, "receipts not sent: ${it.message}") }
             }
         }
     }
@@ -356,6 +387,8 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
         _me.value = null
         db.clearAllTables()
         File(context.filesDir, "media").deleteRecursively()
+        avatars.clear()
+        Logs.i(TAG, "account forgotten")
         notifier.cancelAll()
         // A fresh engine shows a new QR code.
         core?.stop()
@@ -476,7 +509,7 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
     }
 
     private suspend fun failed(local: MessageEntity, error: Exception) {
-        Log.w(TAG, "send failed", error)
+        Logs.w(TAG, "send failed: ${error.reasonText()}")
         db.messages().setStatus(local.chat, local.id, Status.FAILED)
         errors.trySend("Not sent: ${error.reasonText()}")
     }
@@ -561,6 +594,12 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
             MessageKind.UNSUPPORTED -> "Message"
         }
     }
+}
+
+fun LinkState.describe(): String = when (this) {
+    is LinkState.Banned -> "banned (${message})"
+    is LinkState.Failed -> "failed (${message})"
+    else -> this::class.simpleName ?: toString()
 }
 
 fun Delivery.rank(): Int = when (this) {

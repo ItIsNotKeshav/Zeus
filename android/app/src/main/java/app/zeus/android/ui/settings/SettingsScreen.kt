@@ -1,5 +1,13 @@
 package app.zeus.android.ui.settings
 
+import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.material3.CircularProgressIndicator
+import app.zeus.android.diag.Logs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.content.Intent
 import android.provider.Settings as SystemSettings
 import androidx.compose.animation.animateColorAsState
@@ -62,6 +70,8 @@ fun SettingsScreen(app: ZeusApp) {
     val me by app.engine.me.collectAsStateWithLifecycle()
     val theme by app.settings.theme.collectAsStateWithLifecycle()
     val stay by app.settings.stayConnectedFlow.collectAsStateWithLifecycle()
+    val verbose by app.settings.verboseLogs.collectAsStateWithLifecycle()
+    var exporting by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 96.dp
@@ -120,6 +130,48 @@ fun SettingsScreen(app: ZeusApp) {
                             .padding(16.dp),
                     ) {
                         Text("Notification settings", color = colors.text, fontSize = 16.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Label("Help")
+            Card {
+                Column {
+                    SwitchRow(
+                        title = "Detailed logging",
+                        detail = "Keeps more about what Zeus does, to track down a problem. Never message text or phone numbers.",
+                        on = verbose,
+                    ) { app.settings.setVerboseLogs(it) }
+                    Divider()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .pressable {
+                                if (exporting) return@pressable
+                                exporting = true
+                                scope.launch {
+                                    val chooser = runCatching {
+                                        val summary = app.engine.summary()
+                                        withContext(Dispatchers.IO) { Logs.export(context, summary) }
+                                    }
+                                    exporting = false
+                                    chooser.onSuccess { context.startActivity(it) }
+                                        .onFailure {
+                                            Logs.e("settings", "log export failed", it)
+                                            Toast.makeText(context, "Could not export the logs", Toast.LENGTH_SHORT).show()
+                                        }
+                                }
+                            }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Export logs", color = colors.text, fontSize = 16.sp)
+                            Text("Share a zip of Zeus's logs to report a problem.", color = colors.secondary, fontSize = 13.sp)
+                        }
+                        AnimatedVisibility(visible = exporting, enter = fadeIn(Motion.quick()), exit = fadeOut(Motion.closing(Motion.QUICK))) {
+                            CircularProgressIndicator(Modifier.size(20.dp), color = colors.text, strokeWidth = 2.dp)
+                        }
                     }
                 }
             }

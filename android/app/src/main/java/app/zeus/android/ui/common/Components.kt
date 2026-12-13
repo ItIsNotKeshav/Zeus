@@ -20,6 +20,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.layout.ContentScale
+import app.zeus.android.engine.Avatars
+import coil3.compose.AsyncImage
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,9 +47,20 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+/** Gives every avatar below it the app's profile pictures. */
+val LocalAvatars = staticCompositionLocalOf<Avatars?> { null }
+
+/**
+ * A round avatar: the person's or group's picture once we have it, fading in
+ * over their initials on their colour.
+ */
 @Composable
 fun Avatar(name: String, seed: String, size: Dp, group: Boolean = false) {
     val initials = remember(name) { Notifier.initials(name) }
+    val avatars = LocalAvatars.current
+    val files = avatars?.files?.collectAsState()
+    val file = files?.value?.get(seed)
+    LaunchedEffect(seed, avatars) { avatars?.request(seed) }
     Box(
         modifier = Modifier
             .size(size)
@@ -57,6 +76,17 @@ fun Avatar(name: String, seed: String, size: Dp, group: Boolean = false) {
                 color = Color.White,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = (size.value * 0.38f).sp,
+            )
+        }
+        if (file != null) {
+            var shown by remember(file) { mutableStateOf(false) }
+            val alpha by animateFloatAsState(if (shown) 1f else 0f, Motion.panel(), label = "avatar")
+            AsyncImage(
+                model = file,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onSuccess = { shown = true },
+                modifier = Modifier.matchParentSize().graphicsLayer { this.alpha = alpha },
             )
         }
     }

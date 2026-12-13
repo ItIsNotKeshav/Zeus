@@ -82,7 +82,7 @@ private enum class Tab { Chats, Settings }
 private enum class Filter(val label: String) { All("All"), Unread("Unread"), Groups("Groups"), Archived("Archived") }
 
 @Composable
-fun HomeScreen(app: ZeusApp, onOpenChat: (String) -> Unit) {
+fun HomeScreen(app: ZeusApp, selected: String?, onOpenChat: (String) -> Unit) {
     val haze = rememberHazeState()
     var tab by rememberSaveable { mutableStateOf(Tab.Chats) }
     Box(Modifier.fillMaxSize().background(Zeus.colors.window)) {
@@ -93,7 +93,7 @@ fun HomeScreen(app: ZeusApp, onOpenChat: (String) -> Unit) {
             label = "tab",
         ) { target ->
             when (target) {
-                Tab.Chats -> ChatList(app, onOpenChat)
+                Tab.Chats -> ChatList(app, selected, onOpenChat)
                 Tab.Settings -> SettingsScreen(app)
             }
         }
@@ -145,7 +145,7 @@ private fun TabItem(
 }
 
 @Composable
-private fun ChatList(app: ZeusApp, onOpenChat: (String) -> Unit) {
+private fun ChatList(app: ZeusApp, selected: String?, onOpenChat: (String) -> Unit) {
     val colors = Zeus.colors
     val engine = app.engine
     val chats by app.db.chats().chats().collectAsStateWithLifecycle(emptyList())
@@ -227,6 +227,7 @@ private fun ChatList(app: ZeusApp, onOpenChat: (String) -> Unit) {
             ChatRowItem(
                 row = row,
                 typing = typing.containsKey(row.chat.id),
+                selected = row.chat.id == selected,
                 modifier = Modifier.animateItem(
                     fadeInSpec = Motion.panel(),
                     placementSpec = Motion.panel(),
@@ -304,15 +305,22 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ChatRowItem(row: ChatRow, typing: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ChatRowItem(row: ChatRow, typing: Boolean, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val colors = Zeus.colors
     val chat = row.chat
     val muted = chat.mutedUntil > System.currentTimeMillis() / 1000 || chat.mutedUntil < 0
+    // The open chat stays lit beside it on a tablet.
+    val lit by animateColorAsState(
+        if (selected) colors.tintSelected else androidx.compose.ui.graphics.Color.Transparent,
+        Motion.quick(),
+        label = "row",
+    )
     Row(
         modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(Radius.medium))
+            .background(lit)
             .pressable(onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

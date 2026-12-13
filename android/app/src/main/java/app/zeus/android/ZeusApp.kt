@@ -5,6 +5,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.zeus.android.data.ZeusDatabase
+import app.zeus.android.diag.Logs
 import app.zeus.android.engine.Engine
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -19,6 +20,7 @@ class ZeusApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        Logs.init(this, settings.verboseLogs.value)
         // While Zeus is on screen the phone stays quiet, as with WhatsApp Web.
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             object : DefaultLifecycleObserver {

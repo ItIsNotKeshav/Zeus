@@ -126,6 +126,9 @@ interface ChatDao {
     @Query("SELECT * FROM chats WHERE id = :id")
     suspend fun get(id: String): ChatEntity?
 
+    @Query("SELECT COUNT(*) FROM chats")
+    suspend fun count(): Int
+
     @Upsert
     suspend fun upsert(chats: List<ChatEntity>)
 
@@ -155,6 +158,9 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE chat = :chat AND id = :id")
     suspend fun get(chat: String, id: String): MessageEntity?
+
+    @Query("SELECT COUNT(*) FROM messages")
+    suspend fun count(): Int
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertNew(messages: List<MessageEntity>): List<Long>

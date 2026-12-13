@@ -74,7 +74,7 @@ class Notifier(private val context: Context, private val engine: Engine) {
                 val person = Person.Builder()
                     .setName(name)
                     .setKey(message.sender)
-                    .setIcon(IconCompat.createWithBitmap(avatar(name)))
+                    .setIcon(IconCompat.createWithBitmap(avatar(if (row.isGroup) message.sender else chat, name)))
                     .build()
                 style.addMessage(Engine.previewText(message), message.timestamp * 1000, person)
             }
@@ -142,11 +142,21 @@ class Notifier(private val context: Context, private val engine: Engine) {
 
     fun cancelAll() = manager.cancelAll()
 
-    private fun avatar(name: String): Bitmap {
+    /** Their profile picture cut round, else their initials on their colour. */
+    private fun avatar(id: String, name: String): Bitmap {
         val size = 96
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = avatarColor(name) }
+        engine.avatars.bitmap(id, size)?.let { picture ->
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
+            paint.xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN)
+            val side = minOf(picture.width, picture.height)
+            val src = android.graphics.Rect((picture.width - side) / 2, (picture.height - side) / 2, (picture.width + side) / 2, (picture.height + side) / 2)
+            canvas.drawBitmap(picture, src, android.graphics.Rect(0, 0, size, size), paint)
+            return bitmap
+        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = avatarColor(id) }
         canvas.drawCircle(size / 2f, size / 2f, size / 2f, paint)
         paint.color = 0xFFFFFFFF.toInt()
         paint.textSize = size * 0.42f

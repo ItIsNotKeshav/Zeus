@@ -18,6 +18,10 @@ class Settings(context: Context) {
     private val _stay = MutableStateFlow(prefs.getBoolean("stay_connected", true))
     val stayConnectedFlow: StateFlow<Boolean> = _stay
 
+    private val _verbose = MutableStateFlow(prefs.getBoolean("verbose_logs", false))
+    /** Detailed logging: more lines in both logs, still without message text. */
+    val verboseLogs: StateFlow<Boolean> = _verbose
+
     val stayConnected: Boolean get() = _stay.value
     val linkedBefore: Boolean get() = prefs.getBoolean("linked", false)
 
@@ -29,5 +33,12 @@ class Settings(context: Context) {
     fun setStayConnected(on: Boolean) {
         prefs.edit().putBoolean("stay_connected", on).apply()
         _stay.value = on
+    }
+
+    fun setVerboseLogs(on: Boolean) {
+        prefs.edit().putBoolean("verbose_logs", on).apply()
+        _verbose.value = on
+        app.zeus.android.diag.Logs.setVerbose(on)
+        runCatching { app.zeus.core.setVerboseLogging(on) }
     }
 }

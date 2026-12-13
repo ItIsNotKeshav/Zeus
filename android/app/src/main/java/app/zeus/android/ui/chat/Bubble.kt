@@ -83,6 +83,10 @@ import kotlinx.coroutines.launch
 data class RunPlace(val first: Boolean, val last: Boolean)
 
 @OptIn(ExperimentalFoundationApi::class)
+
+/** How wide a bubble may grow: about three quarters of the chat, 300 dp on a phone. */
+val LocalBubbleMax = androidx.compose.runtime.staticCompositionLocalOf { 300.dp }
+
 @Composable
 fun Bubble(
     message: MessageEntity,
@@ -158,7 +162,7 @@ fun Bubble(
         ) {
             Column(
                 Modifier
-                    .widthIn(max = 300.dp)
+                    .widthIn(max = LocalBubbleMax.current)
                     .then(if (bare) Modifier else Modifier.clip(shape).background(if (out) colors.bubbleOut else colors.bubbleIn))
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },

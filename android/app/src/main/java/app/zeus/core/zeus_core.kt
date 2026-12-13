@@ -695,7 +695,10 @@ internal interface UniffiCallbackInterfaceCoreListenerMethod11 : com.sun.jna.Cal
 internal interface UniffiCallbackInterfaceCoreListenerMethod12 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`percent`: Int,`syncing`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("onLinkState", "onQrCode", "onPairCode", "onMe", "onChats", "onMessages", "onReceipt", "onReaction", "onRevoked", "onEdited", "onNames", "onTyping", "onSyncProgress", "uniffiFree")
+internal interface UniffiCallbackInterfaceCoreListenerMethod13 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`id`: RustBuffer.ByValue,`removed`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("onLinkState", "onQrCode", "onPairCode", "onMe", "onChats", "onMessages", "onReceipt", "onReaction", "onRevoked", "onEdited", "onNames", "onTyping", "onSyncProgress", "onPictureChanged", "uniffiFree")
 internal open class UniffiVTableCallbackInterfaceCoreListener(
     @JvmField internal var `onLinkState`: UniffiCallbackInterfaceCoreListenerMethod0? = null,
     @JvmField internal var `onQrCode`: UniffiCallbackInterfaceCoreListenerMethod1? = null,
@@ -710,6 +713,7 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
     @JvmField internal var `onNames`: UniffiCallbackInterfaceCoreListenerMethod10? = null,
     @JvmField internal var `onTyping`: UniffiCallbackInterfaceCoreListenerMethod11? = null,
     @JvmField internal var `onSyncProgress`: UniffiCallbackInterfaceCoreListenerMethod12? = null,
+    @JvmField internal var `onPictureChanged`: UniffiCallbackInterfaceCoreListenerMethod13? = null,
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
 ) : Structure() {
     class UniffiByValue(
@@ -726,8 +730,9 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
         `onNames`: UniffiCallbackInterfaceCoreListenerMethod10? = null,
         `onTyping`: UniffiCallbackInterfaceCoreListenerMethod11? = null,
         `onSyncProgress`: UniffiCallbackInterfaceCoreListenerMethod12? = null,
+        `onPictureChanged`: UniffiCallbackInterfaceCoreListenerMethod13? = null,
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
-    ): UniffiVTableCallbackInterfaceCoreListener(`onLinkState`,`onQrCode`,`onPairCode`,`onMe`,`onChats`,`onMessages`,`onReceipt`,`onReaction`,`onRevoked`,`onEdited`,`onNames`,`onTyping`,`onSyncProgress`,`uniffiFree`,), Structure.ByValue
+    ): UniffiVTableCallbackInterfaceCoreListener(`onLinkState`,`onQrCode`,`onPairCode`,`onMe`,`onChats`,`onMessages`,`onReceipt`,`onReaction`,`onRevoked`,`onEdited`,`onNames`,`onTyping`,`onSyncProgress`,`onPictureChanged`,`uniffiFree`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceCoreListener) {
         `onLinkState` = other.`onLinkState`
@@ -743,10 +748,17 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
         `onNames` = other.`onNames`
         `onTyping` = other.`onTyping`
         `onSyncProgress` = other.`onSyncProgress`
+        `onPictureChanged` = other.`onPictureChanged`
         `uniffiFree` = other.`uniffiFree`
     }
 
 }
+
+
+
+
+
+
 
 
 
@@ -879,6 +891,8 @@ internal interface IntegrityCheckingUniffiLib : Library {
     // Integrity check functions only
     fun uniffi_zeus_core_checksum_func_qr_matrix(
 ): Short
+fun uniffi_zeus_core_checksum_func_set_verbose_logging(
+): Short
 fun uniffi_zeus_core_checksum_method_corelistener_on_link_state(
 ): Short
 fun uniffi_zeus_core_checksum_method_corelistener_on_qr_code(
@@ -905,6 +919,8 @@ fun uniffi_zeus_core_checksum_method_corelistener_on_typing(
 ): Short
 fun uniffi_zeus_core_checksum_method_corelistener_on_sync_progress(
 ): Short
+fun uniffi_zeus_core_checksum_method_corelistener_on_picture_changed(
+): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_download_media(
 ): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_link_with_phone_number(
@@ -912,6 +928,8 @@ fun uniffi_zeus_core_checksum_method_zeuscore_link_with_phone_number(
 fun uniffi_zeus_core_checksum_method_zeuscore_logout(
 ): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_mark_read(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_profile_picture(
 ): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_send_media(
 ): Short
@@ -1011,11 +1029,13 @@ fun uniffi_zeus_core_fn_method_corelistener_on_typing(`ptr`: Pointer,`chat`: Rus
 ): Unit
 fun uniffi_zeus_core_fn_method_corelistener_on_sync_progress(`ptr`: Pointer,`percent`: Int,`syncing`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_zeus_core_fn_method_corelistener_on_picture_changed(`ptr`: Pointer,`id`: RustBuffer.ByValue,`removed`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_zeus_core_fn_clone_zeuscore(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Pointer
 fun uniffi_zeus_core_fn_free_zeuscore(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
-fun uniffi_zeus_core_fn_constructor_zeuscore_new(`dataDir`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`listener`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
+fun uniffi_zeus_core_fn_constructor_zeuscore_new(`dataDir`: RustBuffer.ByValue,`logDir`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`listener`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Pointer
 fun uniffi_zeus_core_fn_method_zeuscore_download_media(`ptr`: Pointer,`media`: RustBuffer.ByValue,`destination`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1025,6 +1045,8 @@ fun uniffi_zeus_core_fn_method_zeuscore_logout(`ptr`: Pointer,uniffi_out_err: Un
 ): Unit
 fun uniffi_zeus_core_fn_method_zeuscore_mark_read(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`sender`: RustBuffer.ByValue,`ids`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_profile_picture(`ptr`: Pointer,`id`: RustBuffer.ByValue,`full`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_zeus_core_fn_method_zeuscore_send_media(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`file`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_zeus_core_fn_method_zeuscore_send_reaction(`ptr`: Pointer,`target`: RustBuffer.ByValue,`emoji`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1041,6 +1063,8 @@ fun uniffi_zeus_core_fn_method_zeuscore_stop(`ptr`: Pointer,uniffi_out_err: Unif
 ): Unit
 fun uniffi_zeus_core_fn_func_qr_matrix(`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+fun uniffi_zeus_core_fn_func_set_verbose_logging(`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun ffi_zeus_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun ffi_zeus_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1170,6 +1194,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_zeus_core_checksum_func_qr_matrix() != 14207.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_zeus_core_checksum_func_set_verbose_logging() != 22139.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_zeus_core_checksum_method_corelistener_on_link_state() != 17218.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1209,6 +1236,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_zeus_core_checksum_method_corelistener_on_sync_progress() != 36393.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_zeus_core_checksum_method_corelistener_on_picture_changed() != 37718.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_download_media() != 63761.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1219,6 +1249,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_mark_read() != 16277.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_profile_picture() != 1023.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_send_media() != 22899.toShort()) {
@@ -1242,7 +1275,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_stop() != 44672.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_zeus_core_checksum_constructor_zeuscore_new() != 8563.toShort()) {
+    if (lib.uniffi_zeus_core_checksum_constructor_zeuscore_new() != 13540.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1700,6 +1733,11 @@ public interface CoreListener {
     
     fun `onSyncProgress`(`percent`: kotlin.UInt, `syncing`: kotlin.Boolean)
     
+    /**
+     * Someone's profile picture changed or was removed.
+     */
+    fun `onPictureChanged`(`id`: kotlin.String, `removed`: kotlin.Boolean)
+    
     companion object
 }
 
@@ -1938,6 +1976,20 @@ open class CoreListenerImpl: Disposable, AutoCloseable, CoreListener
     
 
     
+    /**
+     * Someone's profile picture changed or was removed.
+     */override fun `onPictureChanged`(`id`: kotlin.String, `removed`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_corelistener_on_picture_changed(
+        it, FfiConverterString.lower(`id`),FfiConverterBoolean.lower(`removed`),_status)
+}
+    }
+    
+    
+
+    
 
     
     
@@ -2117,6 +2169,19 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
+    internal object `onPictureChanged`: UniffiCallbackInterfaceCoreListenerMethod13 {
+        override fun callback(`uniffiHandle`: Long,`id`: RustBuffer.ByValue,`removed`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onPictureChanged`(
+                    FfiConverterString.lift(`id`),
+                    FfiConverterBoolean.lift(`removed`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
 
     internal object uniffiFree: UniffiCallbackInterfaceFree {
         override fun callback(handle: Long) {
@@ -2138,6 +2203,7 @@ internal object uniffiCallbackInterfaceCoreListener {
         `onNames`,
         `onTyping`,
         `onSyncProgress`,
+        `onPictureChanged`,
         uniffiFree,
     )
 
@@ -2304,6 +2370,12 @@ public interface ZeusCoreInterface {
     fun `markRead`(`chat`: kotlin.String, `sender`: kotlin.String?, `ids`: List<kotlin.String>)
     
     /**
+     * Looks up a chat's or contact's profile picture: `None` when they have
+     * none or hide it from us. `full` asks for the large one.
+     */
+    fun `profilePicture`(`id`: kotlin.String, `full`: kotlin.Boolean): Picture?
+    
+    /**
      * Uploads and sends an attachment.
      */
     fun `sendMedia`(`chat`: kotlin.String, `file`: OutgoingFile, `replyTo`: MessageRecord?): MessageRecord
@@ -2369,11 +2441,11 @@ open class ZeusCore: Disposable, AutoCloseable, ZeusCoreInterface
      * `data_dir` is the app's private files folder. `device_name` is what the
      * phone shows under Linked devices.
      */
-    constructor(`dataDir`: kotlin.String, `deviceName`: kotlin.String, `listener`: CoreListener) :
+    constructor(`dataDir`: kotlin.String, `logDir`: kotlin.String, `deviceName`: kotlin.String, `listener`: CoreListener) :
         this(
     uniffiRustCallWithError(CoreException) { _status ->
     UniffiLib.INSTANCE.uniffi_zeus_core_fn_constructor_zeuscore_new(
-        FfiConverterString.lower(`dataDir`),FfiConverterString.lower(`deviceName`),FfiConverterTypeCoreListener.lower(`listener`),_status)
+        FfiConverterString.lower(`dataDir`),FfiConverterString.lower(`logDir`),FfiConverterString.lower(`deviceName`),FfiConverterTypeCoreListener.lower(`listener`),_status)
 }
     )
 
@@ -2501,6 +2573,23 @@ open class ZeusCore: Disposable, AutoCloseable, ZeusCoreInterface
 }
     }
     
+    
+
+    
+    /**
+     * Looks up a chat's or contact's profile picture: `None` when they have
+     * none or hide it from us. `full` asks for the large one.
+     */
+    @Throws(CoreException::class)override fun `profilePicture`(`id`: kotlin.String, `full`: kotlin.Boolean): Picture? {
+            return FfiConverterOptionalTypePicture.lift(
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_profile_picture(
+        it, FfiConverterString.lower(`id`),FfiConverterBoolean.lower(`full`),_status)
+}
+    }
+    )
+    }
     
 
     
@@ -2895,6 +2984,41 @@ public object FfiConverterTypeOutgoingFile: FfiConverterRustBuffer<OutgoingFile>
             FfiConverterUInt.write(value.`width`, buf)
             FfiConverterUInt.write(value.`height`, buf)
             FfiConverterUInt.write(value.`seconds`, buf)
+    }
+}
+
+
+
+/**
+ * Where to fetch a profile picture. `id` changes when the picture does.
+ */
+data class Picture (
+    var `id`: kotlin.String, 
+    var `url`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePicture: FfiConverterRustBuffer<Picture> {
+    override fun read(buf: ByteBuffer): Picture {
+        return Picture(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: Picture) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`url`)
+    )
+
+    override fun write(value: Picture, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`url`, buf)
     }
 }
 
@@ -3373,6 +3497,38 @@ public object FfiConverterOptionalTypeMessageRecord: FfiConverterRustBuffer<Mess
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypePicture: FfiConverterRustBuffer<Picture?> {
+    override fun read(buf: ByteBuffer): Picture? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypePicture.read(buf)
+    }
+
+    override fun allocationSize(value: Picture?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypePicture.allocationSize(value)
+        }
+    }
+
+    override fun write(value: Picture?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypePicture.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
     override fun read(buf: ByteBuffer): List<kotlin.String> {
         val len = buf.getInt()
@@ -3489,6 +3645,17 @@ public object FfiConverterSequenceTypeMessageRecord: FfiConverterRustBuffer<List
 }
     )
     }
+    
+
+        /**
+         * Turns detailed logging on or off for the engine's log file.
+         */ fun `setVerboseLogging`(`on`: kotlin.Boolean)
+        = 
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_func_set_verbose_logging(
+        FfiConverterBoolean.lower(`on`),_status)
+}
+    
     
 
 

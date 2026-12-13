@@ -124,7 +124,7 @@ private const val RUN_GAP = 180L
 private val QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🙏")
 
 @Composable
-fun ChatScreen(app: ZeusApp, chatId: String, onBack: () -> Unit) {
+fun ChatScreen(app: ZeusApp, chatId: String, onBack: () -> Unit, showBack: Boolean = true) {
     val colors = Zeus.colors
     val engine = app.engine
     val context = LocalContext.current
@@ -172,7 +172,9 @@ fun ChatScreen(app: ZeusApp, chatId: String, onBack: () -> Unit) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 72.dp
     val bottom = WindowInsets.navigationBars.union(WindowInsets.ime).asPaddingValues().calculateBottomPadding() + 80.dp
 
-    Box(Modifier.fillMaxSize().background(colors.chat)) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().background(colors.chat)) {
+      val bubbleMax = (maxWidth * 0.78f).coerceIn(260.dp, 520.dp)
+      androidx.compose.runtime.CompositionLocalProvider(LocalBubbleMax provides bubbleMax) {
         LazyColumn(
             state = listState,
             reverseLayout = true,
@@ -235,7 +237,11 @@ fun ChatScreen(app: ZeusApp, chatId: String, onBack: () -> Unit) {
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlyphButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = onBack)
+            if (showBack) {
+                GlyphButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = onBack)
+            } else {
+                Spacer(Modifier.width(6.dp))
+            }
             Avatar(title, chatId, 38.dp, group = group && row?.contactName == null && row?.chat?.name == null)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
@@ -414,6 +420,7 @@ fun ChatScreen(app: ZeusApp, chatId: String, onBack: () -> Unit) {
                 }
             }
         }
+      }
     }
 
     androidx.activity.compose.BackHandler(enabled = menuFor != null || viewing != null) {
