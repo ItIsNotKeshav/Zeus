@@ -66,6 +66,7 @@ mod scheduled;
 mod star_recovery;
 mod sticker_pace;
 mod stickers;
+use stickers::UnfetchedSound;
 #[cfg(test)]
 mod write_batching;
 
@@ -981,6 +982,7 @@ pub async fn run(
         sticker_downloads: HashSet::new(),
         recent_hashes: HashMap::new(),
         emoji_cache: HashMap::new(),
+        unfetched_sounds: HashMap::new(),
         favorite_fetches: HashSet::new(),
         sticker_pace: Default::default(),
         sticker_failed: HashSet::new(),
@@ -1658,6 +1660,9 @@ struct Worker {
     recent_hashes: HashMap<PathBuf, String>,
     /// Sticker emojis by file, with the size and time they were read at.
     emoji_cache: HashMap<PathBuf, EmojiStamp>,
+    /// Listed stickers whose message carries a sound not downloaded yet, by
+    /// file: fetched once the sticker is sent, saved or filed in a pack.
+    unfetched_sounds: HashMap<PathBuf, UnfetchedSound>,
     /// Favorite stickers being fetched from the phone's list, by hash.
     favorite_fetches: HashSet<String>,
     /// Favorites waiting for their turn, and the pause the server asked for.
@@ -8141,8 +8146,27 @@ impl Worker {
                 path,
                 quoting,
                 upload,
-            } => self.send_sticker(chat, path, quoting, upload),
-            Command::SaveSticker { path } => self.favorite_sticker(&path),
+            } => {
+                if self.unfetched_sounds.contains_key(&path) {
+                    let at = path.clone();
+                    let then = Command::SendSticker {
+                        chat,
+                        path,
+                        quoting,
+                        upload,
+                    };
+                    self.with_sticker_sound(&at, then);
+                } else {
+                    self.send_sticker(chat, path, quoting, upload)
+                }
+            }
+            Command::SaveSticker { path } => {
+                if self.unfetched_sounds.contains_key(&path) {
+                    self.with_sticker_sound(&path.clone(), Command::SaveSticker { path });
+                } else {
+                    self.favorite_sticker(&path)
+                }
+            }
             Command::RemoveRecentSticker { path } => self.remove_recent_sticker(&path),
             Command::ForgetSticker { path } => self.unfavorite_sticker(&path),
             Command::FavoritePushed {
@@ -9049,7 +9073,15 @@ impl Worker {
             } => {
                 // Restrict changes to folders in the pack directory.
                 let root = self.packs_dir();
-                if pack.starts_with(&root) && pack != root {
+                if member && self.unfetched_sounds.contains_key(&sticker) {
+                    let at = sticker.clone();
+                    let then = Command::SetStickerPack {
+                        pack,
+                        sticker,
+                        member,
+                    };
+                    self.with_sticker_sound(&at, then);
+                } else if pack.starts_with(&root) && pack != root {
                     if let Err(error) = super::sticker_store::set_member(&pack, &sticker, member) {
                         log::warn!("could not file a sticker in its pack: {error}");
                     }
@@ -21391,6 +21423,7 @@ mod receipt_tests {
             sticker_downloads: HashSet::new(),
             recent_hashes: HashMap::new(),
             emoji_cache: HashMap::new(),
+            unfetched_sounds: HashMap::new(),
             favorite_fetches: HashSet::new(),
             sticker_pace: Default::default(),
             sticker_failed: HashSet::new(),

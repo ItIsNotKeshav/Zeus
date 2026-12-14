@@ -1210,6 +1210,16 @@ fn sticker_sample(app: &mut App, shelf: crate::model::StickerShelf, search: &str
     for path in app.stickers_saved.iter().take(1).chain(app.stickers.get(1)) {
         let _ = std::fs::write(crate::backend::sticker_store::sound_path_for(path), b"OggS");
     }
+    // A third came from someone else, its sound not downloaded yet: the
+    // listing still names it a sound sticker.
+    app.sticker_sounds = app
+        .stickers_saved
+        .iter()
+        .take(1)
+        .chain(app.stickers.get(1))
+        .chain(app.stickers_received.first())
+        .cloned()
+        .collect();
     app.stickers_pending = false;
     app.sticker_shelf = shelf;
     app.sticker_search = search.to_owned();
@@ -4380,6 +4390,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 sticker_sample(app, pack, "")
             }
             "sticker-search" => sticker_sample(app, crate::model::StickerShelf::Recent, "laugh"),
+            // Searching "sound" lists the sound stickers, wherever they are.
+            "sticker-sounds" => sticker_sample(app, crate::model::StickerShelf::Recent, "sound"),
             "sticker-animated" => animated_sticker_sample(app),
             "sticker-add" => sticker_sample(app, crate::model::StickerShelf::Add, ""),
             // A received sticker shown large, not yet a favorite.
@@ -7189,6 +7201,7 @@ mod tests {
             "sticker-received",
             "sticker-pack",
             "sticker-search",
+            "sticker-sounds",
             "sticker-animated",
             "sticker-add",
             "sticker-view",

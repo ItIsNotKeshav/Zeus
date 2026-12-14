@@ -158,6 +158,14 @@ pub fn set_member(pack: &Path, sticker: &Path, member: bool) -> Result<(), Strin
     let file = format!("{}.webp", content_hash(&bytes));
     let target = pack.join(&file);
     if member {
+        // As in Saved, the sound goes first, so the pack never lists the
+        // sticker without it.
+        if let Some(sound) = sound_for(sticker) {
+            let beside = sound_path_for(&target);
+            if !beside.exists() {
+                std::fs::copy(&sound, &beside).map_err(|error| error.to_string())?;
+            }
+        }
         if !target.exists() {
             std::fs::write(&target, &bytes).map_err(|error| error.to_string())?;
         }
@@ -166,7 +174,7 @@ pub fn set_member(pack: &Path, sticker: &Path, member: bool) -> Result<(), Strin
         }
     } else {
         if target.exists() {
-            std::fs::remove_file(&target).map_err(|error| error.to_string())?;
+            remove(&target)?;
         }
         manifest.stickers.retain(|listed| *listed != file);
     }
@@ -185,9 +193,15 @@ pub fn sound_for(sticker: &Path) -> Option<PathBuf> {
     if beside.is_file() {
         return Some(beside);
     }
-    let stem = sticker.file_stem()?.to_string_lossy();
-    let downloaded = sticker.with_file_name(format!("{stem}-sound.ogg"));
+    let downloaded = downloaded_sound_path(sticker)?;
     downloaded.is_file().then_some(downloaded)
+}
+
+/// Where a received sound sticker's track downloads to: `-sound.ogg` beside
+/// the sticker.
+pub fn downloaded_sound_path(sticker: &Path) -> Option<PathBuf> {
+    let stem = sticker.file_stem()?.to_string_lossy();
+    Some(sticker.with_file_name(format!("{stem}-sound.ogg")))
 }
 
 /// Removes a saved sticker and its sound.
@@ -284,6 +298,32 @@ mod tests {
         set_member(&pack, &copy, false).expect("removes");
         assert_eq!(packs(&packs_root)[0].stickers.len(), 1);
         assert!(cached.exists() && copy.exists());
+    }
+
+    #[test]
+    fn a_sound_sticker_keeps_its_sound_in_a_local_pack() {
+        let root = tempfile::tempdir().expect("temp");
+        let packs_root = root.path().join("packs");
+        let pack = create_local_pack(&packs_root, "Loud", 10).expect("creates");
+        // A received sound sticker, its track downloaded beside it.
+        let cached = sticker(&root.path().join("cache"), "chat-msg.webp", b"horn");
+        std::fs::write(root.path().join("cache/chat-msg-sound.ogg"), b"OggS honk").expect("writes");
+        set_member(&pack, &cached, true).expect("adds");
+        let member = packs(&packs_root)[0].stickers[0].clone();
+        assert_eq!(member, pack.join(format!("{}.webp", content_hash(b"horn"))));
+        assert_eq!(
+            std::fs::read(sound_for(&member).expect("the sound came along")).expect("reads"),
+            b"OggS honk"
+        );
+        assert_eq!(
+            packs(&packs_root)[0].stickers.len(),
+            1,
+            "the sound is no sticker"
+        );
+        // Taking it out takes its sound too, and leaves the original alone.
+        set_member(&pack, &cached, false).expect("removes");
+        assert!(!sound_path_for(&member).exists());
+        assert!(root.path().join("cache/chat-msg-sound.ogg").exists());
     }
 
     #[test]
