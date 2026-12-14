@@ -296,6 +296,29 @@ fn next_pin(rows: usize, shown: usize) -> usize {
     if rows == 0 { 0 } else { (shown + 1) % rows }
 }
 
+/// Which way an arrow on the pinned line steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PinStep {
+    /// Up the transcript, to the next older pin.
+    Older,
+    /// Down the transcript, to the next newer pin.
+    Newer,
+}
+
+/// The pin an arrow steps to from the one shown, or `None` at the end of the
+/// pins that way. `rows` is newest first. The arrows stop at the ends rather
+/// than wrap, so the reader always knows which way the next pin lies.
+fn stepped_pin(rows: usize, shown: usize, step: PinStep) -> Option<usize> {
+    match step {
+        PinStep::Older => (shown + 1 < rows).then_some(shown + 1),
+        PinStep::Newer => shown.checked_sub(1).filter(|_| rows > 0),
+    }
+}
+
+/// Size of an arrow's icon on the pinned line, and the room each takes.
+const PIN_ARROW_ICON: f32 = 16.0;
+const PIN_ARROW_SLOT: f32 = PIN_ARROW_ICON + theme::ICON_BUTTON_PAD;
+
 /// Where each segment of the pin count bar goes, top to bottom, for `count`
 /// pins in a bar `height` tall. The newest pin is the bottom segment, as on
 /// WhatsApp.
@@ -315,7 +338,9 @@ fn pin_bar_segments(top: f32, height: f32, count: usize) -> Vec<(f32, f32)> {
 /// shows one pin, the newest first, with the message's own words cut off with
 /// an ellipsis when they do not fit. Clicking it opens that message and moves
 /// the line on to the next pin, so repeated clicks walk the chat's pins. A bar
-/// at its left has a segment per pin and lights the one shown.
+/// at its left has a segment per pin and lights the one shown. With more than
+/// one pin, an up and a down arrow at its right go straight to the older or
+/// newer pin, so a long group's pins are reached without scrolling.
 fn pin_banner(app: &mut App, ui: &mut egui::Ui, chat: &Chat, floating: bool) {
     let now = crate::util::now();
     if let Some(wait) = app.chat_pins.get(&chat.id).and_then(|rows| {
@@ -379,8 +404,14 @@ fn pin_banner(app: &mut App, ui: &mut egui::Ui, chat: &Chat, floating: bool) {
     );
     theme::paint_icon(ui, Icon::Pin, icon, 14.0, palette.accent);
     let text_left = icon_left + PIN_ICON + 8.0;
-    let text_width =
-        (bar.right() - PIN_ROW_INSET - if floating { 8.0 } else { 0.0 } - text_left).max(1.0);
+    let right = bar.right() - PIN_ROW_INSET - if floating { 8.0 } else { 0.0 };
+    let arrows = rows.len() > 1;
+    let text_right = if arrows {
+        right - PIN_ARROW_SLOT * 2.0 + theme::ICON_BUTTON_PAD / 2.0 - 4.0
+    } else {
+        right
+    };
+    let text_width = (text_right - text_left).max(1.0);
     let label = widgets::line(
         ui,
         &crate::markup::plain(&app.resolve_mention_tokens(&row.text), &[]),
@@ -403,12 +434,61 @@ fn pin_banner(app: &mut App, ui: &mut egui::Ui, chat: &Chat, floating: bool) {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &described)
     });
     if response.clicked() {
-        app.actions.push(Action::OpenMessage {
+        app.actions.push(Action::OpenPinned {
             chat: chat.id.clone(),
             message: row.id.clone(),
         });
         let next = rows[next_pin(rows.len(), shown)].id.clone();
         ui.ctx().data_mut(|data| data.insert_temp(cursor_id, next));
+    }
+    if arrows {
+        // Down at the far right, up beside it, both inside the pill's ends.
+        let slot = |index: f32| {
+            Rect::from_min_size(
+                pos2(
+                    right + theme::ICON_BUTTON_PAD / 2.0 - PIN_ARROW_SLOT * (index + 1.0),
+                    bar.center().y - PIN_ARROW_SLOT / 2.0,
+                ),
+                Vec2::splat(PIN_ARROW_SLOT),
+            )
+        };
+        for (step, rect) in [(PinStep::Older, slot(1.0)), (PinStep::Newer, slot(0.0))] {
+            let target = stepped_pin(rows.len(), shown, step);
+            let (icon, label) = match step {
+                PinStep::Older => (Icon::ChevronUp, "Older pinned message"),
+                PinStep::Newer => (Icon::ChevronDown, "Newer pinned message"),
+            };
+            let label = crate::i18n::gettext(app.locale, label);
+            let clicked = ui
+                .scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                    ui.add_enabled_ui(target.is_some(), |ui| {
+                        theme::icon_button(
+                            ui,
+                            icon,
+                            PIN_ARROW_ICON,
+                            if target.is_some() {
+                                palette.secondary
+                            } else {
+                                palette.dim
+                            },
+                            palette.text,
+                            &label,
+                        )
+                        .clicked()
+                    })
+                    .inner
+                })
+                .inner;
+            if clicked && let Some(target) = target {
+                let pin = &rows[target];
+                app.actions.push(Action::OpenPinned {
+                    chat: chat.id.clone(),
+                    message: pin.id.clone(),
+                });
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(cursor_id, pin.id.clone()));
+            }
+        }
     }
 }
 
@@ -3615,7 +3695,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     // starts once the glide settles. Reduced motion and a scroll that keeps
     // the reader's place (older history loading in) stay instant.
     let jump_glides = jump.as_ref().is_some_and(|jump| {
-        jump.since.is_none()
+        jump.glide
+            && jump.since.is_none()
             && app.scroll_anchor.as_deref() == Some(jump.message.as_str())
             && view.animate
             && !crate::motion::reduced(ui.ctx())
@@ -3636,8 +3717,19 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     // laid out (`TextEnds`). Rows near the viewport are measured again each
     // frame, so a width change or an image that loads corrects them before
     // they come into view.
+    //
+    // A glide lays out every row on its first frame only. That frame measures
+    // each row it passes, so the frames after it know every height exactly
+    // and lay out just the rows near the screen and the message itself.
+    // Laying out a long group's whole loaded day on every frame of the glide
+    // froze the window on a jump from the pinned line.
     let layout_width = ui.available_width();
-    let lay_out_all = view.anchor.is_some() || divider.as_ref().is_some_and(|(.., placed)| !placed);
+    let jump_in_flight = ui
+        .ctx()
+        .data(|data| data.get_temp::<(f64, f32)>(jump_scroll_id))
+        .is_some();
+    let lay_out_all = (view.anchor.is_some() && !jump_in_flight)
+        || divider.as_ref().is_some_and(|(.., placed)| !placed);
     let mut text_ends = TextEnds::begin(
         ui,
         std::mem::take(&mut conversation.text_ends),
@@ -3747,12 +3839,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     let springs_calm = super::scroll_springs::Calm {
         screen_reader: reduce_motion,
         resting: !view.animate || crate::motion::window_resting(ui.ctx()),
-        jumping: lay_out_all
-            || jump_glides
-            || ui
-                .ctx()
-                .data(|data| data.get_temp::<(f64, f32)>(jump_scroll_id))
-                .is_some(),
+        jumping: lay_out_all || jump_glides || jump_in_flight,
         holding: app.sweep.is_some()
             || super::carry::lifted()
             || super::carry::carrying(ui.ctx())
@@ -4062,7 +4149,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                         let near = before + height >= viewport.top() - reach
                             && before <= viewport.bottom() + reach;
                         let members = album.unwrap_or(std::slice::from_ref(message));
-                        if !lay_out_all && !near && !text_ends.holds(message_index, members) {
+                        if !lay_out_all
+                            && !near
+                            && !row_is_anchor
+                            && !text_ends.holds(message_index, members)
+                        {
                             // The body rect of a row that just left the
                             // layout marks where it last was, not where it is.
                             if known
@@ -4864,6 +4955,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     // offset, so the shift never shows.
     if grew_above.abs() >= 0.5
         && !lay_out_all
+        && !jump_in_flight
         && !scroll_to_bottom
         && !at_bottom
         && key_scroll.is_none_or(|scroll| scroll.kind != Scroll::Top)
@@ -7282,6 +7374,51 @@ const FOOTER_MARK: f32 = 13.0;
 const FOOTER_MARK_GAP: f32 = 8.0;
 /// Room one visible mark keeps next to the clock.
 const FOOTER_MARK_SLOT: f32 = FOOTER_MARK + FOOTER_MARK_GAP;
+/// The word beside a pinned message's pin mark, in the accent, so a pin
+/// stands out while scrolling a long chat. Unlocalised, as "edited" is.
+const PINNED_WORD: &str = "Pinned";
+/// Gap between the pin mark and its word.
+const PINNED_WORD_GAP: f32 = 3.0;
+
+/// The pin mark's word, laid out at the footer's size.
+fn pinned_word(ui: &egui::Ui, colour: Color32) -> std::sync::Arc<egui::Galley> {
+    ui.painter().layout_no_wrap(
+        PINNED_WORD.to_owned(),
+        theme::regular(theme::TEXT_MICRO),
+        colour,
+    )
+}
+
+/// Room a pinned message's mark and word keep next to the clock.
+fn pin_mark_slot(ui: &egui::Ui) -> f32 {
+    FOOTER_MARK_SLOT + PINNED_WORD_GAP + pinned_word(ui, Color32::WHITE).size().x
+}
+
+/// Paints a pinned message's mark and word in the slot that ends at `x`, and
+/// returns where the slot starts.
+fn paint_pin_mark(ui: &egui::Ui, x: f32, centre_y: f32, colour: Color32) -> f32 {
+    let x = x - pin_mark_slot(ui);
+    theme::paint_icon(
+        ui,
+        Icon::Pin,
+        Rect::from_center_size(
+            pos2(x + FOOTER_MARK / 2.0, centre_y),
+            Vec2::splat(FOOTER_MARK),
+        ),
+        FOOTER_MARK,
+        colour,
+    );
+    let word = pinned_word(ui, colour);
+    ui.painter().galley(
+        pos2(
+            x + FOOTER_MARK + PINNED_WORD_GAP,
+            centre_y - word.size().y / 2.0,
+        ),
+        word,
+        colour,
+    );
+    x
+}
 
 /// The clock's own width at the footer's size: the floor a footer starts from,
 /// and the one part of it that depends on the reader's clock format.
@@ -7427,7 +7564,7 @@ fn footer_over_picture(
         0.0
     };
     let marks =
-        if starred { FOOTER_MARK_SLOT } else { 0.0 } + if pinned { FOOTER_MARK_SLOT } else { 0.0 };
+        if starred { FOOTER_MARK_SLOT } else { 0.0 } + if pinned { pin_mark_slot(ui) } else { 0.0 };
     let width = time_width
         + failed.as_ref().map_or(0.0, |galley| galley.size().x + 6.0)
         + tick_width
@@ -7507,17 +7644,7 @@ fn footer_over_picture(
         response.on_hover_text(NOT_SENT_HINT);
     }
     if pinned {
-        x -= FOOTER_MARK_SLOT;
-        theme::paint_icon(
-            ui,
-            Icon::Pin,
-            Rect::from_center_size(
-                pos2(x + FOOTER_MARK / 2.0, row.center().y),
-                Vec2::splat(FOOTER_MARK),
-            ),
-            FOOTER_MARK,
-            Color32::WHITE,
-        );
+        x = paint_pin_mark(ui, x, row.center().y, Color32::WHITE);
     }
     if starred {
         x -= FOOTER_MARK_SLOT;
@@ -7692,17 +7819,7 @@ fn footer(
     status_opens_info(ui, view, message, status, actions);
     if pinned {
         // Left of the clock, in the room `footer_width` counted for it.
-        x -= FOOTER_MARK_SLOT;
-        theme::paint_icon(
-            ui,
-            Icon::Pin,
-            Rect::from_center_size(
-                pos2(x + FOOTER_MARK / 2.0, rect.center().y),
-                Vec2::splat(FOOTER_MARK),
-            ),
-            FOOTER_MARK,
-            palette.secondary,
-        );
+        x = paint_pin_mark(ui, x, rect.center().y, palette.accent);
     }
     if let Some(edited) = edited {
         x -= edited.size().x + 4.0;
@@ -14371,6 +14488,17 @@ END:VCARD"
     }
 
     #[test]
+    fn the_pin_arrows_stop_at_the_oldest_and_newest_pins() {
+        assert_eq!(stepped_pin(3, 0, PinStep::Older), Some(1));
+        assert_eq!(stepped_pin(3, 1, PinStep::Older), Some(2));
+        assert_eq!(stepped_pin(3, 2, PinStep::Older), None);
+        assert_eq!(stepped_pin(3, 2, PinStep::Newer), Some(1));
+        assert_eq!(stepped_pin(3, 0, PinStep::Newer), None);
+        assert_eq!(stepped_pin(1, 0, PinStep::Older), None);
+        assert_eq!(stepped_pin(0, 0, PinStep::Newer), None);
+    }
+
+    #[test]
     fn the_pin_bar_has_a_segment_per_pin_inside_the_line() {
         for count in 1..=3 {
             let segments = pin_bar_segments(10.0, 28.0, count);
@@ -14431,7 +14559,7 @@ END:VCARD"
             );
             frame(vec![press(false)], &mut app, 0.05);
             for action in app.actions.drain(..) {
-                if let Action::OpenMessage { message, .. } = action {
+                if let Action::OpenPinned { message, .. } = action {
                     opened.push(message);
                 }
             }
@@ -14446,6 +14574,7 @@ END:VCARD"
         let mut plain = 0.0;
         let mut pinned = 0.0;
         let mut both = 0.0;
+        let mut pin_slot = 0.0;
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 200.0))),
@@ -14457,6 +14586,7 @@ END:VCARD"
                 plain = footer_width(ui, &message, false, false);
                 pinned = footer_width(ui, &message, false, true);
                 both = footer_width(ui, &message, true, true);
+                pin_slot = pin_mark_slot(ui);
             },
         );
         output.textures_delta.clear();
@@ -14467,13 +14597,15 @@ END:VCARD"
             (plain - clock).abs() < 0.01,
             "a message without a mark is just the clock, {plain} vs {clock}"
         );
+        // The pin's slot holds its mark and the word beside it.
+        assert!(pin_slot > FOOTER_MARK_SLOT);
         assert!(
-            (pinned - clock - FOOTER_MARK_SLOT).abs() < 0.5,
-            "a pin takes one slot, {pinned} vs {clock}"
+            (pinned - clock - pin_slot).abs() < 0.5,
+            "a pin takes its slot, {pinned} vs {clock}"
         );
         assert!(
-            (both - clock - FOOTER_MARK_SLOT * 2.0).abs() < 0.5,
-            "a star and a pin take one slot each, {both} vs {clock}"
+            (both - clock - FOOTER_MARK_SLOT - pin_slot).abs() < 0.5,
+            "a star and a pin take a slot each, {both} vs {clock}"
         );
     }
 
@@ -14496,12 +14628,18 @@ END:VCARD"
                     },
                 );
                 output.textures_delta.clear();
-                output.shapes.len()
+                output.shapes
             };
+            let pinned = shapes(true);
             assert_eq!(
-                shapes(true),
-                shapes(false) + 1,
-                "a pinned message paints one extra mark"
+                pinned.len(),
+                shapes(false).len() + 2,
+                "a pinned message paints its mark and a word"
+            );
+            assert!(
+                pinned.iter().any(|shape| matches!(&shape.shape,
+                    egui::Shape::Text(text) if text.galley.text() == PINNED_WORD)),
+                "the word says it is pinned"
             );
         });
     }
@@ -14759,12 +14897,12 @@ END:VCARD"
             );
             assert_eq!(
                 shapes(false, true),
-                shapes(false, false) + 1,
-                "a pin on a picture paints one mark"
+                shapes(false, false) + 2,
+                "a pin on a picture paints its mark and word"
             );
             assert_eq!(
                 shapes(true, true),
-                shapes(false, false) + 2,
+                shapes(false, false) + 3,
                 "both marks on a picture paint both"
             );
         });
