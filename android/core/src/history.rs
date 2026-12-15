@@ -10,6 +10,8 @@ pub(crate) struct Parsed {
     pub chats: Vec<ChatRecord>,
     pub messages: Vec<MessageRecord>,
     pub names: Vec<ContactName>,
+    /// Per chat, whether the phone holds older messages, when it says.
+    pub more: Vec<(String, Option<bool>)>,
 }
 
 fn status_of(status: Option<i32>) -> Delivery {
@@ -61,6 +63,7 @@ pub(crate) fn parse(compressed: &[u8], inner: &Inner) -> Result<Parsed, String> 
     let me = inner.me.lock().unwrap().clone().unwrap_or_default();
     let mut chats = Vec::new();
     let mut messages = Vec::new();
+    let mut more_on_phone = Vec::new();
     for conversation in conversations {
         let Ok(jid) = conversation.id.parse::<Jid>() else {
             continue;
@@ -103,6 +106,7 @@ pub(crate) fn parse(compressed: &[u8], inner: &Inner) -> Result<Parsed, String> 
                     .unwrap_or_else(|| chat.clone())
             };
             let mut record = convert::record(
+                inner,
                 id,
                 chat.clone(),
                 sender,
@@ -116,10 +120,26 @@ pub(crate) fn parse(compressed: &[u8], inner: &Inner) -> Result<Parsed, String> 
                     Delivery::None
                 },
             );
+            record.starred = info.starred.unwrap_or(false);
             if info.message_stub_type.is_some() && record.text.is_none() {
                 record.kind = crate::MessageKind::Unsupported;
             }
             messages.push(record);
+        }
+        {
+            use whatsapp_rust::prelude::wa::conversation::EndOfHistoryTransferType as End;
+            let more = conversation
+                .end_of_history_transfer_type
+                .and_then(|end| match end {
+                    End::COMPLETE_BUT_MORE_MESSAGES_REMAIN_ON_PRIMARY
+                    | End::COMPLETE_ON_DEMAND_SYNC_BUT_MORE_MSG_REMAIN_ON_PRIMARY => Some(true),
+                    End::COMPLETE_AND_NO_MORE_MESSAGE_REMAIN_ON_PRIMARY
+                    | End::COMPLETE_ON_DEMAND_SYNC_WITH_MORE_MSG_ON_PRIMARY_BUT_NO_ACCESS => {
+                        Some(false)
+                    }
+                    _ => None,
+                });
+            more_on_phone.push((chat.clone(), more));
         }
         let name = conversation
             .name
@@ -141,5 +161,6 @@ pub(crate) fn parse(compressed: &[u8], inner: &Inner) -> Result<Parsed, String> 
         chats,
         messages,
         names,
+        more: more_on_phone,
     })
 }

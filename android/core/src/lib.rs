@@ -6,6 +6,7 @@
 //! protocol traffic into flat records, and sends what the person writes. It
 //! never sends anything on its own: no automation, no bulk sends.
 
+mod actions;
 mod convert;
 mod history;
 mod logging;
@@ -21,7 +22,7 @@ use whatsapp_rust::media::{
     image_message, video_message,
 };
 use whatsapp_rust::pair_code::PairCodeOptions;
-use whatsapp_rust::prelude::{Bot, BotHandle, Client, Jid, MessageBuilderExt, wa};
+use whatsapp_rust::prelude::{Bot, BotHandle, Client, Jid, wa};
 use whatsapp_rust::store::SqliteStore;
 use whatsapp_rust::types::events as wa_events;
 use whatsapp_rust::types::presence::ReceiptType;
@@ -112,6 +113,50 @@ pub struct MessageRecord {
     pub quoted_id: Option<String>,
     pub status: Delivery,
     pub edited: bool,
+    /// People the text mentions with `@`.
+    pub mentions: Vec<Mention>,
+    /// The text notifies everyone in the group (`@all`).
+    pub mentions_all: bool,
+    /// The link a text's preview card shows; its picture is `thumbnail`.
+    pub link_url: Option<String>,
+    pub link_title: Option<String>,
+    pub link_description: Option<String>,
+    pub forwarded: bool,
+    pub starred: bool,
+}
+
+/// One `@` mention: the digits the text shows after `@`, and whose they are.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct Mention {
+    pub user: String,
+    pub id: String,
+}
+
+/// A change to a chat made on the phone or another linked device.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum ChatChange {
+    Pinned {
+        pinned: bool,
+    },
+    /// Unix seconds; 0 when unmuted, -1 for always.
+    Muted {
+        until: i64,
+    },
+    Archived {
+        archived: bool,
+    },
+    /// Read, or marked unread.
+    Read {
+        read: bool,
+    },
+    /// Deleted, through `through` (Unix seconds).
+    Deleted {
+        through: i64,
+    },
+    /// Emptied, through `through` (Unix seconds).
+    Cleared {
+        through: i64,
+    },
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -180,6 +225,18 @@ pub trait CoreListener: Send + Sync {
     fn on_sync_progress(&self, percent: u32, syncing: bool);
     /// Someone's profile picture changed or was removed.
     fn on_picture_changed(&self, id: String, removed: bool);
+    /// A chat was pinned, muted, archived, marked or deleted elsewhere.
+    fn on_chat_changed(&self, chat: String, change: ChatChange);
+    /// A message was starred or unstarred.
+    fn on_starred(&self, chat: String, id: String, starred: bool);
+    /// A message was deleted for me on another device.
+    fn on_deleted_for_me(&self, chat: String, id: String);
+    /// A message was pinned in its chat until `until` (Unix seconds), or
+    /// unpinned with 0.
+    fn on_message_pinned(&self, chat: String, id: String, until: i64);
+    /// The phone answered a request for older messages. `more` says whether
+    /// it holds still older ones, when it says.
+    fn on_older_done(&self, chat: String, received: u32, more: Option<bool>);
 }
 
 /// Where to fetch a profile picture. `id` changes when the picture does.
@@ -205,6 +262,8 @@ struct Inner {
     /// Privacy ids (`@lid`) to phone-number ids, so a chat is filed once.
     lids: Mutex<HashMap<String, String>>,
     me: Mutex<Option<String>>,
+    /// Requests for older messages still out, by request id: the chat.
+    older: Mutex<HashMap<String, String>>,
 }
 
 impl Inner {
@@ -280,6 +339,7 @@ impl ZeusCore {
                 handle: tokio::sync::Mutex::new(None),
                 lids: Mutex::new(HashMap::new()),
                 me: Mutex::new(None),
+                older: Mutex::new(HashMap::new()),
             }),
             runtime,
         }))
@@ -363,14 +423,7 @@ impl ZeusCore {
     ) -> Result<MessageRecord, CoreError> {
         let client = self.inner.client()?;
         let jid: Jid = chat.parse().map_err(CoreError::failed)?;
-        let mut message = wa::Message::text(text.clone());
-        if let Some(quoted) = &reply_to {
-            let mut extended = wa::message::ExtendedTextMessage::default();
-            extended.text = Some(text);
-            extended.context_info = reply_context(quoted).into();
-            message = wa::Message::default();
-            message.extended_text_message = extended.into();
-        }
+        let message = actions::outgoing_text(text, reply_to.as_ref().map(reply_context), &[], None);
         let me = self.inner.me.lock().unwrap().clone().unwrap_or_default();
         let sent = self
             .runtime
@@ -378,6 +431,7 @@ impl ZeusCore {
             .map_err(CoreError::failed)?;
         let body = convert::body(&message).ok_or_else(|| CoreError::failed("Empty message"))?;
         Ok(convert::record(
+            &self.inner,
             sent.message_id.to_string(),
             chat,
             me,
@@ -493,6 +547,7 @@ impl ZeusCore {
                 .map_err(CoreError::failed)?;
             let body = convert::body(&message).ok_or_else(|| CoreError::failed("Empty message"))?;
             Ok(convert::record(
+                &self.inner,
                 sent.message_id.to_string(),
                 chat,
                 me,
@@ -690,7 +745,7 @@ impl ZeusCore {
     }
 }
 
-fn reply_context(quoted: &MessageRecord) -> wa::ContextInfo {
+pub(crate) fn reply_context(quoted: &MessageRecord) -> wa::ContextInfo {
     let mut context = wa::ContextInfo::default();
     context.stanza_id = Some(quoted.id.clone());
     if !quoted.from_me || quoted.chat.ends_with("@g.us") {
@@ -702,7 +757,19 @@ fn reply_context(quoted: &MessageRecord) -> wa::ContextInfo {
     context
 }
 
-fn now() -> i64 {
+/// The history-sync type the phone uses for an answer to a request.
+const ON_DEMAND: i32 = 6;
+
+/// A timestamp as Unix seconds, whether it came in seconds or milliseconds.
+fn seconds(timestamp: i64) -> i64 {
+    if timestamp > 100_000_000_000 {
+        timestamp / 1000
+    } else {
+        timestamp.max(0)
+    }
+}
+
+pub(crate) fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs() as i64)
@@ -773,11 +840,21 @@ impl wa_events::EventHandler for Events {
                         listener.on_edited(chat, id, text);
                         continue;
                     }
+                    if let Some((id, pinned, seconds)) = convert::pinned(message) {
+                        let until = if pinned {
+                            info.timestamp.as_secs() + i64::from(seconds)
+                        } else {
+                            0
+                        };
+                        listener.on_message_pinned(chat, id, until);
+                        continue;
+                    }
                     let Some(body) = convert::body(message) else {
                         continue;
                     };
                     let name = info.push_name.to_string();
                     records.push(convert::record(
+                        &inner,
                         info.id.to_string(),
                         chat,
                         sender,
@@ -848,8 +925,13 @@ impl wa_events::EventHandler for Events {
             Event::HistorySync(lazy) => {
                 let bytes = lazy.compressed_bytes().clone();
                 let progress = lazy.progress();
+                let request = lazy.peer_data_request_session_id().map(str::to_owned);
+                let on_demand = lazy.sync_type() == ON_DEMAND || request.is_some();
+                let asked = request
+                    .as_ref()
+                    .and_then(|request| inner.older.lock().unwrap().remove(request));
                 inner.rt.clone().spawn_blocking(move || {
-                    if let Some(progress) = progress {
+                    if !on_demand && let Some(progress) = progress {
                         listener.on_sync_progress(progress.min(100), progress < 100);
                     }
                     match history::parse(&bytes, &inner) {
@@ -857,17 +939,100 @@ impl wa_events::EventHandler for Events {
                             if !parsed.names.is_empty() {
                                 listener.on_names(parsed.names);
                             }
-                            if !parsed.chats.is_empty() {
+                            // An answer to "older messages" carries stale
+                            // unread counts and flags: keep the chat as it is.
+                            if !on_demand && !parsed.chats.is_empty() {
                                 listener.on_chats(parsed.chats);
                             }
                             for chunk in parsed.messages.chunks(500) {
                                 listener.on_messages(chunk.to_vec(), false);
+                            }
+                            if on_demand {
+                                let chat = asked
+                                    .or_else(|| parsed.more.first().map(|(chat, _)| chat.clone()));
+                                if let Some(chat) = chat {
+                                    let received = parsed
+                                        .messages
+                                        .iter()
+                                        .filter(|message| message.chat == chat)
+                                        .count()
+                                        as u32;
+                                    let more = parsed
+                                        .more
+                                        .iter()
+                                        .find(|(id, _)| *id == chat)
+                                        .and_then(|(_, more)| *more);
+                                    listener.on_older_done(chat, received, more);
+                                }
                             }
                         }
                         Err(error) => log::warn!("a history chunk could not be read: {error}"),
                     }
                 });
             }
+            Event::PinUpdate(update) => listener.on_chat_changed(
+                inner.canonical(&update.jid),
+                ChatChange::Pinned {
+                    pinned: update.action.pinned.unwrap_or(false),
+                },
+            ),
+            Event::MuteUpdate(update) => {
+                let until = if update.action.muted.unwrap_or(false) {
+                    match update.action.mute_end_timestamp.unwrap_or(-1) {
+                        end if end <= 0 => -1,
+                        end if end > 100_000_000_000 => end / 1000,
+                        end => end,
+                    }
+                } else {
+                    0
+                };
+                listener.on_chat_changed(inner.canonical(&update.jid), ChatChange::Muted { until });
+            }
+            Event::ArchiveUpdate(update) => listener.on_chat_changed(
+                inner.canonical(&update.jid),
+                ChatChange::Archived {
+                    archived: update.action.archived.unwrap_or(false),
+                },
+            ),
+            Event::MarkChatAsReadUpdate(update) => listener.on_chat_changed(
+                inner.canonical(&update.jid),
+                ChatChange::Read {
+                    read: update.action.read.unwrap_or(true),
+                },
+            ),
+            Event::DeleteChatUpdate(update) => {
+                let through = update
+                    .action
+                    .message_range
+                    .as_option()
+                    .and_then(|range| range.last_message_timestamp)
+                    .map(seconds)
+                    .unwrap_or_else(|| update.timestamp.as_secs());
+                listener.on_chat_changed(
+                    inner.canonical(&update.jid),
+                    ChatChange::Deleted { through },
+                );
+            }
+            Event::ClearChatUpdate(update) => {
+                let through = update
+                    .action
+                    .message_range
+                    .as_option()
+                    .and_then(|range| range.last_message_timestamp)
+                    .map(seconds)
+                    .unwrap_or_else(|| update.timestamp.as_secs());
+                listener.on_chat_changed(
+                    inner.canonical(&update.jid),
+                    ChatChange::Cleared { through },
+                );
+            }
+            Event::StarUpdate(update) => listener.on_starred(
+                inner.canonical(&update.chat_jid),
+                update.message_id.clone(),
+                update.action.starred.unwrap_or(false),
+            ),
+            Event::DeleteMessageForMeUpdate(update) => listener
+                .on_deleted_for_me(inner.canonical(&update.chat_jid), update.message_id.clone()),
             _ => {}
         }
     }

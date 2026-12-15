@@ -3,7 +3,9 @@
 use whatsapp_rust::prelude::{MessageExt, wa};
 use whatsapp_rust::waproto::protobuf::Message as _;
 
-use crate::{Delivery, MessageKind, MessageRecord};
+use whatsapp_rust::prelude::Jid;
+
+use crate::{Delivery, Inner, Mention, MessageKind, MessageRecord};
 
 /// What a message shows, read from its unwrapped body.
 pub(crate) struct Body {
@@ -18,6 +20,48 @@ pub(crate) struct Body {
     /// The encoded media message, kept so the file can be fetched later.
     pub media: Option<Vec<u8>>,
     pub quoted_id: Option<String>,
+    /// Mentioned ids as the wire carries them.
+    pub mentions: Vec<String>,
+    pub mentions_all: bool,
+    pub link_url: Option<String>,
+    pub link_title: Option<String>,
+    pub link_description: Option<String>,
+    pub forwarded: bool,
+}
+
+/// The `non_jid_mentions` bit for `@all`.
+const MENTION_ALL_FLAG: u32 = 1;
+
+/// The context of whichever visible part `base` carries.
+fn context_of(base: &wa::Message) -> Option<&wa::ContextInfo> {
+    if let Some(image) = base.image_message.as_option() {
+        return image.context_info.as_option();
+    }
+    if let Some(video) = base
+        .video_message
+        .as_option()
+        .or(base.ptv_message.as_option())
+    {
+        return video.context_info.as_option();
+    }
+    if let Some(audio) = base.audio_message.as_option() {
+        return audio.context_info.as_option();
+    }
+    if let Some(document) = base.document_message.as_option() {
+        return document.context_info.as_option();
+    }
+    if let Some(sticker) = base.sticker_message.as_option() {
+        return sticker.context_info.as_option();
+    }
+    if let Some(location) = base.location_message.as_option() {
+        return location.context_info.as_option();
+    }
+    if let Some(contact) = base.contact_message.as_option() {
+        return contact.context_info.as_option();
+    }
+    base.extended_text_message
+        .as_option()
+        .and_then(|extended| extended.context_info.as_option())
 }
 
 fn non_empty(value: &Option<String>) -> Option<String> {
@@ -62,7 +106,23 @@ pub(crate) fn body(message: &wa::Message) -> Option<Body> {
         thumbnail: None,
         media: None,
         quoted_id: None,
+        mentions: Vec::new(),
+        mentions_all: false,
+        link_url: None,
+        link_title: None,
+        link_description: None,
+        forwarded: false,
     };
+    if let Some(context) = context_of(base) {
+        body.mentions = context
+            .mentioned_jid
+            .iter()
+            .filter(|id| !id.is_empty())
+            .cloned()
+            .collect();
+        body.mentions_all = context.non_jid_mentions.unwrap_or(0) & MENTION_ALL_FLAG != 0;
+        body.forwarded = context.is_forwarded.unwrap_or(false);
+    }
     if let Some(image) = base.image_message.as_option() {
         body.kind = MessageKind::Image;
         body.text = non_empty(&image.caption);
@@ -154,6 +214,16 @@ pub(crate) fn body(message: &wa::Message) -> Option<Body> {
                 .as_option()
                 .and_then(|extended| extended.context_info.as_option()),
         );
+        if let Some(extended) = base.extended_text_message.as_option() {
+            let url = non_empty(&extended.matched_text);
+            let title = non_empty(&extended.title);
+            if url.is_some() && (title.is_some() || non_empty(&extended.description).is_some()) {
+                body.link_url = url;
+                body.link_title = title;
+                body.link_description = non_empty(&extended.description);
+                body.thumbnail = thumb(&extended.jpeg_thumbnail);
+            }
+        }
     } else if base.protocol_message.as_option().is_some_and(|protocol| {
         protocol.r#type == Some(wa::message::protocol_message::Type::REVOKE)
     }) {
@@ -191,6 +261,28 @@ pub(crate) fn revoked(message: &wa::Message) -> Option<String> {
     protocol.key.as_option()?.id.clone()
 }
 
+/// A pin in a chat: the pinned message's id, whether it pins or unpins, and
+/// for how many seconds.
+pub(crate) fn pinned(message: &wa::Message) -> Option<(String, bool, u32)> {
+    let base = message.get_base_message();
+    let pin = base.pin_in_chat_message.as_option()?;
+    let id = pin
+        .key
+        .as_option()
+        .and_then(|key| key.id.clone())
+        .filter(|id| !id.is_empty())?;
+    let pinned = !matches!(
+        pin.r#type,
+        Some(wa::message::pin_in_chat_message::Type::UnpinForAll)
+    );
+    let duration = base
+        .message_context_info
+        .as_option()
+        .and_then(|context| context.message_add_on_duration_in_secs)
+        .unwrap_or(7 * 24 * 3600);
+    Some((id, pinned, duration))
+}
+
 /// An edit: the edited message's id and its new text.
 pub(crate) fn edited(message: &wa::Message) -> Option<(String, String)> {
     let protocol = message.get_base_message().protocol_message.as_option()?;
@@ -208,6 +300,7 @@ pub(crate) fn edited(message: &wa::Message) -> Option<(String, String)> {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn record(
+    inner: &Inner,
     id: String,
     chat: String,
     sender: String,
@@ -236,5 +329,22 @@ pub(crate) fn record(
         quoted_id: body.quoted_id,
         status,
         edited: false,
+        mentions: body
+            .mentions
+            .iter()
+            .filter_map(|raw| {
+                let jid = raw.parse::<Jid>().ok()?;
+                Some(Mention {
+                    user: jid.user.to_string(),
+                    id: inner.canonical(&jid),
+                })
+            })
+            .collect(),
+        mentions_all: body.mentions_all,
+        link_url: body.link_url,
+        link_title: body.link_title,
+        link_description: body.link_description,
+        forwarded: body.forwarded,
+        starred: false,
     }
 }
