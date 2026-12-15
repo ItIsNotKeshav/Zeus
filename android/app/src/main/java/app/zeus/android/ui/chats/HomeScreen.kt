@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +35,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MarkChatRead
+import androidx.compose.material.icons.rounded.MarkChatUnread
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.NotificationsOff
@@ -65,7 +71,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.zeus.android.ZeusApp
 import app.zeus.android.data.ChatRow
 import app.zeus.android.engine.Engine
+import app.zeus.android.ui.chat.MuteDialog
+import app.zeus.android.ui.common.ActionSheet
 import app.zeus.android.ui.common.Avatar
+import app.zeus.android.ui.common.Choice
+import app.zeus.android.ui.common.ChoiceDialog
+import app.zeus.android.ui.common.SheetItem
+import app.zeus.android.ui.common.nowSeconds
 import app.zeus.android.ui.common.StatusTick
 import app.zeus.android.ui.common.glass
 import app.zeus.android.ui.common.listTime
@@ -85,6 +97,7 @@ private enum class Filter(val label: String) { All("All"), Unread("Unread"), Gro
 fun HomeScreen(app: ZeusApp, selected: String?, onOpenChat: (String) -> Unit) {
     val haze = rememberHazeState()
     var tab by rememberSaveable { mutableStateOf(Tab.Chats) }
+    var sheetFor by remember { mutableStateOf<ChatRow?>(null) }
     Box(Modifier.fillMaxSize().background(Zeus.colors.window)) {
         AnimatedContent(
             targetState = tab,
@@ -93,7 +106,7 @@ fun HomeScreen(app: ZeusApp, selected: String?, onOpenChat: (String) -> Unit) {
             label = "tab",
         ) { target ->
             when (target) {
-                Tab.Chats -> ChatList(app, selected, onOpenChat)
+                Tab.Chats -> ChatList(app, selected, onOpenChat) { sheetFor = it }
                 Tab.Settings -> SettingsScreen(app)
             }
         }
@@ -105,6 +118,61 @@ fun HomeScreen(app: ZeusApp, selected: String?, onOpenChat: (String) -> Unit) {
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
                 .glass(haze, 30.dp),
+        )
+        ChatActions(app, sheetFor) { sheetFor = null }
+    }
+}
+
+/** What a long press on a chat offers: pin, mute, archive, unread and delete. */
+@Composable
+private fun ChatActions(app: ZeusApp, row: ChatRow?, onClose: () -> Unit) {
+    val engine = app.engine
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val chats by app.db.chats().chats().collectAsStateWithLifecycle(emptyList())
+    val shown = remember { mutableStateOf<ChatRow?>(null) }
+    row?.let { shown.value = it }
+    var muting by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<ChatRow?>(null) }
+    ActionSheet(visible = row != null, onDismiss = onClose, title = shown.value?.title) {
+        val current = shown.value ?: return@ActionSheet
+        val chat = chats.firstOrNull { it.chat.id == current.chat.id }?.chat ?: current.chat
+        val muted = chat.mutedUntil < 0 || chat.mutedUntil > nowSeconds()
+        SheetItem(if (chat.pinned) "Unpin chat" else "Pin chat", Icons.Rounded.PushPin) {
+            onClose()
+            if (!chat.pinned && chats.count { it.chat.pinned } >= 3) {
+                android.widget.Toast.makeText(context, "You can pin up to 3 chats", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                engine.setChatPinned(chat.id, !chat.pinned)
+            }
+        }
+        SheetItem(if (muted) "Unmute" else "Mute", if (muted) Icons.Rounded.Notifications else Icons.Rounded.NotificationsOff) {
+            onClose()
+            if (muted) engine.setChatMuted(chat.id, 0) else muting = chat.id
+        }
+        SheetItem(if (chat.archived) "Unarchive" else "Archive", if (chat.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive) {
+            onClose()
+            engine.setChatArchived(chat.id, !chat.archived)
+        }
+        val unread = chat.unread > 0 || chat.markedUnread
+        SheetItem(
+            if (unread) "Mark as read" else "Mark as unread",
+            if (unread) Icons.Rounded.MarkChatRead else Icons.Rounded.MarkChatUnread,
+        ) {
+            onClose()
+            engine.setChatUnread(chat.id, !unread)
+        }
+        SheetItem("Delete chat", Icons.Rounded.Delete, danger = true) {
+            onClose()
+            deleting = current
+        }
+    }
+    muting?.let { id -> MuteDialog(onDismiss = { muting = null }) { engine.setChatMuted(id, it) } }
+    deleting?.let { target ->
+        ChoiceDialog(
+            title = "Delete chat with ${target.title}?",
+            message = "Its messages go from Zeus, your phone and your other linked devices.",
+            choices = listOf(Choice("Delete chat", danger = true) { engine.deleteChat(target.chat.id) }),
+            onDismiss = { deleting = null },
         )
     }
 }
@@ -145,7 +213,7 @@ private fun TabItem(
 }
 
 @Composable
-private fun ChatList(app: ZeusApp, selected: String?, onOpenChat: (String) -> Unit) {
+private fun ChatList(app: ZeusApp, selected: String?, onOpenChat: (String) -> Unit, onLongPress: (ChatRow) -> Unit) {
     val colors = Zeus.colors
     val engine = app.engine
     val chats by app.db.chats().chats().collectAsStateWithLifecycle(emptyList())
@@ -159,7 +227,7 @@ private fun ChatList(app: ZeusApp, selected: String?, onOpenChat: (String) -> Un
             val c = row.chat
             val inFilter = when (filter) {
                 Filter.All -> !c.archived
-                Filter.Unread -> !c.archived && c.unread > 0
+                Filter.Unread -> !c.archived && (c.unread > 0 || c.markedUnread)
                 Filter.Groups -> !c.archived && c.isGroup
                 Filter.Archived -> c.archived
             }
@@ -233,6 +301,7 @@ private fun ChatList(app: ZeusApp, selected: String?, onOpenChat: (String) -> Un
                     placementSpec = Motion.panel(),
                     fadeOutSpec = Motion.closing(Motion.PANEL),
                 ),
+                onLongPress = { onLongPress(row) },
             ) { onOpenChat(row.chat.id) }
         }
     }
@@ -305,7 +374,16 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ChatRowItem(row: ChatRow, typing: Boolean, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun ChatRowItem(
+    row: ChatRow,
+    typing: Boolean,
+    selected: Boolean,
+    modifier: Modifier,
+    onLongPress: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val colors = Zeus.colors
     val chat = row.chat
     val muted = chat.mutedUntil > System.currentTimeMillis() / 1000 || chat.mutedUntil < 0
@@ -321,7 +399,13 @@ private fun ChatRowItem(row: ChatRow, typing: Boolean, selected: Boolean, modifi
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(Radius.medium))
             .background(lit)
-            .pressable(onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = {
+                    haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    onLongPress()
+                },
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -374,6 +458,13 @@ private fun ChatRowItem(row: ChatRow, typing: Boolean, selected: Boolean, modifi
                 }
                 if (chat.archived) {
                     Icon(Icons.Rounded.Archive, "Archived", tint = colors.dim, modifier = Modifier.padding(start = 6.dp).size(15.dp))
+                }
+                AnimatedVisibility(
+                    visible = chat.unread == 0 && chat.markedUnread,
+                    enter = fadeIn(Motion.quick()),
+                    exit = fadeOut(Motion.closing(Motion.QUICK)),
+                ) {
+                    Box(Modifier.padding(start = 8.dp).size(12.dp).clip(Radius.pill).background(colors.accent))
                 }
                 AnimatedVisibility(
                     visible = chat.unread > 0,

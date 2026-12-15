@@ -16,13 +16,22 @@ import androidx.compose.ui.text.withStyle
 private val link = Regex("""(https?://[^\s]+|www\.[^\s]+)""")
 private val markup = Regex("""(?<![\w*_~`])([*_~])(?=\S)(.+?)(?<=\S)\1(?![\w*_~`])|```([\s\S]+?)```""")
 
+private val mention = Regex("""@(\d{5,})""")
+
 /**
  * WhatsApp's text: *bold*, _italic_, ~strike~, ```mono``` and tappable links.
+ * `mentions` maps the number after an `@` to the name shown in its place.
  */
-fun buildLinkified(text: String, linkColor: Color): AnnotatedString = buildAnnotatedString {
+fun buildLinkified(
+    text: String,
+    linkColor: Color,
+    mentions: Map<String, String> = emptyMap(),
+    mentionColor: Color = linkColor,
+): AnnotatedString = buildAnnotatedString {
+    val tags = Tags(linkColor, mentions, mentionColor)
     var index = 0
     for (match in markup.findAll(text)) {
-        appendLinks(text.substring(index, match.range.first), linkColor)
+        appendLinks(text.substring(index, match.range.first), tags)
         val mono = match.groups[3]
         if (mono != null) {
             withStyle(SpanStyle(fontFamily = FontFamily.Monospace)) { append(mono.value) }
@@ -32,17 +41,20 @@ fun buildLinkified(text: String, linkColor: Color): AnnotatedString = buildAnnot
                 "_" -> SpanStyle(fontStyle = FontStyle.Italic)
                 else -> SpanStyle(textDecoration = TextDecoration.LineThrough)
             }
-            withStyle(style) { appendLinks(match.groupValues[2], linkColor) }
+            withStyle(style) { appendLinks(match.groupValues[2], tags) }
         }
         index = match.range.last + 1
     }
-    appendLinks(text.substring(index), linkColor)
+    appendLinks(text.substring(index), tags)
 }
 
-private fun AnnotatedString.Builder.appendLinks(text: String, linkColor: Color) {
+private class Tags(val linkColor: Color, val mentions: Map<String, String>, val mentionColor: Color)
+
+private fun AnnotatedString.Builder.appendLinks(text: String, tags: Tags) {
+    val linkColor = tags.linkColor
     var index = 0
     for (match in link.findAll(text)) {
-        append(text.substring(index, match.range.first))
+        appendMentions(text.substring(index, match.range.first), tags)
         val raw = match.value.trimEnd('.', ',', ')', '!', '?')
         val url = if (raw.startsWith("www.")) "https://$raw" else raw
         withLink(
@@ -51,7 +63,22 @@ private fun AnnotatedString.Builder.appendLinks(text: String, linkColor: Color) 
                 TextLinkStyles(SpanStyle(color = linkColor, textDecoration = TextDecoration.Underline)),
             ),
         ) { append(raw) }
-        append(match.value.removePrefix(raw))
+        appendMentions(match.value.removePrefix(raw), tags)
+        index = match.range.last + 1
+    }
+    appendMentions(text.substring(index), tags)
+}
+
+private fun AnnotatedString.Builder.appendMentions(text: String, tags: Tags) {
+    if (tags.mentions.isEmpty()) {
+        append(text)
+        return
+    }
+    var index = 0
+    for (match in mention.findAll(text)) {
+        val name = tags.mentions[match.groupValues[1]] ?: continue
+        append(text.substring(index, match.range.first))
+        withStyle(SpanStyle(color = tags.mentionColor, fontWeight = FontWeight.SemiBold)) { append("@$name") }
         index = match.range.last + 1
     }
     append(text.substring(index))
