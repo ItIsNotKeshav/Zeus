@@ -10,7 +10,13 @@ import app.zeus.android.data.Status
 import app.zeus.android.data.ZeusDatabase
 import app.zeus.android.diag.Logs
 import app.zeus.android.notify.Notifier
+import app.zeus.android.data.MemberEntity
+import app.zeus.core.ChatChange
 import app.zeus.core.ChatRecord
+import app.zeus.core.GroupInfo
+import app.zeus.core.Mention
+import app.zeus.core.OutgoingPreview
+import app.zeus.core.PinFor
 import app.zeus.core.ContactName
 import app.zeus.core.CoreException
 import app.zeus.core.CoreListener
@@ -31,11 +37,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+
+/** A request for older messages from the phone. */
+sealed interface Older {
+    data object Loading : Older
+    /** `more` is false once the phone says it has nothing older. */
+    data class Done(val more: Boolean) : Older
+}
 
 /** Someone typing in a chat, and until when we believe it. */
 data class Typing(val sender: String, val until: Long)
@@ -71,6 +85,11 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
 
     private val _typing = MutableStateFlow<Map<String, Typing>>(emptyMap())
     val typing: StateFlow<Map<String, Typing>> = _typing.asStateFlow()
+
+    private val _older = MutableStateFlow<Map<String, Older>>(emptyMap())
+    /** Where each chat's request for older messages stands. */
+    val older: StateFlow<Map<String, Older>> = _older.asStateFlow()
+    private val olderTimeouts = mutableMapOf<String, Job>()
 
     /** Errors worth a toast. */
     val errors = Channel<String>(Channel.BUFFERED)
@@ -176,6 +195,29 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
         override fun onPictureChanged(id: String, removed: Boolean) {
             avatars.changed(id, removed)
         }
+
+        override fun onChatChanged(chat: String, change: ChatChange) {
+            Logs.d(TAG, "chat change: ${change::class.simpleName}")
+            scope.launch { applyChatChange(chat, change) }
+        }
+
+        override fun onStarred(chat: String, id: String, starred: Boolean) {
+            scope.launch { db.messages().setStarred(chat, id, starred) }
+        }
+
+        override fun onDeletedForMe(chat: String, id: String) {
+            scope.launch { removeLocally(chat, id) }
+        }
+
+        override fun onMessagePinned(chat: String, id: String, until: Long) {
+            scope.launch { db.messages().setPinnedUntil(chat, id, until) }
+        }
+
+        override fun onOlderDone(chat: String, received: UInt, more: Boolean?) {
+            Logs.i(TAG, "older messages: $received, more=$more")
+            synchronized(olderTimeouts) { olderTimeouts.remove(chat)?.cancel() }
+            _older.update { it + (chat to Older.Done(more ?: (received > 0u))) }
+        }
     }
 
     init {
@@ -244,15 +286,34 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
         }
     }
 
-    /** Sends text, shown at once and confirmed when WhatsApp takes it. */
-    fun sendText(chat: String, text: String, replyTo: MessageEntity?) {
+    /**
+     * Sends text, shown at once and confirmed when WhatsApp takes it.
+     * `mentions` are members' wire ids (and [MENTION_ALL]); `preview` is the
+     * link card read for a link in the text.
+     */
+    fun sendText(
+        chat: String,
+        text: String,
+        replyTo: MessageEntity?,
+        mentions: List<String> = emptyList(),
+        preview: OutgoingPreview? = null,
+    ) {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return
         scope.launch {
-            val local = pending(chat, MessageKind.TEXT, trimmed, replyTo?.id)
+            val local = pending(chat, MessageKind.TEXT, trimmed, replyTo?.id).copy(
+                linkUrl = preview?.url,
+                linkTitle = preview?.title,
+                linkDescription = preview?.description,
+                thumbnail = preview?.thumbnail,
+                mentions = mentions.filter { it != MENTION_ALL }.joinToString("\n") { wire ->
+                    "${wire.substringBefore('@')}=$wire"
+                }.ifEmpty { null },
+                mentionsAll = MENTION_ALL in mentions,
+            )
             fileOutgoing(local)
             try {
-                val sent = requireCore().sendText(chat, trimmed, replyTo?.toRecord())
+                val sent = requireCore().sendRichText(chat, trimmed, replyTo?.toRecord(), mentions, preview)
                 replaceOutgoing(local, sent, null)
             } catch (error: Exception) {
                 failed(local, error)
@@ -344,9 +405,15 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
                 val unread = db.chats().get(chat)?.unread ?: 0
                 if (unread > 0) db.messages().newestIncoming(chat, unread) else emptyList()
             }
+            val marked = db.chats().get(chat)?.markedUnread == true
             db.chats().clearUnread(chat)
             db.messages().clearOwed(chat)
             notifier.cancel(chat)
+            // Opening a chat marked unread clears the mark on the phone too.
+            if (marked) core?.let { core ->
+                runCatching { core.setChatRead(chat, true, db.messages().newest(chat)?.toRecord()) }
+                    .onFailure { Logs.w(TAG, "read mark not synced: ${it.message}") }
+            }
             if (owed.isEmpty()) return@launch
             val group = chat.endsWith("@g.us")
             val core = core ?: return@launch
@@ -394,6 +461,255 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
         core?.stop()
         core = null
         start()
+    }
+
+    // Message and chat actions -------------------------------------------
+
+    /** Runs one action on the engine, with a toast when it fails. */
+    private fun act(what: String, block: suspend (ZeusCore) -> Unit) {
+        scope.launch {
+            try {
+                block(requireCore())
+            } catch (error: Exception) {
+                Logs.w(TAG, "$what failed: ${error.reasonText()}")
+                errors.trySend("Could not ${what}: ${error.reasonText()}")
+            }
+        }
+    }
+
+    /** Edits one of our texts; WhatsApp allows it for 15 minutes. */
+    fun edit(message: MessageEntity, text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed == message.text) return
+        act("edit the message") { core ->
+            core.editText(message.toRecord(), trimmed)
+            db.messages().edit(message.chat, message.id, trimmed)
+            refreshPreview(message.chat)
+        }
+    }
+
+    fun deleteForEveryone(message: MessageEntity) {
+        act("delete the message") { core ->
+            core.deleteForEveryone(message.toRecord())
+            db.messages().revoke(message.chat, message.id)
+            message.localPath?.let { File(it).takeIf { file -> file.startsWith(context.filesDir) }?.delete() }
+            refreshPreview(message.chat)
+        }
+    }
+
+    fun deleteForMe(message: MessageEntity) {
+        scope.launch {
+            if (message.id.startsWith("local-") || message.status == Status.FAILED) {
+                removeLocally(message.chat, message.id)
+                return@launch
+            }
+            try {
+                requireCore().deleteForMe(message.toRecord())
+                removeLocally(message.chat, message.id)
+            } catch (error: Exception) {
+                Logs.w(TAG, "delete for me failed: ${error.reasonText()}")
+                errors.trySend("Could not delete the message: ${error.reasonText()}")
+            }
+        }
+    }
+
+    /** Sends a copy of a message to each chat, marked as forwarded. */
+    fun forward(message: MessageEntity, chats: List<String>) {
+        scope.launch {
+            for (chat in chats) {
+                try {
+                    val sent = requireCore().forward(message.toRecord(), message.media, chat)
+                    val entity = sent.toEntity(unreadLive = false).copy(thumbnail = sent.thumbnail ?: message.thumbnail)
+                    fileOutgoing(entity)
+                } catch (error: Exception) {
+                    Logs.w(TAG, "forward failed: ${error.reasonText()}")
+                    errors.trySend("Not forwarded: ${error.reasonText()}")
+                }
+            }
+        }
+    }
+
+    fun setStarred(message: MessageEntity, starred: Boolean) {
+        scope.launch { db.messages().setStarred(message.chat, message.id, starred) }
+        act(if (starred) "star the message" else "unstar the message") { core ->
+            core.setStarred(message.toRecord(), starred)
+        }
+    }
+
+    /** Pins a message for everyone in the chat, or unpins it with null. */
+    fun pinMessage(message: MessageEntity, duration: PinFor?) {
+        act(if (duration != null) "pin the message" else "unpin the message") { core ->
+            core.setMessagePinned(message.toRecord(), duration != null, duration ?: PinFor.WEEK)
+            val seconds = when (duration) {
+                PinFor.DAY -> 86_400L
+                PinFor.WEEK -> 7 * 86_400L
+                PinFor.MONTH -> 30 * 86_400L
+                null -> 0L
+            }
+            db.messages().setPinnedUntil(message.chat, message.id, if (seconds == 0L) 0 else now() + seconds)
+        }
+    }
+
+    fun setChatPinned(chat: String, pinned: Boolean) {
+        act(if (pinned) "pin the chat" else "unpin the chat") { core ->
+            core.setChatPinned(chat, pinned)
+            db.chats().setPinned(chat, pinned)
+        }
+    }
+
+    /** Mutes until `until` (Unix seconds), always with -1, or unmutes with 0. */
+    fun setChatMuted(chat: String, until: Long) {
+        act(if (until == 0L) "unmute the chat" else "mute the chat") { core ->
+            core.setChatMuted(chat, until)
+            db.chats().setMuted(chat, until)
+        }
+    }
+
+    fun setChatArchived(chat: String, archived: Boolean) {
+        act(if (archived) "archive the chat" else "unarchive the chat") { core ->
+            core.setChatArchived(chat, archived, db.messages().newest(chat)?.toRecord())
+            db.chats().setArchived(chat, archived)
+        }
+    }
+
+    /** Marks a chat unread (the dot), or read with receipts. */
+    fun setChatUnread(chat: String, unread: Boolean) {
+        if (!unread) {
+            val wasForeground = foreground
+            foreground = true
+            markRead(chat)
+            foreground = wasForeground
+        }
+        act(if (unread) "mark the chat unread" else "mark the chat read") { core ->
+            core.setChatRead(chat, !unread, db.messages().newest(chat)?.toRecord())
+            if (unread) db.chats().setMarkedUnread(chat, true) else db.chats().clearUnread(chat)
+        }
+    }
+
+    /** Deletes a chat here, on the phone and on other linked devices. */
+    fun deleteChat(chat: String) {
+        act("delete the chat") { core ->
+            core.deleteChat(chat, db.messages().newest(chat)?.toRecord())
+            removeChatLocally(chat, Long.MAX_VALUE, deleteRow = true)
+        }
+    }
+
+    /** Asks the phone for older messages than the oldest one here. */
+    fun fetchOlder(chat: String) {
+        if (_older.value[chat] == Older.Loading) return
+        scope.launch {
+            val oldest = db.messages().oldest(chat)
+            if (oldest == null) {
+                _older.update { it + (chat to Older.Done(false)) }
+                return@launch
+            }
+            _older.update { it + (chat to Older.Loading) }
+            try {
+                requireCore().fetchOlder(oldest.toRecord(), OLDER_BATCH.toUInt())
+                // The phone may never answer, for instance when it is offline.
+                val timeout = scope.launch {
+                    delay(30_000)
+                    if (_older.value[chat] == Older.Loading) {
+                        Logs.i(TAG, "older messages: no answer from the phone")
+                        _older.update { it + (chat to Older.Done(true)) }
+                        errors.trySend("Your phone didn't send older messages. Keep it online and try again.")
+                    }
+                }
+                synchronized(olderTimeouts) { olderTimeouts.put(chat, timeout)?.cancel() }
+            } catch (error: Exception) {
+                Logs.w(TAG, "older messages failed: ${error.reasonText()}")
+                _older.update { it + (chat to Older.Done(true)) }
+                errors.trySend("Could not ask for older messages: ${error.reasonText()}")
+            }
+        }
+    }
+
+    /** Fetches a group's details and members into the database. */
+    suspend fun loadGroupInfo(chat: String): Result<GroupInfo> = withContext(Dispatchers.IO) {
+        try {
+            val info = requireCore().groupInfo(chat)
+            db.chats().setGroupInfo(chat, info.subject, info.description)
+            db.chats().replaceMembers(chat, info.members.map { MemberEntity(chat, it.id, it.wireId, it.admin) })
+            Result.success(info)
+        } catch (error: Exception) {
+            Logs.w(TAG, "group info failed: ${error.reasonText()}")
+            Result.failure(Exception(error.reasonText()))
+        }
+    }
+
+    /** A contact's About text, when they share it. */
+    suspend fun about(id: String): String? = withContext(Dispatchers.IO) {
+        runCatching { requireCore().about(id) }.getOrNull()
+    }
+
+    private suspend fun applyChatChange(chat: String, change: ChatChange) {
+        val chats = db.chats()
+        if (chats.get(chat) == null && change !is ChatChange.Deleted && change !is ChatChange.Cleared) {
+            chats.upsert(listOf(ChatEntity(chat, isGroup = chat.endsWith("@g.us"))))
+        }
+        when (change) {
+            is ChatChange.Pinned -> chats.setPinned(chat, change.pinned)
+            is ChatChange.Muted -> chats.setMuted(chat, change.until)
+            is ChatChange.Archived -> chats.setArchived(chat, change.archived)
+            is ChatChange.Read -> if (change.read) {
+                chats.clearUnread(chat)
+                db.messages().clearOwed(chat)
+                notifier.cancel(chat)
+            } else {
+                chats.setMarkedUnread(chat, true)
+            }
+            is ChatChange.Deleted -> removeChatLocally(chat, change.through, deleteRow = true)
+            is ChatChange.Cleared -> removeChatLocally(chat, change.through, deleteRow = false)
+        }
+    }
+
+    private suspend fun removeLocally(chat: String, id: String) = writes.withLock {
+        val message = db.messages().get(chat, id) ?: return@withLock
+        db.messages().delete(chat, id)
+        db.messages().removeReactionsOf(chat, id)
+        message.localPath?.let { path ->
+            File(path).takeIf { it.startsWith(File(context.filesDir, "media")) }?.delete()
+        }
+        refreshPreviewLocked(chat)
+    }
+
+    private suspend fun removeChatLocally(chat: String, through: Long, deleteRow: Boolean) = writes.withLock {
+        db.messages().deleteThrough(chat, through)
+        val left = db.messages().countIn(chat)
+        if (left == 0) {
+            db.messages().deleteReactions(chat)
+            File(context.filesDir, "media/${safe(chat)}").deleteRecursively()
+        }
+        if (deleteRow && left == 0) {
+            db.chats().delete(chat)
+            db.chats().clearMembers(chat)
+        } else {
+            refreshPreviewLocked(chat)
+        }
+        notifier.cancel(chat)
+    }
+
+    private suspend fun refreshPreview(chat: String) = writes.withLock { refreshPreviewLocked(chat) }
+
+    /** Points the chat list's line at the newest message left. */
+    private suspend fun refreshPreviewLocked(chat: String) {
+        val old = db.chats().get(chat) ?: return
+        val newest = db.messages().page(chat, 1).first().firstOrNull()
+        if (newest == null) {
+            db.chats().clearPreview(chat)
+            return
+        }
+        db.chats().upsert(
+            listOf(
+                old.copy(
+                    preview = previewText(newest),
+                    previewKind = newest.kind,
+                    previewFromMe = newest.fromMe,
+                    previewStatus = newest.status,
+                    previewSender = if (old.isGroup && !newest.fromMe) newest.sender else null,
+                ),
+            ),
+        )
     }
 
     // Filing ---------------------------------------------------------------
@@ -551,6 +867,12 @@ class Engine(private val context: Context, val db: ZeusDatabase) {
 
     companion object {
         private const val TAG = "ZeusEngine"
+        /** How many older messages to ask the phone for at a time. */
+        private const val OLDER_BATCH = 50
+        /** The mention id for `@all`, as the engine reads it. */
+        const val MENTION_ALL = "mention-all"
+
+        fun now() = System.currentTimeMillis() / 1000
         val KIND_TEXT = MessageKind.TEXT.ordinal
         val KIND_IMAGE = MessageKind.IMAGE.ordinal
         val KIND_STICKER = MessageKind.STICKER.ordinal
@@ -642,6 +964,13 @@ fun MessageRecord.toEntity(unreadLive: Boolean) = MessageEntity(
     status = status.rank(),
     edited = edited,
     unreadLive = unreadLive,
+    starred = starred,
+    mentions = mentions.joinToString("\n") { "${it.user}=${it.id}" }.ifEmpty { null },
+    mentionsAll = mentionsAll,
+    linkUrl = linkUrl,
+    linkTitle = linkTitle,
+    linkDescription = linkDescription,
+    forwarded = forwarded,
 )
 
 fun MessageEntity.toRecord() = MessageRecord(
@@ -663,4 +992,11 @@ fun MessageEntity.toRecord() = MessageRecord(
     quotedId = quotedId,
     status = Delivery.entries[status],
     edited = edited,
+    mentions = mentionList().map { (user, id) -> Mention(user, id) },
+    mentionsAll = mentionsAll,
+    linkUrl = linkUrl,
+    linkTitle = linkTitle,
+    linkDescription = linkDescription,
+    forwarded = forwarded,
+    starred = starred,
 )

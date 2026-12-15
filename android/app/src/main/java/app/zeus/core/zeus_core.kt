@@ -698,7 +698,22 @@ internal interface UniffiCallbackInterfaceCoreListenerMethod12 : com.sun.jna.Cal
 internal interface UniffiCallbackInterfaceCoreListenerMethod13 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`id`: RustBuffer.ByValue,`removed`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("onLinkState", "onQrCode", "onPairCode", "onMe", "onChats", "onMessages", "onReceipt", "onReaction", "onRevoked", "onEdited", "onNames", "onTyping", "onSyncProgress", "onPictureChanged", "uniffiFree")
+internal interface UniffiCallbackInterfaceCoreListenerMethod14 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`chat`: RustBuffer.ByValue,`change`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod15 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`chat`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`starred`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod16 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`chat`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod17 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`chat`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`until`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceCoreListenerMethod18 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`chat`: RustBuffer.ByValue,`received`: Int,`more`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+@Structure.FieldOrder("onLinkState", "onQrCode", "onPairCode", "onMe", "onChats", "onMessages", "onReceipt", "onReaction", "onRevoked", "onEdited", "onNames", "onTyping", "onSyncProgress", "onPictureChanged", "onChatChanged", "onStarred", "onDeletedForMe", "onMessagePinned", "onOlderDone", "uniffiFree")
 internal open class UniffiVTableCallbackInterfaceCoreListener(
     @JvmField internal var `onLinkState`: UniffiCallbackInterfaceCoreListenerMethod0? = null,
     @JvmField internal var `onQrCode`: UniffiCallbackInterfaceCoreListenerMethod1? = null,
@@ -714,6 +729,11 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
     @JvmField internal var `onTyping`: UniffiCallbackInterfaceCoreListenerMethod11? = null,
     @JvmField internal var `onSyncProgress`: UniffiCallbackInterfaceCoreListenerMethod12? = null,
     @JvmField internal var `onPictureChanged`: UniffiCallbackInterfaceCoreListenerMethod13? = null,
+    @JvmField internal var `onChatChanged`: UniffiCallbackInterfaceCoreListenerMethod14? = null,
+    @JvmField internal var `onStarred`: UniffiCallbackInterfaceCoreListenerMethod15? = null,
+    @JvmField internal var `onDeletedForMe`: UniffiCallbackInterfaceCoreListenerMethod16? = null,
+    @JvmField internal var `onMessagePinned`: UniffiCallbackInterfaceCoreListenerMethod17? = null,
+    @JvmField internal var `onOlderDone`: UniffiCallbackInterfaceCoreListenerMethod18? = null,
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
 ) : Structure() {
     class UniffiByValue(
@@ -731,8 +751,13 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
         `onTyping`: UniffiCallbackInterfaceCoreListenerMethod11? = null,
         `onSyncProgress`: UniffiCallbackInterfaceCoreListenerMethod12? = null,
         `onPictureChanged`: UniffiCallbackInterfaceCoreListenerMethod13? = null,
+        `onChatChanged`: UniffiCallbackInterfaceCoreListenerMethod14? = null,
+        `onStarred`: UniffiCallbackInterfaceCoreListenerMethod15? = null,
+        `onDeletedForMe`: UniffiCallbackInterfaceCoreListenerMethod16? = null,
+        `onMessagePinned`: UniffiCallbackInterfaceCoreListenerMethod17? = null,
+        `onOlderDone`: UniffiCallbackInterfaceCoreListenerMethod18? = null,
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
-    ): UniffiVTableCallbackInterfaceCoreListener(`onLinkState`,`onQrCode`,`onPairCode`,`onMe`,`onChats`,`onMessages`,`onReceipt`,`onReaction`,`onRevoked`,`onEdited`,`onNames`,`onTyping`,`onSyncProgress`,`onPictureChanged`,`uniffiFree`,), Structure.ByValue
+    ): UniffiVTableCallbackInterfaceCoreListener(`onLinkState`,`onQrCode`,`onPairCode`,`onMe`,`onChats`,`onMessages`,`onReceipt`,`onReaction`,`onRevoked`,`onEdited`,`onNames`,`onTyping`,`onSyncProgress`,`onPictureChanged`,`onChatChanged`,`onStarred`,`onDeletedForMe`,`onMessagePinned`,`onOlderDone`,`uniffiFree`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceCoreListener) {
         `onLinkState` = other.`onLinkState`
@@ -749,10 +774,55 @@ internal open class UniffiVTableCallbackInterfaceCoreListener(
         `onTyping` = other.`onTyping`
         `onSyncProgress` = other.`onSyncProgress`
         `onPictureChanged` = other.`onPictureChanged`
+        `onChatChanged` = other.`onChatChanged`
+        `onStarred` = other.`onStarred`
+        `onDeletedForMe` = other.`onDeletedForMe`
+        `onMessagePinned` = other.`onMessagePinned`
+        `onOlderDone` = other.`onOlderDone`
         `uniffiFree` = other.`uniffiFree`
     }
 
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 
@@ -921,7 +991,33 @@ fun uniffi_zeus_core_checksum_method_corelistener_on_sync_progress(
 ): Short
 fun uniffi_zeus_core_checksum_method_corelistener_on_picture_changed(
 ): Short
+fun uniffi_zeus_core_checksum_method_corelistener_on_chat_changed(
+): Short
+fun uniffi_zeus_core_checksum_method_corelistener_on_starred(
+): Short
+fun uniffi_zeus_core_checksum_method_corelistener_on_deleted_for_me(
+): Short
+fun uniffi_zeus_core_checksum_method_corelistener_on_message_pinned(
+): Short
+fun uniffi_zeus_core_checksum_method_corelistener_on_older_done(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_about(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_delete_chat(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_delete_for_everyone(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_delete_for_me(
+): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_download_media(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_edit_text(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_fetch_older(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_forward(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_group_info(
 ): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_link_with_phone_number(
 ): Short
@@ -935,11 +1031,25 @@ fun uniffi_zeus_core_checksum_method_zeuscore_send_media(
 ): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_send_reaction(
 ): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_send_rich_text(
+): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_send_text(
 ): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_send_typing(
 ): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_set_chat_archived(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_set_chat_muted(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_set_chat_pinned(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_set_chat_read(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_set_message_pinned(
+): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_set_online(
+): Short
+fun uniffi_zeus_core_checksum_method_zeuscore_set_starred(
 ): Short
 fun uniffi_zeus_core_checksum_method_zeuscore_start(
 ): Short
@@ -1031,14 +1141,40 @@ fun uniffi_zeus_core_fn_method_corelistener_on_sync_progress(`ptr`: Pointer,`per
 ): Unit
 fun uniffi_zeus_core_fn_method_corelistener_on_picture_changed(`ptr`: Pointer,`id`: RustBuffer.ByValue,`removed`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_zeus_core_fn_method_corelistener_on_chat_changed(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`change`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_corelistener_on_starred(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`starred`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_corelistener_on_deleted_for_me(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_corelistener_on_message_pinned(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`until`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_corelistener_on_older_done(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`received`: Int,`more`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_zeus_core_fn_clone_zeuscore(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Pointer
 fun uniffi_zeus_core_fn_free_zeuscore(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_zeus_core_fn_constructor_zeuscore_new(`dataDir`: RustBuffer.ByValue,`logDir`: RustBuffer.ByValue,`deviceName`: RustBuffer.ByValue,`listener`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Pointer
+fun uniffi_zeus_core_fn_method_zeuscore_about(`ptr`: Pointer,`id`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_zeus_core_fn_method_zeuscore_delete_chat(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`newest`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_delete_for_everyone(`ptr`: Pointer,`target`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_delete_for_me(`ptr`: Pointer,`target`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_zeus_core_fn_method_zeuscore_download_media(`ptr`: Pointer,`media`: RustBuffer.ByValue,`destination`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_edit_text(`ptr`: Pointer,`target`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_fetch_older(`ptr`: Pointer,`oldest`: RustBuffer.ByValue,`count`: Int,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_forward(`ptr`: Pointer,`message`: RustBuffer.ByValue,`media`: RustBuffer.ByValue,`to`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
+fun uniffi_zeus_core_fn_method_zeuscore_group_info(`ptr`: Pointer,`chat`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_zeus_core_fn_method_zeuscore_link_with_phone_number(`ptr`: Pointer,`phone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_zeus_core_fn_method_zeuscore_logout(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
@@ -1051,11 +1187,25 @@ fun uniffi_zeus_core_fn_method_zeuscore_send_media(`ptr`: Pointer,`chat`: RustBu
 ): RustBuffer.ByValue
 fun uniffi_zeus_core_fn_method_zeuscore_send_reaction(`ptr`: Pointer,`target`: RustBuffer.ByValue,`emoji`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_send_rich_text(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,`mentions`: RustBuffer.ByValue,`preview`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 fun uniffi_zeus_core_fn_method_zeuscore_send_text(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`text`: RustBuffer.ByValue,`replyTo`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 fun uniffi_zeus_core_fn_method_zeuscore_send_typing(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`typing`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_set_chat_archived(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`archived`: Byte,`newest`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_set_chat_muted(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`until`: Long,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_set_chat_pinned(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`pinned`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_set_chat_read(`ptr`: Pointer,`chat`: RustBuffer.ByValue,`read`: Byte,`newest`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_set_message_pinned(`ptr`: Pointer,`target`: RustBuffer.ByValue,`pinned`: Byte,`duration`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 fun uniffi_zeus_core_fn_method_zeuscore_set_online(`ptr`: Pointer,`online`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
+fun uniffi_zeus_core_fn_method_zeuscore_set_starred(`ptr`: Pointer,`target`: RustBuffer.ByValue,`starred`: Byte,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
 fun uniffi_zeus_core_fn_method_zeuscore_start(`ptr`: Pointer,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1239,7 +1389,46 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_zeus_core_checksum_method_corelistener_on_picture_changed() != 37718.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_zeus_core_checksum_method_corelistener_on_chat_changed() != 48660.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_corelistener_on_starred() != 38990.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_corelistener_on_deleted_for_me() != 57724.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_corelistener_on_message_pinned() != 62142.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_corelistener_on_older_done() != 4950.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_about() != 31745.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_delete_chat() != 64311.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_delete_for_everyone() != 7409.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_delete_for_me() != 58857.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_download_media() != 63761.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_edit_text() != 64701.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_fetch_older() != 36450.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_forward() != 43680.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_group_info() != 29375.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_link_with_phone_number() != 26352.toShort()) {
@@ -1260,13 +1449,34 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_send_reaction() != 1236.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_send_rich_text() != 14158.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_send_text() != 15185.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_send_typing() != 46826.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_set_chat_archived() != 32278.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_set_chat_muted() != 36443.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_set_chat_pinned() != 8638.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_set_chat_read() != 54140.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_set_message_pinned() != 20568.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_set_online() != 64511.toShort()) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_zeus_core_checksum_method_zeuscore_set_starred() != 39439.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_zeus_core_checksum_method_zeuscore_start() != 59962.toShort()) {
@@ -1738,6 +1948,33 @@ public interface CoreListener {
      */
     fun `onPictureChanged`(`id`: kotlin.String, `removed`: kotlin.Boolean)
     
+    /**
+     * A chat was pinned, muted, archived, marked or deleted elsewhere.
+     */
+    fun `onChatChanged`(`chat`: kotlin.String, `change`: ChatChange)
+    
+    /**
+     * A message was starred or unstarred.
+     */
+    fun `onStarred`(`chat`: kotlin.String, `id`: kotlin.String, `starred`: kotlin.Boolean)
+    
+    /**
+     * A message was deleted for me on another device.
+     */
+    fun `onDeletedForMe`(`chat`: kotlin.String, `id`: kotlin.String)
+    
+    /**
+     * A message was pinned in its chat until `until` (Unix seconds), or
+     * unpinned with 0.
+     */
+    fun `onMessagePinned`(`chat`: kotlin.String, `id`: kotlin.String, `until`: kotlin.Long)
+    
+    /**
+     * The phone answered a request for older messages. `more` says whether
+     * it holds still older ones, when it says.
+     */
+    fun `onOlderDone`(`chat`: kotlin.String, `received`: kotlin.UInt, `more`: kotlin.Boolean?)
+    
     companion object
 }
 
@@ -1990,6 +2227,78 @@ open class CoreListenerImpl: Disposable, AutoCloseable, CoreListener
     
 
     
+    /**
+     * A chat was pinned, muted, archived, marked or deleted elsewhere.
+     */override fun `onChatChanged`(`chat`: kotlin.String, `change`: ChatChange)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_corelistener_on_chat_changed(
+        it, FfiConverterString.lower(`chat`),FfiConverterTypeChatChange.lower(`change`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * A message was starred or unstarred.
+     */override fun `onStarred`(`chat`: kotlin.String, `id`: kotlin.String, `starred`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_corelistener_on_starred(
+        it, FfiConverterString.lower(`chat`),FfiConverterString.lower(`id`),FfiConverterBoolean.lower(`starred`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * A message was deleted for me on another device.
+     */override fun `onDeletedForMe`(`chat`: kotlin.String, `id`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_corelistener_on_deleted_for_me(
+        it, FfiConverterString.lower(`chat`),FfiConverterString.lower(`id`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * A message was pinned in its chat until `until` (Unix seconds), or
+     * unpinned with 0.
+     */override fun `onMessagePinned`(`chat`: kotlin.String, `id`: kotlin.String, `until`: kotlin.Long)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_corelistener_on_message_pinned(
+        it, FfiConverterString.lower(`chat`),FfiConverterString.lower(`id`),FfiConverterLong.lower(`until`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * The phone answered a request for older messages. `more` says whether
+     * it holds still older ones, when it says.
+     */override fun `onOlderDone`(`chat`: kotlin.String, `received`: kotlin.UInt, `more`: kotlin.Boolean?)
+        = 
+    callWithPointer {
+    uniffiRustCall() { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_corelistener_on_older_done(
+        it, FfiConverterString.lower(`chat`),FfiConverterUInt.lower(`received`),FfiConverterOptionalBoolean.lower(`more`),_status)
+}
+    }
+    
+    
+
+    
 
     
     
@@ -2182,6 +2491,74 @@ internal object uniffiCallbackInterfaceCoreListener {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
+    internal object `onChatChanged`: UniffiCallbackInterfaceCoreListenerMethod14 {
+        override fun callback(`uniffiHandle`: Long,`chat`: RustBuffer.ByValue,`change`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onChatChanged`(
+                    FfiConverterString.lift(`chat`),
+                    FfiConverterTypeChatChange.lift(`change`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onStarred`: UniffiCallbackInterfaceCoreListenerMethod15 {
+        override fun callback(`uniffiHandle`: Long,`chat`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`starred`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onStarred`(
+                    FfiConverterString.lift(`chat`),
+                    FfiConverterString.lift(`id`),
+                    FfiConverterBoolean.lift(`starred`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onDeletedForMe`: UniffiCallbackInterfaceCoreListenerMethod16 {
+        override fun callback(`uniffiHandle`: Long,`chat`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onDeletedForMe`(
+                    FfiConverterString.lift(`chat`),
+                    FfiConverterString.lift(`id`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onMessagePinned`: UniffiCallbackInterfaceCoreListenerMethod17 {
+        override fun callback(`uniffiHandle`: Long,`chat`: RustBuffer.ByValue,`id`: RustBuffer.ByValue,`until`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onMessagePinned`(
+                    FfiConverterString.lift(`chat`),
+                    FfiConverterString.lift(`id`),
+                    FfiConverterLong.lift(`until`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `onOlderDone`: UniffiCallbackInterfaceCoreListenerMethod18 {
+        override fun callback(`uniffiHandle`: Long,`chat`: RustBuffer.ByValue,`received`: Int,`more`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeCoreListener.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`onOlderDone`(
+                    FfiConverterString.lift(`chat`),
+                    FfiConverterUInt.lift(`received`),
+                    FfiConverterOptionalBoolean.lift(`more`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
 
     internal object uniffiFree: UniffiCallbackInterfaceFree {
         override fun callback(handle: Long) {
@@ -2204,6 +2581,11 @@ internal object uniffiCallbackInterfaceCoreListener {
         `onTyping`,
         `onSyncProgress`,
         `onPictureChanged`,
+        `onChatChanged`,
+        `onStarred`,
+        `onDeletedForMe`,
+        `onMessagePinned`,
+        `onOlderDone`,
         uniffiFree,
     )
 
@@ -2348,9 +2730,51 @@ public object FfiConverterTypeCoreListener: FfiConverter<CoreListener, Pointer> 
 public interface ZeusCoreInterface {
     
     /**
+     * A contact's About text, when they share it with us.
+     */
+    fun `about`(`id`: kotlin.String): kotlin.String?
+    
+    /**
+     * Deletes a chat and its media on every linked device.
+     */
+    fun `deleteChat`(`chat`: kotlin.String, `newest`: MessageRecord?)
+    
+    /**
+     * Deletes a message for everyone: ours, or anyone's as a group admin.
+     */
+    fun `deleteForEveryone`(`target`: MessageRecord)
+    
+    /**
+     * Deletes a message on this account's devices only.
+     */
+    fun `deleteForMe`(`target`: MessageRecord)
+    
+    /**
      * Fetches and decrypts an attachment into `destination`.
      */
     fun `downloadMedia`(`media`: kotlin.ByteArray, `destination`: kotlin.String)
+    
+    /**
+     * Replaces the text of one of our messages (or a media caption).
+     */
+    fun `editText`(`target`: MessageRecord, `text`: kotlin.String)
+    
+    /**
+     * Asks the phone for up to `count` messages older than `oldest`. They
+     * arrive later through `on_messages`, then `on_older_done`.
+     */
+    fun `fetchOlder`(`oldest`: MessageRecord, `count`: kotlin.UInt)
+    
+    /**
+     * Forwards a text or attachment to another chat. For an attachment,
+     * `media` is the opaque bytes the message was stored with.
+     */
+    fun `forward`(`message`: MessageRecord, `media`: kotlin.ByteArray?, `to`: kotlin.String): MessageRecord
+    
+    /**
+     * A group's name, description and members, from WhatsApp.
+     */
+    fun `groupInfo`(`chat`: kotlin.String): GroupInfo
     
     /**
      * Links with a phone number instead of a QR code (the only way when
@@ -2386,6 +2810,12 @@ public interface ZeusCoreInterface {
     fun `sendReaction`(`target`: MessageRecord, `emoji`: kotlin.String)
     
     /**
+     * Sends text with optional reply, mentions and link preview. `mentions`
+     * holds members' wire ids, and [`MENTION_ALL`] for `@all`.
+     */
+    fun `sendRichText`(`chat`: kotlin.String, `text`: kotlin.String, `replyTo`: MessageRecord?, `mentions`: List<kotlin.String>, `preview`: OutgoingPreview?): MessageRecord
+    
+    /**
      * Sends text, optionally as a reply. Returns the new message's record.
      */
     fun `sendText`(`chat`: kotlin.String, `text`: kotlin.String, `replyTo`: MessageRecord?): MessageRecord
@@ -2396,10 +2826,42 @@ public interface ZeusCoreInterface {
     fun `sendTyping`(`chat`: kotlin.String, `typing`: kotlin.Boolean)
     
     /**
+     * Archives or unarchives a chat. `newest` is the newest message the app
+     * holds, so the phone archives through the same point.
+     */
+    fun `setChatArchived`(`chat`: kotlin.String, `archived`: kotlin.Boolean, `newest`: MessageRecord?)
+    
+    /**
+     * Mutes a chat until `until` (Unix seconds), for always with -1, or
+     * unmutes it with 0.
+     */
+    fun `setChatMuted`(`chat`: kotlin.String, `until`: kotlin.Long)
+    
+    /**
+     * Pins or unpins a chat in the chat list.
+     */
+    fun `setChatPinned`(`chat`: kotlin.String, `pinned`: kotlin.Boolean)
+    
+    /**
+     * Marks a chat read or unread on every linked device.
+     */
+    fun `setChatRead`(`chat`: kotlin.String, `read`: kotlin.Boolean, `newest`: MessageRecord?)
+    
+    /**
+     * Pins a message to the top of its chat for everyone, or unpins it.
+     */
+    fun `setMessagePinned`(`target`: MessageRecord, `pinned`: kotlin.Boolean, `duration`: PinFor)
+    
+    /**
      * While the app is on screen the phone holds back its own notifications,
      * as it does for WhatsApp Web; call with `false` when the app leaves.
      */
     fun `setOnline`(`online`: kotlin.Boolean)
+    
+    /**
+     * Stars or unstars a message on every linked device.
+     */
+    fun `setStarred`(`target`: MessageRecord, `starred`: kotlin.Boolean)
     
     /**
      * Opens the device store and connects. Without a linked device the
@@ -2514,6 +2976,67 @@ open class ZeusCore: Disposable, AutoCloseable, ZeusCoreInterface
 
     
     /**
+     * A contact's About text, when they share it with us.
+     */
+    @Throws(CoreException::class)override fun `about`(`id`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_about(
+        it, FfiConverterString.lower(`id`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Deletes a chat and its media on every linked device.
+     */
+    @Throws(CoreException::class)override fun `deleteChat`(`chat`: kotlin.String, `newest`: MessageRecord?)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_delete_chat(
+        it, FfiConverterString.lower(`chat`),FfiConverterOptionalTypeMessageRecord.lower(`newest`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Deletes a message for everyone: ours, or anyone's as a group admin.
+     */
+    @Throws(CoreException::class)override fun `deleteForEveryone`(`target`: MessageRecord)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_delete_for_everyone(
+        it, FfiConverterTypeMessageRecord.lower(`target`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Deletes a message on this account's devices only.
+     */
+    @Throws(CoreException::class)override fun `deleteForMe`(`target`: MessageRecord)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_delete_for_me(
+        it, FfiConverterTypeMessageRecord.lower(`target`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * Fetches and decrypts an attachment into `destination`.
      */
     @Throws(CoreException::class)override fun `downloadMedia`(`media`: kotlin.ByteArray, `destination`: kotlin.String)
@@ -2525,6 +3048,70 @@ open class ZeusCore: Disposable, AutoCloseable, ZeusCoreInterface
 }
     }
     
+    
+
+    
+    /**
+     * Replaces the text of one of our messages (or a media caption).
+     */
+    @Throws(CoreException::class)override fun `editText`(`target`: MessageRecord, `text`: kotlin.String)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_edit_text(
+        it, FfiConverterTypeMessageRecord.lower(`target`),FfiConverterString.lower(`text`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Asks the phone for up to `count` messages older than `oldest`. They
+     * arrive later through `on_messages`, then `on_older_done`.
+     */
+    @Throws(CoreException::class)override fun `fetchOlder`(`oldest`: MessageRecord, `count`: kotlin.UInt)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_fetch_older(
+        it, FfiConverterTypeMessageRecord.lower(`oldest`),FfiConverterUInt.lower(`count`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Forwards a text or attachment to another chat. For an attachment,
+     * `media` is the opaque bytes the message was stored with.
+     */
+    @Throws(CoreException::class)override fun `forward`(`message`: MessageRecord, `media`: kotlin.ByteArray?, `to`: kotlin.String): MessageRecord {
+            return FfiConverterTypeMessageRecord.lift(
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_forward(
+        it, FfiConverterTypeMessageRecord.lower(`message`),FfiConverterOptionalByteArray.lower(`media`),FfiConverterString.lower(`to`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * A group's name, description and members, from WhatsApp.
+     */
+    @Throws(CoreException::class)override fun `groupInfo`(`chat`: kotlin.String): GroupInfo {
+            return FfiConverterTypeGroupInfo.lift(
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_group_info(
+        it, FfiConverterString.lower(`chat`),_status)
+}
+    }
+    )
+    }
     
 
     
@@ -2625,6 +3212,23 @@ open class ZeusCore: Disposable, AutoCloseable, ZeusCoreInterface
 
     
     /**
+     * Sends text with optional reply, mentions and link preview. `mentions`
+     * holds members' wire ids, and [`MENTION_ALL`] for `@all`.
+     */
+    @Throws(CoreException::class)override fun `sendRichText`(`chat`: kotlin.String, `text`: kotlin.String, `replyTo`: MessageRecord?, `mentions`: List<kotlin.String>, `preview`: OutgoingPreview?): MessageRecord {
+            return FfiConverterTypeMessageRecord.lift(
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_send_rich_text(
+        it, FfiConverterString.lower(`chat`),FfiConverterString.lower(`text`),FfiConverterOptionalTypeMessageRecord.lower(`replyTo`),FfiConverterSequenceString.lower(`mentions`),FfiConverterOptionalTypeOutgoingPreview.lower(`preview`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Sends text, optionally as a reply. Returns the new message's record.
      */
     @Throws(CoreException::class)override fun `sendText`(`chat`: kotlin.String, `text`: kotlin.String, `replyTo`: MessageRecord?): MessageRecord {
@@ -2655,6 +3259,83 @@ open class ZeusCore: Disposable, AutoCloseable, ZeusCoreInterface
 
     
     /**
+     * Archives or unarchives a chat. `newest` is the newest message the app
+     * holds, so the phone archives through the same point.
+     */
+    @Throws(CoreException::class)override fun `setChatArchived`(`chat`: kotlin.String, `archived`: kotlin.Boolean, `newest`: MessageRecord?)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_set_chat_archived(
+        it, FfiConverterString.lower(`chat`),FfiConverterBoolean.lower(`archived`),FfiConverterOptionalTypeMessageRecord.lower(`newest`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Mutes a chat until `until` (Unix seconds), for always with -1, or
+     * unmutes it with 0.
+     */
+    @Throws(CoreException::class)override fun `setChatMuted`(`chat`: kotlin.String, `until`: kotlin.Long)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_set_chat_muted(
+        it, FfiConverterString.lower(`chat`),FfiConverterLong.lower(`until`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Pins or unpins a chat in the chat list.
+     */
+    @Throws(CoreException::class)override fun `setChatPinned`(`chat`: kotlin.String, `pinned`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_set_chat_pinned(
+        it, FfiConverterString.lower(`chat`),FfiConverterBoolean.lower(`pinned`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Marks a chat read or unread on every linked device.
+     */
+    @Throws(CoreException::class)override fun `setChatRead`(`chat`: kotlin.String, `read`: kotlin.Boolean, `newest`: MessageRecord?)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_set_chat_read(
+        it, FfiConverterString.lower(`chat`),FfiConverterBoolean.lower(`read`),FfiConverterOptionalTypeMessageRecord.lower(`newest`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Pins a message to the top of its chat for everyone, or unpins it.
+     */
+    @Throws(CoreException::class)override fun `setMessagePinned`(`target`: MessageRecord, `pinned`: kotlin.Boolean, `duration`: PinFor)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_set_message_pinned(
+        it, FfiConverterTypeMessageRecord.lower(`target`),FfiConverterBoolean.lower(`pinned`),FfiConverterTypePinFor.lower(`duration`),_status)
+}
+    }
+    
+    
+
+    
+    /**
      * While the app is on screen the phone holds back its own notifications,
      * as it does for WhatsApp Web; call with `false` when the app leaves.
      */override fun `setOnline`(`online`: kotlin.Boolean)
@@ -2663,6 +3344,21 @@ open class ZeusCore: Disposable, AutoCloseable, ZeusCoreInterface
     uniffiRustCall() { _status ->
     UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_set_online(
         it, FfiConverterBoolean.lower(`online`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Stars or unstars a message on every linked device.
+     */
+    @Throws(CoreException::class)override fun `setStarred`(`target`: MessageRecord, `starred`: kotlin.Boolean)
+        = 
+    callWithPointer {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.INSTANCE.uniffi_zeus_core_fn_method_zeuscore_set_starred(
+        it, FfiConverterTypeMessageRecord.lower(`target`),FfiConverterBoolean.lower(`starred`),_status)
 }
     }
     
@@ -2824,6 +3520,151 @@ public object FfiConverterTypeContactName: FfiConverterRustBuffer<ContactName> {
 
 
 
+data class GroupInfo (
+    var `subject`: kotlin.String?, 
+    var `description`: kotlin.String?, 
+    /**
+     * Unix seconds, 0 when unknown.
+     */
+    var `created`: kotlin.Long, 
+    var `creator`: kotlin.String?, 
+    var `members`: List<GroupMember>, 
+    /**
+     * Only admins can send.
+     */
+    var `announcement`: kotlin.Boolean, 
+    /**
+     * Only admins can edit the group's info.
+     */
+    var `locked`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupInfo: FfiConverterRustBuffer<GroupInfo> {
+    override fun read(buf: ByteBuffer): GroupInfo {
+        return GroupInfo(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceTypeGroupMember.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupInfo) = (
+            FfiConverterOptionalString.allocationSize(value.`subject`) +
+            FfiConverterOptionalString.allocationSize(value.`description`) +
+            FfiConverterLong.allocationSize(value.`created`) +
+            FfiConverterOptionalString.allocationSize(value.`creator`) +
+            FfiConverterSequenceTypeGroupMember.allocationSize(value.`members`) +
+            FfiConverterBoolean.allocationSize(value.`announcement`) +
+            FfiConverterBoolean.allocationSize(value.`locked`)
+    )
+
+    override fun write(value: GroupInfo, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`subject`, buf)
+            FfiConverterOptionalString.write(value.`description`, buf)
+            FfiConverterLong.write(value.`created`, buf)
+            FfiConverterOptionalString.write(value.`creator`, buf)
+            FfiConverterSequenceTypeGroupMember.write(value.`members`, buf)
+            FfiConverterBoolean.write(value.`announcement`, buf)
+            FfiConverterBoolean.write(value.`locked`, buf)
+    }
+}
+
+
+
+/**
+ * One member of a group.
+ */
+data class GroupMember (
+    /**
+     * The member's id as this app files chats: the phone number when known.
+     */
+    var `id`: kotlin.String, 
+    /**
+     * The id WhatsApp lists the member under, used to mention them.
+     */
+    var `wireId`: kotlin.String, 
+    var `admin`: kotlin.Boolean, 
+    var `superAdmin`: kotlin.Boolean
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeGroupMember: FfiConverterRustBuffer<GroupMember> {
+    override fun read(buf: ByteBuffer): GroupMember {
+        return GroupMember(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: GroupMember) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterString.allocationSize(value.`wireId`) +
+            FfiConverterBoolean.allocationSize(value.`admin`) +
+            FfiConverterBoolean.allocationSize(value.`superAdmin`)
+    )
+
+    override fun write(value: GroupMember, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterString.write(value.`wireId`, buf)
+            FfiConverterBoolean.write(value.`admin`, buf)
+            FfiConverterBoolean.write(value.`superAdmin`, buf)
+    }
+}
+
+
+
+/**
+ * One `@` mention: the digits the text shows after `@`, and whose they are.
+ */
+data class Mention (
+    var `user`: kotlin.String, 
+    var `id`: kotlin.String
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeMention: FfiConverterRustBuffer<Mention> {
+    override fun read(buf: ByteBuffer): Mention {
+        return Mention(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: Mention) = (
+            FfiConverterString.allocationSize(value.`user`) +
+            FfiConverterString.allocationSize(value.`id`)
+    )
+
+    override fun write(value: Mention, buf: ByteBuffer) {
+            FfiConverterString.write(value.`user`, buf)
+            FfiConverterString.write(value.`id`, buf)
+    }
+}
+
+
+
 data class MessageRecord (
     var `id`: kotlin.String, 
     var `chat`: kotlin.String, 
@@ -2848,7 +3689,23 @@ data class MessageRecord (
     var `media`: kotlin.ByteArray?, 
     var `quotedId`: kotlin.String?, 
     var `status`: Delivery, 
-    var `edited`: kotlin.Boolean
+    var `edited`: kotlin.Boolean, 
+    /**
+     * People the text mentions with `@`.
+     */
+    var `mentions`: List<Mention>, 
+    /**
+     * The text notifies everyone in the group (`@all`).
+     */
+    var `mentionsAll`: kotlin.Boolean, 
+    /**
+     * The link a text's preview card shows; its picture is `thumbnail`.
+     */
+    var `linkUrl`: kotlin.String?, 
+    var `linkTitle`: kotlin.String?, 
+    var `linkDescription`: kotlin.String?, 
+    var `forwarded`: kotlin.Boolean, 
+    var `starred`: kotlin.Boolean
 ) {
     
     companion object
@@ -2878,6 +3735,13 @@ public object FfiConverterTypeMessageRecord: FfiConverterRustBuffer<MessageRecor
             FfiConverterOptionalString.read(buf),
             FfiConverterTypeDelivery.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeMention.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -2899,7 +3763,14 @@ public object FfiConverterTypeMessageRecord: FfiConverterRustBuffer<MessageRecor
             FfiConverterOptionalByteArray.allocationSize(value.`media`) +
             FfiConverterOptionalString.allocationSize(value.`quotedId`) +
             FfiConverterTypeDelivery.allocationSize(value.`status`) +
-            FfiConverterBoolean.allocationSize(value.`edited`)
+            FfiConverterBoolean.allocationSize(value.`edited`) +
+            FfiConverterSequenceTypeMention.allocationSize(value.`mentions`) +
+            FfiConverterBoolean.allocationSize(value.`mentionsAll`) +
+            FfiConverterOptionalString.allocationSize(value.`linkUrl`) +
+            FfiConverterOptionalString.allocationSize(value.`linkTitle`) +
+            FfiConverterOptionalString.allocationSize(value.`linkDescription`) +
+            FfiConverterBoolean.allocationSize(value.`forwarded`) +
+            FfiConverterBoolean.allocationSize(value.`starred`)
     )
 
     override fun write(value: MessageRecord, buf: ByteBuffer) {
@@ -2921,6 +3792,13 @@ public object FfiConverterTypeMessageRecord: FfiConverterRustBuffer<MessageRecor
             FfiConverterOptionalString.write(value.`quotedId`, buf)
             FfiConverterTypeDelivery.write(value.`status`, buf)
             FfiConverterBoolean.write(value.`edited`, buf)
+            FfiConverterSequenceTypeMention.write(value.`mentions`, buf)
+            FfiConverterBoolean.write(value.`mentionsAll`, buf)
+            FfiConverterOptionalString.write(value.`linkUrl`, buf)
+            FfiConverterOptionalString.write(value.`linkTitle`, buf)
+            FfiConverterOptionalString.write(value.`linkDescription`, buf)
+            FfiConverterBoolean.write(value.`forwarded`, buf)
+            FfiConverterBoolean.write(value.`starred`, buf)
     }
 }
 
@@ -2984,6 +3862,63 @@ public object FfiConverterTypeOutgoingFile: FfiConverterRustBuffer<OutgoingFile>
             FfiConverterUInt.write(value.`width`, buf)
             FfiConverterUInt.write(value.`height`, buf)
             FfiConverterUInt.write(value.`seconds`, buf)
+    }
+}
+
+
+
+/**
+ * A link preview to put under an outgoing text. The app reads the page.
+ */
+data class OutgoingPreview (
+    /**
+     * The link as it appears in the text.
+     */
+    var `url`: kotlin.String, 
+    var `title`: kotlin.String?, 
+    var `description`: kotlin.String?, 
+    /**
+     * A small JPEG.
+     */
+    var `thumbnail`: kotlin.ByteArray?, 
+    var `thumbnailWidth`: kotlin.UInt, 
+    var `thumbnailHeight`: kotlin.UInt
+) {
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeOutgoingPreview: FfiConverterRustBuffer<OutgoingPreview> {
+    override fun read(buf: ByteBuffer): OutgoingPreview {
+        return OutgoingPreview(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalByteArray.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: OutgoingPreview) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterOptionalString.allocationSize(value.`title`) +
+            FfiConverterOptionalString.allocationSize(value.`description`) +
+            FfiConverterOptionalByteArray.allocationSize(value.`thumbnail`) +
+            FfiConverterUInt.allocationSize(value.`thumbnailWidth`) +
+            FfiConverterUInt.allocationSize(value.`thumbnailHeight`)
+    )
+
+    override fun write(value: OutgoingPreview, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterOptionalString.write(value.`title`, buf)
+            FfiConverterOptionalString.write(value.`description`, buf)
+            FfiConverterOptionalByteArray.write(value.`thumbnail`, buf)
+            FfiConverterUInt.write(value.`thumbnailWidth`, buf)
+            FfiConverterUInt.write(value.`thumbnailHeight`, buf)
     }
 }
 
@@ -3056,6 +3991,171 @@ public object FfiConverterTypeQrMatrix: FfiConverterRustBuffer<QrMatrix> {
             FfiConverterByteArray.write(value.`modules`, buf)
     }
 }
+
+
+
+/**
+ * A change to a chat made on the phone or another linked device.
+ */
+sealed class ChatChange {
+    
+    data class Pinned(
+        val `pinned`: kotlin.Boolean) : ChatChange() {
+        companion object
+    }
+    
+    /**
+     * Unix seconds; 0 when unmuted, -1 for always.
+     */
+    data class Muted(
+        val `until`: kotlin.Long) : ChatChange() {
+        companion object
+    }
+    
+    data class Archived(
+        val `archived`: kotlin.Boolean) : ChatChange() {
+        companion object
+    }
+    
+    /**
+     * Read, or marked unread.
+     */
+    data class Read(
+        val `read`: kotlin.Boolean) : ChatChange() {
+        companion object
+    }
+    
+    /**
+     * Deleted, through `through` (Unix seconds).
+     */
+    data class Deleted(
+        val `through`: kotlin.Long) : ChatChange() {
+        companion object
+    }
+    
+    /**
+     * Emptied, through `through` (Unix seconds).
+     */
+    data class Cleared(
+        val `through`: kotlin.Long) : ChatChange() {
+        companion object
+    }
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChatChange : FfiConverterRustBuffer<ChatChange>{
+    override fun read(buf: ByteBuffer): ChatChange {
+        return when(buf.getInt()) {
+            1 -> ChatChange.Pinned(
+                FfiConverterBoolean.read(buf),
+                )
+            2 -> ChatChange.Muted(
+                FfiConverterLong.read(buf),
+                )
+            3 -> ChatChange.Archived(
+                FfiConverterBoolean.read(buf),
+                )
+            4 -> ChatChange.Read(
+                FfiConverterBoolean.read(buf),
+                )
+            5 -> ChatChange.Deleted(
+                FfiConverterLong.read(buf),
+                )
+            6 -> ChatChange.Cleared(
+                FfiConverterLong.read(buf),
+                )
+            else -> throw RuntimeException("invalid enum value, something is very wrong!!")
+        }
+    }
+
+    override fun allocationSize(value: ChatChange) = when(value) {
+        is ChatChange.Pinned -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`pinned`)
+            )
+        }
+        is ChatChange.Muted -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterLong.allocationSize(value.`until`)
+            )
+        }
+        is ChatChange.Archived -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`archived`)
+            )
+        }
+        is ChatChange.Read -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterBoolean.allocationSize(value.`read`)
+            )
+        }
+        is ChatChange.Deleted -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterLong.allocationSize(value.`through`)
+            )
+        }
+        is ChatChange.Cleared -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterLong.allocationSize(value.`through`)
+            )
+        }
+    }
+
+    override fun write(value: ChatChange, buf: ByteBuffer) {
+        when(value) {
+            is ChatChange.Pinned -> {
+                buf.putInt(1)
+                FfiConverterBoolean.write(value.`pinned`, buf)
+                Unit
+            }
+            is ChatChange.Muted -> {
+                buf.putInt(2)
+                FfiConverterLong.write(value.`until`, buf)
+                Unit
+            }
+            is ChatChange.Archived -> {
+                buf.putInt(3)
+                FfiConverterBoolean.write(value.`archived`, buf)
+                Unit
+            }
+            is ChatChange.Read -> {
+                buf.putInt(4)
+                FfiConverterBoolean.write(value.`read`, buf)
+                Unit
+            }
+            is ChatChange.Deleted -> {
+                buf.putInt(5)
+                FfiConverterLong.write(value.`through`, buf)
+                Unit
+            }
+            is ChatChange.Cleared -> {
+                buf.putInt(6)
+                FfiConverterLong.write(value.`through`, buf)
+                Unit
+            }
+        }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
+    }
+}
+
+
 
 
 
@@ -3397,6 +4497,72 @@ public object FfiConverterTypeOutgoingMedia: FfiConverterRustBuffer<OutgoingMedi
 
 
 
+/**
+ * How long a pinned message stays pinned.
+ */
+
+enum class PinFor {
+    
+    DAY,
+    WEEK,
+    MONTH;
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePinFor: FfiConverterRustBuffer<PinFor> {
+    override fun read(buf: ByteBuffer) = try {
+        PinFor.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: PinFor) = 4UL
+
+    override fun write(value: PinFor, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalBoolean: FfiConverterRustBuffer<kotlin.Boolean?> {
+    override fun read(buf: ByteBuffer): kotlin.Boolean? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterBoolean.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Boolean?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterBoolean.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Boolean?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterBoolean.write(value, buf)
+        }
+    }
+}
+
+
+
 
 /**
  * @suppress
@@ -3487,6 +4653,38 @@ public object FfiConverterOptionalTypeMessageRecord: FfiConverterRustBuffer<Mess
         } else {
             buf.put(1)
             FfiConverterTypeMessageRecord.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeOutgoingPreview: FfiConverterRustBuffer<OutgoingPreview?> {
+    override fun read(buf: ByteBuffer): OutgoingPreview? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeOutgoingPreview.read(buf)
+    }
+
+    override fun allocationSize(value: OutgoingPreview?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeOutgoingPreview.allocationSize(value)
+        }
+    }
+
+    override fun write(value: OutgoingPreview?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeOutgoingPreview.write(value, buf)
         }
     }
 }
@@ -3603,6 +4801,62 @@ public object FfiConverterSequenceTypeContactName: FfiConverterRustBuffer<List<C
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeContactName.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeGroupMember: FfiConverterRustBuffer<List<GroupMember>> {
+    override fun read(buf: ByteBuffer): List<GroupMember> {
+        val len = buf.getInt()
+        return List<GroupMember>(len) {
+            FfiConverterTypeGroupMember.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<GroupMember>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeGroupMember.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<GroupMember>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeGroupMember.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeMention: FfiConverterRustBuffer<List<Mention>> {
+    override fun read(buf: ByteBuffer): List<Mention> {
+        val len = buf.getInt()
+        return List<Mention>(len) {
+            FfiConverterTypeMention.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<Mention>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeMention.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<Mention>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeMention.write(it, buf)
         }
     }
 }

@@ -34,6 +34,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.automirrored.rounded.Forward
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -71,6 +73,7 @@ import app.zeus.android.ui.common.StatusTick
 import app.zeus.android.ui.common.clockTime
 import app.zeus.android.ui.common.duration
 import app.zeus.android.ui.common.pressable
+import app.zeus.android.ui.theme.Motion
 import app.zeus.android.ui.theme.Radius
 import app.zeus.android.ui.theme.Zeus
 import app.zeus.core.MessageKind
@@ -86,6 +89,12 @@ data class RunPlace(val first: Boolean, val last: Boolean)
 
 /** How wide a bubble may grow: about three quarters of the chat, 300 dp on a phone. */
 val LocalBubbleMax = androidx.compose.runtime.staticCompositionLocalOf { 300.dp }
+
+/** Names of people by id, so a mention shows "@Asha" and not her number. */
+val LocalNames = androidx.compose.runtime.compositionLocalOf<Map<String, String>> { emptyMap() }
+
+/** The message to light up briefly, after a search or a tap on a pin. */
+val LocalHighlight = androidx.compose.runtime.compositionLocalOf<String?> { null }
 
 @Composable
 fun Bubble(
@@ -118,6 +127,11 @@ fun Bubble(
     val threshold = with(LocalDensity.current) { 64.dp.toPx() }
     val sticker = kind == MessageKind.STICKER
     val bare = sticker
+    val lit by androidx.compose.animation.core.animateFloatAsState(
+        if (LocalHighlight.current == message.id) 1f else 0f,
+        Motion.panel(),
+        label = "highlight",
+    )
     Box(
         Modifier
             .fillMaxWidth()
@@ -164,6 +178,7 @@ fun Bubble(
                 Modifier
                     .widthIn(max = LocalBubbleMax.current)
                     .then(if (bare) Modifier else Modifier.clip(shape).background(if (out) colors.bubbleOut else colors.bubbleIn))
+                    .then(if (lit > 0f) Modifier.background(colors.accent.copy(alpha = 0.25f * lit)) else Modifier)
                     .combinedClickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -183,8 +198,21 @@ fun Bubble(
                         modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 7.dp),
                     )
                 }
+                if (message.forwarded && !bare) {
+                    Row(
+                        Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Forward, null, tint = colors.dim, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Forwarded", color = colors.dim, fontSize = 12.sp, fontStyle = FontStyle.Italic)
+                    }
+                }
                 if (quoted != null || message.quotedId != null) {
                     QuotedBlock(quoted, quotedName, out)
+                }
+                if (message.linkUrl != null && (message.linkTitle != null || message.thumbnail != null)) {
+                    LinkCard(message, out)
                 }
                 Content(message, kind, out, engine, onOpenImage)
             }
@@ -412,9 +440,13 @@ private fun MediaBadge(icon: androidx.compose.ui.graphics.vector.ImageVector, bu
 @Composable
 private fun TextBody(text: String, message: MessageEntity, dim: Boolean = false) {
     val colors = Zeus.colors
+    val names = LocalNames.current
+    val mentions = remember(message.mentions, names) {
+        message.mentionList().associate { (user, id) -> user to (names[id] ?: app.zeus.android.data.formatId(id)) }
+    }
     Box(Modifier.padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 6.dp)) {
         Text(
-            buildLinkified(text, colors.link) + androidx.compose.ui.text.AnnotatedString(footerSpacer(message)),
+            buildLinkified(text, colors.link, mentions, colors.accent) + androidx.compose.ui.text.AnnotatedString(footerSpacer(message)),
             color = if (dim) colors.dim else colors.text,
             fontSize = 16.sp,
             lineHeight = 21.sp,
@@ -435,6 +467,7 @@ private fun Footer(message: MessageEntity, onMedia: Boolean, modifier: Modifier 
     val colors = Zeus.colors
     val tint = if (onMedia) Color.White.copy(alpha = 0.9f) else colors.dim
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (message.starred) Icon(Icons.Rounded.Star, "Starred", tint = tint, modifier = Modifier.size(12.dp))
         if (message.edited) Text("edited", fontSize = 11.sp, color = tint)
         Text(clockTime(message.timestamp), fontSize = 11.sp, color = tint)
         if (message.fromMe) StatusTick(message.status, tint)
@@ -530,6 +563,57 @@ private fun Reactions(reactions: List<ReactionEntity>, modifier: Modifier) {
         if (reactions.size > 1) {
             Spacer(Modifier.width(3.dp))
             Text(reactions.size.toString(), fontSize = 12.sp, color = colors.secondary)
+        }
+    }
+}
+
+/** The page a link points to, as the sender's phone saw it. */
+@Composable
+private fun LinkCard(message: MessageEntity, out: Boolean) {
+    val colors = Zeus.colors
+    val context = LocalContext.current
+    val thumb = remember(message.id, message.thumbnail) {
+        message.thumbnail?.let { runCatching { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+    }
+    Row(
+        Modifier
+            .padding(start = 4.dp, end = 4.dp, top = 4.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Radius.bubble - 4.dp))
+            .background(if (out) Color.Black.copy(alpha = 0.10f) else colors.surface)
+            .pressable {
+                val url = message.linkUrl ?: return@pressable
+                val target = if (url.startsWith("http")) url else "https://$url"
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(target))
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (thumb != null) {
+            androidx.compose.foundation.Image(
+                thumb.asImageBitmap(),
+                null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.size(64.dp),
+            )
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 8.dp)) {
+            message.linkTitle?.let {
+                Text(it, color = colors.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            message.linkDescription?.let {
+                Text(it, color = colors.secondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Text(
+                message.linkUrl.orEmpty().substringAfter("://").substringBefore('/'),
+                color = colors.dim,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
         }
     }
 }

@@ -1,6 +1,7 @@
 package app.zeus.android.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Embedded
@@ -14,6 +15,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 /** Delivery ranks, in the order the engine's `Delivery` enum lists them. */
@@ -43,6 +46,10 @@ data class ChatEntity(
     val previewStatus: Int = 0,
     val previewSender: String? = null,
     val draft: String? = null,
+    /** Marked unread by hand: the dot with no count, as on the phone. */
+    @ColumnInfo(defaultValue = "0") val markedUnread: Boolean = false,
+    /** A group's description, from its info. */
+    val description: String? = null,
 )
 
 @Entity(
@@ -73,6 +80,34 @@ data class MessageEntity(
     val localPath: String? = null,
     /** Arrived live while the chat was not being read: a receipt is owed. */
     val unreadLive: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val starred: Boolean = false,
+    /** Pinned in the chat until (Unix seconds), 0 when not pinned. */
+    @ColumnInfo(defaultValue = "0") val pinnedUntil: Long = 0,
+    /** `user=id` lines, one per `@` mention. */
+    val mentions: String? = null,
+    @ColumnInfo(defaultValue = "0") val mentionsAll: Boolean = false,
+    val linkUrl: String? = null,
+    val linkTitle: String? = null,
+    val linkDescription: String? = null,
+    @ColumnInfo(defaultValue = "0") val forwarded: Boolean = false,
+) {
+    /** The mentions as (digits in the text, whose id). */
+    fun mentionList(): List<Pair<String, String>> =
+        mentions.orEmpty().lineSequence().mapNotNull { line ->
+            val user = line.substringBefore('=', "")
+            val id = line.substringAfter('=', "")
+            if (user.isEmpty() || id.isEmpty()) null else user to id
+        }.toList()
+}
+
+/** A group member, from the group's info. */
+@Entity(tableName = "members", primaryKeys = ["chat", "id"])
+data class MemberEntity(
+    val chat: String,
+    val id: String,
+    /** The id WhatsApp lists them under, used to mention them. */
+    val wireId: String,
+    val admin: Boolean,
 )
 
 @Entity(tableName = "contacts")
@@ -84,6 +119,11 @@ data class ReactionEntity(
     val target: String,
     val sender: String,
     val emoji: String,
+)
+
+data class MemberRow(
+    @Embedded val member: MemberEntity,
+    val name: String?,
 )
 
 data class ChatRow(
@@ -132,8 +172,57 @@ interface ChatDao {
     @Upsert
     suspend fun upsert(chats: List<ChatEntity>)
 
-    @Query("UPDATE chats SET unread = 0 WHERE id = :id")
+    @Query("UPDATE chats SET unread = 0, markedUnread = 0 WHERE id = :id")
     suspend fun clearUnread(id: String)
+
+    @Query("UPDATE chats SET pinned = :pinned WHERE id = :id")
+    suspend fun setPinned(id: String, pinned: Boolean)
+
+    @Query("UPDATE chats SET mutedUntil = :until WHERE id = :id")
+    suspend fun setMuted(id: String, until: Long)
+
+    @Query("UPDATE chats SET archived = :archived WHERE id = :id")
+    suspend fun setArchived(id: String, archived: Boolean)
+
+    @Query("UPDATE chats SET markedUnread = :marked WHERE id = :id")
+    suspend fun setMarkedUnread(id: String, marked: Boolean)
+
+    @Query("UPDATE chats SET description = :description, name = COALESCE(:subject, name) WHERE id = :id")
+    suspend fun setGroupInfo(id: String, subject: String?, description: String?)
+
+    @Query("DELETE FROM chats WHERE id = :id")
+    suspend fun delete(id: String)
+
+    @Query(
+        """
+        UPDATE chats SET preview = NULL, previewKind = 0, previewFromMe = 0, previewStatus = 0,
+            previewSender = NULL, unread = 0, markedUnread = 0
+        WHERE id = :id
+        """,
+    )
+    suspend fun clearPreview(id: String)
+
+    @Query(
+        """
+        SELECT members.*, contacts.name AS name FROM members
+        LEFT JOIN contacts ON contacts.id = members.id
+        WHERE members.chat = :chat
+        ORDER BY members.admin DESC, contacts.name IS NULL, contacts.name COLLATE NOCASE
+        """,
+    )
+    fun members(chat: String): Flow<List<MemberRow>>
+
+    @Query("DELETE FROM members WHERE chat = :chat")
+    suspend fun clearMembers(chat: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMembers(members: List<MemberEntity>)
+
+    @Transaction
+    suspend fun replaceMembers(chat: String, members: List<MemberEntity>) {
+        clearMembers(chat)
+        insertMembers(members)
+    }
 
     @Query("UPDATE chats SET draft = :draft WHERE id = :id")
     suspend fun setDraft(id: String, draft: String?)
@@ -212,11 +301,66 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE chat = :chat AND kind IN (1, 2, 3) AND localPath IS NOT NULL ORDER BY timestamp DESC")
     fun mediaWithFiles(chat: String): Flow<List<MessageEntity>>
+
+    /** Photos, videos and GIFs in a chat, newest first, for its info page. */
+    @Query("SELECT * FROM messages WHERE chat = :chat AND kind IN (1, 2, 3) ORDER BY timestamp DESC LIMIT 90")
+    fun media(chat: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT COUNT(*) FROM messages WHERE chat = :chat AND kind IN (1, 2, 3)")
+    fun mediaCount(chat: String): Flow<Int>
+
+    @Query("UPDATE messages SET starred = :starred WHERE chat = :chat AND id = :id")
+    suspend fun setStarred(chat: String, id: String, starred: Boolean)
+
+    @Query("UPDATE messages SET pinnedUntil = :until WHERE chat = :chat AND id = :id")
+    suspend fun setPinnedUntil(chat: String, id: String, until: Long)
+
+    @Query("SELECT * FROM messages WHERE chat = :chat AND pinnedUntil > 0 ORDER BY pinnedUntil DESC")
+    fun pinned(chat: String): Flow<List<MessageEntity>>
+
+    @Query("SELECT * FROM messages WHERE starred = 1 ORDER BY timestamp DESC")
+    fun starred(): Flow<List<MessageEntity>>
+
+    @Query("DELETE FROM messages WHERE chat = :chat AND timestamp <= :through")
+    suspend fun deleteThrough(chat: String, through: Long)
+
+    @Query("DELETE FROM reactions WHERE chat = :chat")
+    suspend fun deleteReactions(chat: String)
+
+    @Query("DELETE FROM reactions WHERE chat = :chat AND target = :target")
+    suspend fun removeReactionsOf(chat: String, target: String)
+
+    @Query("SELECT * FROM messages WHERE chat = :chat AND id NOT LIKE 'local-%' ORDER BY timestamp ASC, rowid ASC LIMIT 1")
+    suspend fun oldest(chat: String): MessageEntity?
+
+    @Query("SELECT * FROM messages WHERE chat = :chat AND id NOT LIKE 'local-%' ORDER BY timestamp DESC, rowid DESC LIMIT 1")
+    suspend fun newest(chat: String): MessageEntity?
+
+    @Query("SELECT COUNT(*) FROM messages WHERE chat = :chat")
+    suspend fun countIn(chat: String): Int
+
+    /** Text that holds `query`, newest first. `query` has `%` and `_` escaped with `\`. */
+    @Query(
+        """
+        SELECT * FROM messages WHERE chat = :chat AND text LIKE '%' || :query || '%' ESCAPE '\'
+        ORDER BY timestamp DESC, rowid DESC LIMIT 300
+        """,
+    )
+    suspend fun search(chat: String, query: String): List<MessageEntity>
+
+    /** How many messages are newer than this one: its place in the chat from the bottom. */
+    @Query(
+        """
+        SELECT COUNT(*) FROM messages WHERE chat = :chat
+        AND (timestamp > :timestamp OR (timestamp = :timestamp AND rowid > (SELECT rowid FROM messages WHERE chat = :chat AND id = :id)))
+        """,
+    )
+    suspend fun newerThan(chat: String, timestamp: Long, id: String): Int
 }
 
 @Database(
-    entities = [ChatEntity::class, MessageEntity::class, ContactEntity::class, ReactionEntity::class],
-    version = 1,
+    entities = [ChatEntity::class, MessageEntity::class, ContactEntity::class, ReactionEntity::class, MemberEntity::class],
+    version = 2,
     exportSchema = true,
 )
 abstract class ZeusDatabase : RoomDatabase() {
@@ -226,7 +370,28 @@ abstract class ZeusDatabase : RoomDatabase() {
     companion object {
         fun open(context: Context): ZeusDatabase =
             Room.databaseBuilder(context, ZeusDatabase::class.java, "zeus.db")
+                .addMigrations(MIGRATION_1_2)
                 .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
+    }
+}
+
+/** Batch 2: stars, pins, mentions, link previews, forwards, members. Keeps every message. */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE chats ADD COLUMN markedUnread INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE chats ADD COLUMN description TEXT")
+        db.execSQL("ALTER TABLE messages ADD COLUMN starred INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE messages ADD COLUMN pinnedUntil INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE messages ADD COLUMN mentions TEXT")
+        db.execSQL("ALTER TABLE messages ADD COLUMN mentionsAll INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE messages ADD COLUMN linkUrl TEXT")
+        db.execSQL("ALTER TABLE messages ADD COLUMN linkTitle TEXT")
+        db.execSQL("ALTER TABLE messages ADD COLUMN linkDescription TEXT")
+        db.execSQL("ALTER TABLE messages ADD COLUMN forwarded INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `members` (`chat` TEXT NOT NULL, `id` TEXT NOT NULL, " +
+                "`wireId` TEXT NOT NULL, `admin` INTEGER NOT NULL, PRIMARY KEY(`chat`, `id`))",
+        )
     }
 }

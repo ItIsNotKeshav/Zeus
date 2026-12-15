@@ -3,17 +3,17 @@
 Where the Android app stands, what is left, and what the next person needs to
 know. Update it with every batch.
 
-Last updated: 2026-12-13, batch 1.
+Last updated: 2026-12-15, batch 2.
 
 ## Build status
 
 | | |
 |---|---|
-| Branch | `claude/project-thread-x61dip` (not on `main` yet) |
+| Branch | Batch 0 and 1: `claude/project-thread-x61dip`. Batch 2: `claude/project-thread-gvrhzi`, based on it. Neither is on `main`. |
 | CI | `.github/workflows/zeus-android.yml`, runs on pushes that touch `android/**` |
 | Output | APK in the run's `zeus-android` artifact (arm64-v8a and x86_64) |
 | Signing | Debug key until `ZEUS_ANDROID_KEYSTORE_B64`, `ZEUS_ANDROID_KEYSTORE_PASSWORD`, `ZEUS_ANDROID_KEY_ALIAS` and `ZEUS_ANDROID_KEY_PASSWORD` are set as repo secrets. With the debug key every build must replace the last one. |
-| Last green build | run 48739088027 (first APK, 2026-12-11). Batch 1 build: see the latest run on the branch. |
+| Last green build | run 48739088027 (first APK, 2026-12-11). Batch 1 and 2 builds: see the latest run on each branch. |
 | Tried on a phone | Batch 0 by Keshav, 2026-12-13: links, syncs, chats load, send and receive work; profile pictures did not load (fixed in batch 1). |
 
 Nothing is tested locally: the cloud container cannot reach Google's Maven or
@@ -63,16 +63,23 @@ Batch 1 (2026-12-13)
 - [x] Tablet and foldable layout: list beside chat, portrait and landscape, eased chat switching
 - [x] Wider bubbles on big screens
 
-## Left, in planned batches
+Batch 2 (2026-12-15), not yet tried on a phone
+- [x] Message menu: Reply, Copy, Edit (own texts, 15 minutes), Forward (up to 5 chats), Star, Pin for 24 hours / 7 days / 30 days, Info, Delete for me / for everyone
+- [x] Chat actions on long press: Pin (3 at most), Mute 8 hours / 1 week / always, Archive, Mark read / unread, Delete; the unread dot
+- [x] Search inside a chat, with older and newer match and a jump that loads as far back as needed
+- [x] Pinned message banner under the header; tap to jump, cycles when several
+- [x] Link previews sent from this phone (Settings > Chats switch), YouTube thumbnails, Instagram pages; incoming link cards
+- [x] Contact and group info screen: about or description, members with admins, photos and videos, mute, pin, archive, delete
+- [x] Older history from the phone: asked once on reaching the start, or by tapping the row at the top
+- [x] Mentions in groups: `@` lists members and Everyone, sent as real mentions; incoming mentions show names
+- [x] Forwarded label, star in the bubble footer, sync of pins, mutes, archives, stars, read state and deletes from the phone
 
-Batch 2: messages and chats
-- [ ] Message menu: Edit, Delete for me / for everyone, Forward, Copy, Star, Pin, Info
-- [ ] Chat actions on long press: Pin, Mute, Archive, Mark unread, Delete
-- [ ] Search inside a chat
-- [ ] Link previews, YouTube and Instagram pictures
-- [ ] Contact and group info screen (members, media, about)
-- [ ] Older history from the phone when scrolling past the start
-- [ ] Mentions (`@name`, `@all`) in groups
+Batch 2 notes
+- Engine: `core/src/actions.rs` holds every new call. On-demand history (sync type 6) never touches chat rows, so unread counts stay right.
+- Database v2 with an explicit migration (`MIGRATION_1_2`); a new `members` table.
+- Link previews are fetched on this phone only for the first link, 5 s timeout, public hosts only, as WhatsApp itself does.
+
+## Left, in planned batches
 
 Batch 3: looks and privacy
 - [ ] The other desktop themes (nine, light and dark) and accents
@@ -97,6 +104,6 @@ Later
 ## Known gaps and notes
 
 - A release build is signed with the debug key until the keystore secrets exist.
-- Group names come from history sync only; desktop's metadata queries are not ported yet.
+- Group names come from history sync; members and descriptions load when a group chat or its info page opens.
 - Read receipts go out when a chat is open and Zeus is in front, as on desktop.
 - Recommend a spare number for testing: it links as a new device like WhatsApp Web.

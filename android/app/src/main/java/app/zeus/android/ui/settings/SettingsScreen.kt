@@ -71,6 +71,7 @@ fun SettingsScreen(app: ZeusApp) {
     val theme by app.settings.theme.collectAsStateWithLifecycle()
     val stay by app.settings.stayConnectedFlow.collectAsStateWithLifecycle()
     val verbose by app.settings.verboseLogs.collectAsStateWithLifecycle()
+    val previews by app.settings.linkPreviews.collectAsStateWithLifecycle()
     var exporting by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -104,6 +105,15 @@ fun SettingsScreen(app: ZeusApp) {
                         onSelect = { app.settings.setTheme(ThemeMode.entries[it]) },
                     )
                 }
+            }
+            Spacer(Modifier.height(20.dp))
+            Label("Chats")
+            Card {
+                SwitchRow(
+                    title = "Send link previews",
+                    detail = "When a message has a link, Zeus reads the page to add its title and picture, as WhatsApp does.",
+                    on = previews,
+                ) { app.settings.setLinkPreviews(it) }
             }
             Spacer(Modifier.height(20.dp))
             Label("Connection")

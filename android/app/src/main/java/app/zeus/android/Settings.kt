@@ -22,6 +22,10 @@ class Settings(context: Context) {
     /** Detailed logging: more lines in both logs, still without message text. */
     val verboseLogs: StateFlow<Boolean> = _verbose
 
+    private val _previews = MutableStateFlow(prefs.getBoolean("link_previews", true))
+    /** Read a link's page to send a preview card with it. */
+    val linkPreviews: StateFlow<Boolean> = _previews
+
     val stayConnected: Boolean get() = _stay.value
     val linkedBefore: Boolean get() = prefs.getBoolean("linked", false)
 
@@ -33,6 +37,11 @@ class Settings(context: Context) {
     fun setStayConnected(on: Boolean) {
         prefs.edit().putBoolean("stay_connected", on).apply()
         _stay.value = on
+    }
+
+    fun setLinkPreviews(on: Boolean) {
+        prefs.edit().putBoolean("link_previews", on).apply()
+        _previews.value = on
     }
 
     fun setVerboseLogs(on: Boolean) {
