@@ -2048,6 +2048,30 @@ fn media_replies_sample(app: &mut App) {
     app.open_chat = Some(id.into());
 }
 
+/// Replaces the first chat with emoji sent alone: one, two and four of them.
+fn lone_emoji_sample(app: &mut App) {
+    let id = SAMPLES[0].id;
+    let now = crate::util::now();
+    let rows = [
+        (false, "We have liftoff"),
+        (false, "🤣"),
+        (true, "🚀"),
+        (true, "🎉❤️"),
+        (false, "👏👏👏👏"),
+    ];
+    app.conversations.entry(id.into()).or_default().messages = rows
+        .into_iter()
+        .enumerate()
+        .map(|(index, (from_me, words))| {
+            let row = format!("lone-emoji-{index}");
+            let at = now - 600 + index as i64 * 100;
+            message(id, &row, from_me, at, Content::text(words))
+        })
+        .collect();
+    app.open_chat = Some(id.into());
+    app.scroll_to_bottom = true;
+}
+
 /// Replaces the first chat with replies that carry something other than
 /// text, each quoting a document: photos and a clip of every shape, or,
 /// `files`, what goes on a card or stands alone.
@@ -2508,6 +2532,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "video" => video_sample(app, None),
             // A video alone, and a photo and a video replying to a message.
             "media-replies" => media_replies_sample(app),
+            "lone-emoji" => lone_emoji_sample(app),
+            "edit-message" => app.demo_popup = Some("edit-message"),
             "reply-photos" => reply_shapes_sample(app, false),
             "reply-files" => reply_shapes_sample(app, true),
             "video-playing" => video_sample(app, Some("demo-video")),
@@ -7335,6 +7361,10 @@ mod tests {
             "emoji-complete",
             "spelling",
             "reply",
+            "lone-emoji",
+            "lone-emoji,messages",
+            "edit-message",
+            "edit-message,group-info",
             "reply-photos",
             "reply-photos,messages-light",
             "reply-files",
