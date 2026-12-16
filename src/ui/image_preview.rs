@@ -19,11 +19,32 @@ use super::conversation::{album_tile_id, bubble_id, thumbnail_uri, video_flight_
 
 /// Height of the header across the top.
 const HEADER: f32 = 56.0;
+/// Under this width the header's tools stand in a row of their own, this
+/// tall, under the title.
+const ONE_ROW: f32 = 700.0;
+const TOOLS_ROW: f32 = 48.0;
+/// Room between the window's edges and the header's first and last button.
+const EDGE: f32 = 14.0;
+/// Height of the header's round button and of its capsules.
+const CAPSULE: f32 = 36.0;
+const CAPSULE_PAD: f32 = 4.0;
+/// A button inside a capsule, its icon, and the gap to the next.
+const TOOL_ICON: f32 = 18.0;
+const TOOL: f32 = TOOL_ICON + theme::ICON_BUTTON_PAD;
+const TOOL_GAP: f32 = 2.0;
+/// Width of the zoom level, which holds "400%".
+const LEVEL: f32 = 52.0;
+/// The least the title is centred in the window with; under it, it takes what
+/// the controls leave.
+const TITLE_ROOM: f32 = 220.0;
 /// Height of the album strip along the bottom.
-const STRIP: f32 = 78.0;
-const THUMB: f32 = 56.0;
-const STRIP_GAP: f32 = 6.0;
-const STRIP_PAD: f32 = 4.0;
+const STRIP: f32 = 68.0;
+/// A picture of the strip, and the one on screen, wider and set apart from
+/// its neighbours.
+const THUMB: Vec2 = vec2(32.0, 44.0);
+const CURRENT: Vec2 = vec2(52.0, 44.0);
+const STRIP_GAP: f32 = 3.0;
+const CURRENT_GAP: f32 = 8.0;
 
 /// How long a picture takes to fly between its bubble and the viewer.
 const FLIGHT_SECONDS: f32 = 0.4;
@@ -423,17 +444,14 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             let (_, backdrop) = ui.allocate_exact_size(window.size(), Sense::click());
             let (header_rect, stage, strip_rect) = panes(window, strip);
 
-            // Inset from the window's edges, so the title does not touch the
-            // left one and the close button keeps clear of the right.
-            let inset = header_rect.shrink2(vec2(14.0, 0.0));
-            let mut head = ui.new_child(UiBuilder::new().max_rect(inset));
+            let mut head = ui.new_child(UiBuilder::new().max_rect(header_rect));
             head.set_clip_rect(header_rect);
             head.set_opacity(chrome);
             header(
                 app,
                 &mut head,
                 &preview,
-                item,
+                &album,
                 chat.as_str(),
                 clip,
                 &mut actions,
@@ -514,7 +532,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 /// Header, stage and album strip across the window, top to bottom. Without an
 /// album the strip is empty and the stage runs to the bottom edge.
 fn panes(window: Rect, strip: bool) -> (Rect, Rect, Rect) {
-    let header = Rect::from_min_max(window.min, pos2(window.max.x, window.min.y + HEADER));
+    let height = if window.width() < ONE_ROW {
+        HEADER + TOOLS_ROW
+    } else {
+        HEADER
+    };
+    let header = Rect::from_min_size(window.min, vec2(window.width(), height));
     let strip_rect = if strip {
         Rect::from_min_max(pos2(window.min.x, window.max.y - STRIP), window.max)
     } else {
@@ -527,17 +550,315 @@ fn panes(window: Rect, strip: bool) -> (Rect, Rect, Rect) {
     (header, stage, strip_rect)
 }
 
-/// Title, the actions that reach the message, and the zoom controls.
+/// Where the title stands between the controls at the left, which end at
+/// `left`, and those at the right, which begin at `right`: in the middle of
+/// the window while it has room there, else in the middle of what is free.
+fn title_span(window: egui::Rangef, left: f32, right: f32) -> egui::Rangef {
+    let left = left + theme::SPACE_L;
+    let right = (right - theme::SPACE_L).max(left + 1.0);
+    let middle = window.center();
+    let half = (middle - left).min(right - middle);
+    if 2.0 * half >= TITLE_ROOM {
+        egui::Rangef::new(middle - half, middle + half)
+    } else {
+        egui::Rangef::new(left, right)
+    }
+}
+
+/// One button of the header's capsules. A `busy` one shows that it is at
+/// work instead.
+struct Tool {
+    icon: Icon,
+    hint: String,
+    busy: bool,
+    actions: Vec<Action>,
+}
+
+/// How wide a capsule of `count` tools is.
+fn capsule_width(count: usize) -> f32 {
+    count as f32 * TOOL + count.saturating_sub(1) as f32 * TOOL_GAP + 2.0 * CAPSULE_PAD
+}
+
+/// The fill of the header's round buttons and capsules: a shade off the
+/// viewer's own field, whatever the theme.
+fn capsule_fill(palette: &theme::Palette) -> egui::Color32 {
+    theme::blend(palette.overlay, palette.text, 0.07)
+}
+
+/// Draws a capsule in `rect` and gives the row inside it.
+fn capsule(ui: &mut egui::Ui, palette: &theme::Palette, rect: Rect) -> egui::Ui {
+    ui.painter()
+        .rect_filled(rect, CAPSULE / 2.0, capsule_fill(palette));
+    let mut row = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(CAPSULE_PAD, 0.0)))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    row.spacing_mut().item_spacing.x = TOOL_GAP;
+    row
+}
+
+/// A capsule of `tools` in `rect`.
+fn tool_capsule(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    rect: Rect,
+    tools: Vec<Tool>,
+    actions: &mut Vec<Action>,
+) {
+    let mut row = capsule(ui, palette, rect);
+    for tool in tools {
+        if tool.busy {
+            let (rect, _) = row.allocate_exact_size(Vec2::splat(TOOL), Sense::hover());
+            theme::paint_spinner(&row, rect, TOOL_ICON, palette.secondary);
+        } else if theme::icon_button(
+            &mut row,
+            tool.icon,
+            TOOL_ICON,
+            palette.secondary,
+            palette.text,
+            &tool.hint,
+        )
+        .clicked()
+        {
+            actions.extend(tool.actions);
+        }
+    }
+}
+
+/// Zoom out, how far the picture is zoomed, and zoom in.
+fn zoom_capsule(
+    ui: &mut egui::Ui,
+    palette: &theme::Palette,
+    locale: crate::i18n::Locale,
+    rect: Rect,
+    preview: &PreviewState,
+    actions: &mut Vec<Action>,
+) {
+    let gettext = |text| crate::i18n::gettext(locale, text);
+    let mut row = capsule(ui, palette, rect);
+    let step = |row: &mut egui::Ui, icon, hint: &str| {
+        theme::icon_button(row, icon, TOOL_ICON, palette.secondary, palette.text, hint).clicked()
+    };
+    if step(&mut row, Icon::Minus, &gettext("Zoom out")) {
+        actions.push(Action::ZoomImageOut);
+    }
+    // One control shows the scale and switches between fitting the window and
+    // the original size.
+    let (label, hint, action) = if preview.is_fit() {
+        (
+            gettext("Fit").into_owned(),
+            gettext("Show at original size"),
+            Action::ImageActualSize,
+        )
+    } else {
+        (
+            format!("{:.0}%", preview.zoom() * 100.0),
+            gettext("Fit to the window (0)"),
+            Action::FitImage,
+        )
+    };
+    let (level, response) = row.allocate_exact_size(vec2(LEVEL, TOOL), Sense::click());
+    theme::reveal_focus(&response);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, row.is_enabled(), &label)
+    });
+    let color = if response.hovered() || response.has_focus() {
+        palette.text
+    } else {
+        palette.secondary
+    };
+    row.painter().text(
+        level.center(),
+        egui::Align2::CENTER_CENTER,
+        &label,
+        theme::medium(13.0),
+        color,
+    );
+    if response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hint)
+        .clicked()
+    {
+        actions.push(action);
+    }
+    if step(&mut row, Icon::Plus, &gettext("Zoom in")) {
+        actions.push(Action::ZoomImageIn);
+    }
+}
+
+/// What the message on screen can do, when the viewer knows which one it is.
+/// Each leaves the viewer, which draws over the picker and the dialogs.
+fn message_tools(app: &App, item: &MediaItem, chat: &str, message: &str) -> Vec<Tool> {
+    let gettext = |text| crate::i18n::gettext(app.locale, text);
+    let tool = |icon, hint: std::borrow::Cow<'static, str>, action| Tool {
+        icon,
+        hint: hint.into_owned(),
+        busy: false,
+        actions: vec![Action::CloseImagePreview, action],
+    };
+    // A file already on the computer is handed to the save dialog, the way
+    // the message menu does, instead of being fetched again.
+    let save = match &item.path {
+        Some(path) => {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("attachment")
+                .to_owned();
+            tool(
+                Icon::Download,
+                gettext("Save as…"),
+                Action::SaveAttachmentAs {
+                    path: path.clone(),
+                    name,
+                },
+            )
+        }
+        None => tool(
+            Icon::Download,
+            gettext("Download"),
+            Action::Download {
+                // Asked for in the viewer.
+                manual: true,
+                card: None,
+                chat: chat.to_owned(),
+                message: message.to_owned(),
+            },
+        ),
+    };
+    vec![
+        tool(
+            Icon::Reply,
+            gettext("Reply"),
+            Action::Reply(message.to_owned()),
+        ),
+        tool(
+            Icon::Smile,
+            gettext("React"),
+            Action::OpenReactionPicker {
+                chat: chat.to_owned(),
+                message: message.to_owned(),
+                beside_menu: false,
+            },
+        ),
+        tool(
+            Icon::Forward,
+            gettext("Forward"),
+            Action::ShowDialog(Dialog::Forward {
+                chat: chat.to_owned(),
+                messages: vec![message.to_owned()],
+            }),
+        ),
+        save,
+        // `ScrollTo` also pages older archive history toward the message when
+        // it is not in the transcript yet, the usual case after stepping back
+        // through the album.
+        tool(
+            Icon::MessageCircle,
+            gettext("Show in the chat"),
+            Action::ScrollTo(message.to_owned()),
+        ),
+    ]
+}
+
+/// What can be done with the file on screen. A clip is played, never decoded
+/// as an image, so it cannot be copied, as in `keys`.
+fn file_tools(app: &App, preview: &PreviewState, chat: &str, clip: bool) -> Vec<Tool> {
+    let gettext = |text| crate::i18n::gettext(app.locale, text);
+    let mut tools = Vec::new();
+    // A motion photo's clip, when the photo on screen has one.
+    let message = preview.message();
+    let motion = app
+        .conversations
+        .get(chat)
+        .and_then(|conversation| conversation.message(message))
+        .and_then(|row| match &row.content {
+            crate::model::Content::Image { motion, .. } => motion.as_ref(),
+            _ => None,
+        });
+    if let Some(motion) = motion {
+        tools.push(motion_tool(app, preview, motion, chat, message));
+    }
+    if let Some(path) = preview.path() {
+        if !clip {
+            tools.push(Tool {
+                icon: Icon::Copy,
+                hint: format!(
+                    "{} ({})",
+                    gettext("Copy image"),
+                    super::keys::label("Ctrl+C"),
+                ),
+                busy: false,
+                actions: vec![Action::CopyImage(path.to_owned())],
+            });
+        }
+        tools.push(Tool {
+            icon: Icon::ExternalLink,
+            hint: gettext("Open in another app").into_owned(),
+            busy: false,
+            actions: vec![Action::OpenFile(path.to_owned())],
+        });
+    }
+    tools
+}
+
+/// Plays a motion photo's clip over the photo, or goes back to the photo
+/// while it plays. A clip not downloaded yet is fetched first, and a failed
+/// download says why; a click tries again.
+fn motion_tool(
+    app: &App,
+    preview: &PreviewState,
+    motion: &crate::model::Motion,
+    chat: &str,
+    message: &str,
+) -> Tool {
+    let gettext = |text| crate::i18n::gettext(app.locale, text).into_owned();
+    let playing = preview.motion().is_some();
+    let (icon, hint) = match &motion.state {
+        crate::model::MediaState::Failed(error) if !playing => (Icon::CircleAlert, error.clone()),
+        _ if playing => (Icon::Image, gettext("Show the photo")),
+        _ => (Icon::Play, gettext("Play motion photo")),
+    };
+    let action = match (playing, &motion.path) {
+        (true, _) => Action::ViewImage {
+            message: message.to_owned(),
+            card: None,
+        },
+        (false, Some(path)) => Action::ExpandVideo {
+            message: message.to_owned(),
+            path: path.clone(),
+        },
+        (false, None) => Action::DownloadMotion {
+            chat: chat.to_owned(),
+            message: message.to_owned(),
+        },
+    };
+    Tool {
+        icon,
+        hint,
+        busy: matches!(motion.state, crate::model::MediaState::Downloading),
+        actions: vec![action],
+    }
+}
+
+/// The header, laid out as Photos on the Mac lays out its own: the way back
+/// and the zoom at the left, the title over when the picture was sent and its
+/// place in the album, and at the right what its message can do, then what
+/// its file can. In a narrow window the tools take a row of their own.
 fn header(
-    app: &mut App,
+    app: &App,
     ui: &mut egui::Ui,
     preview: &PreviewState,
-    item: Option<&MediaItem>,
+    album: &[MediaItem],
     chat: &str,
     clip: bool,
     actions: &mut Vec<Action>,
 ) {
     let palette = app.palette;
+    let area = ui.max_rect();
+    let position = preview.position(album);
+    let item = position.and_then(|index| album.get(index));
     // The chat's name is the useful title once the viewer browses an album;
     // the file name is all there is for a picture opened on its own.
     let title = app
@@ -553,347 +874,101 @@ fn header(
                     str::to_owned,
                 )
         });
-    let message = preview.message().to_owned();
-    let byline = item.map(|item| byline(app, chat, &message, item.timestamp));
-    // The file already on the computer, when the item has one: the header
-    // offers Save as for it, as the message menu does, instead of fetching it
-    // again and leaving the viewer.
-    let saved = item.and_then(|item| item.path.clone());
-    let has_message = item.is_some();
-    // A motion photo's clip, when the photo on screen has one.
-    let motion = app
-        .conversations
-        .get(chat)
-        .and_then(|conversation| conversation.message(&message))
-        .and_then(|row| match &row.content {
-            crate::model::Content::Image {
-                motion: Some(motion),
-                ..
-            } => Some(motion.clone()),
-            _ => None,
-        });
-    // The row fills the header and centers its controls vertically alongside
-    // the window caption buttons. Right-to-left places actions at the right;
-    // the title takes the remaining width on the left.
-    ui.allocate_ui_with_layout(
-        ui.available_size(),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(
-                    ui,
-                    Icon::X,
-                    18.0,
-                    palette.secondary,
-                    palette.text,
-                    crate::i18n::gettext(app.locale, "Close preview (Esc)").as_ref(),
-                )
-                .clicked()
-                {
-                    actions.push(Action::CloseImagePreview);
-                }
-                if let Some(path) = preview.path() {
-                    if theme::icon_button(
-                        ui,
-                        Icon::ExternalLink,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        crate::i18n::gettext(app.locale, "Open in another app").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::OpenFile(path.to_owned()));
-                    }
-                    let copy_hint = format!(
-                        "{} ({})",
-                        crate::i18n::gettext(app.locale, "Copy image"),
-                        super::keys::label("Ctrl+C"),
-                    );
-                    // A clip is played, never decoded as an image, so copying it
-                    // could only fail: the action is left out here, and the
-                    // shortcut is gated on the same rule in `keys`.
-                    if !clip
-                        && theme::icon_button(
-                            ui,
-                            Icon::Copy,
-                            18.0,
-                            palette.secondary,
-                            palette.text,
-                            &copy_hint,
-                        )
-                        .clicked()
-                    {
-                        actions.push(Action::CopyImage(path.to_owned()));
-                    }
-                }
-                if let Some(motion) = &motion {
-                    motion_button(app, ui, preview, motion, chat, &message, actions);
-                }
-                // Zoom is for a picture: a clip fills the stage at its own shape,
-                // so the controls are left out while one is on screen.
-                if !clip {
-                    group_rule(ui, &palette);
-                    // Right to left: zoom in, the current scale, zoom out.
-                    if theme::icon_button(
-                        ui,
-                        Icon::Plus,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        crate::i18n::gettext(app.locale, "Zoom in").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::ZoomImageIn);
-                    }
-                    // One control shows the scale and switches between fitting the
-                    // window and the original size.
-                    let (label, hint, action) = if preview.is_fit() {
-                        (
-                            crate::i18n::gettext(app.locale, "Fit").into_owned(),
-                            crate::i18n::gettext(app.locale, "Show at original size"),
-                            Action::ImageActualSize,
-                        )
-                    } else {
-                        (
-                            format!("{:.0}%", preview.zoom() * 100.0),
-                            crate::i18n::gettext(app.locale, "Fit to the window (0)"),
-                            Action::FitImage,
-                        )
-                    };
-                    if theme::soft_button(ui, &palette, None, &label, false)
-                        .on_hover_text(hint)
-                        .clicked()
-                    {
-                        actions.push(action);
-                    }
-                    if theme::icon_button(
-                        ui,
-                        Icon::Minus,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        crate::i18n::gettext(app.locale, "Zoom out").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::ZoomImageOut);
-                    }
-                }
-                // What the message itself can do, when the viewer knows which one
-                // it is. A picture opened on its own has nothing to act on.
-                if has_message {
-                    group_rule(ui, &palette);
-                    if theme::icon_button(
-                        ui,
-                        Icon::Reply,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        crate::i18n::gettext(app.locale, "Reply").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::CloseImagePreview);
-                        actions.push(Action::Reply(message.clone()));
-                    }
-                    if theme::icon_button(
-                        ui,
-                        Icon::Smile,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        crate::i18n::gettext(app.locale, "React").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        // The viewer draws after the picker, so it has to go first:
-                        // otherwise the picker opens behind it and cannot be used.
-                        actions.push(Action::CloseImagePreview);
-                        actions.push(Action::OpenReactionPicker {
-                            chat: chat.to_owned(),
-                            message: message.clone(),
-                            beside_menu: false,
-                        });
-                    }
-                    if theme::icon_button(
-                        ui,
-                        Icon::Forward,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        crate::i18n::gettext(app.locale, "Forward").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        actions.push(Action::CloseImagePreview);
-                        actions.push(Action::ShowDialog(Dialog::Forward {
-                            chat: chat.to_owned(),
-                            messages: vec![message.clone()],
-                        }));
-                    }
-                    match saved {
-                        // Already on the computer: hand it to the save dialog, the
-                        // way the message menu does.
-                        Some(path) => {
-                            let name = path
-                                .file_name()
-                                .and_then(|name| name.to_str())
-                                .unwrap_or("attachment")
-                                .to_owned();
-                            if theme::icon_button(
-                                ui,
-                                Icon::Download,
-                                18.0,
-                                palette.secondary,
-                                palette.text,
-                                crate::i18n::gettext(app.locale, "Save as…").as_ref(),
-                            )
-                            .clicked()
-                            {
-                                actions.push(Action::CloseImagePreview);
-                                actions.push(Action::SaveAttachmentAs { path, name });
-                            }
-                        }
-                        // Not here yet: fetch it, and return to the chat with it.
-                        None => {
-                            if theme::icon_button(
-                                ui,
-                                Icon::Download,
-                                18.0,
-                                palette.secondary,
-                                palette.text,
-                                crate::i18n::gettext(app.locale, "Download").as_ref(),
-                            )
-                            .clicked()
-                            {
-                                actions.push(Action::CloseImagePreview);
-                                actions.push(Action::Download {
-                                    // Asked for in the viewer.
-                                    manual: true,
-                                    card: None,
-                                    chat: chat.to_owned(),
-                                    message: message.clone(),
-                                });
-                            }
-                        }
-                    }
-                    if theme::icon_button(
-                        ui,
-                        Icon::MessageCircle,
-                        18.0,
-                        palette.secondary,
-                        palette.text,
-                        crate::i18n::gettext(app.locale, "Show in the chat").as_ref(),
-                    )
-                    .clicked()
-                    {
-                        // Closing leaves the chat where it was, so the message the
-                        // viewer was showing is brought into view. `ScrollTo` also
-                        // pages older archive history toward it when it is not in
-                        // the transcript yet, which is the usual case after
-                        // stepping back through the album.
-                        actions.push(Action::CloseImagePreview);
-                        actions.push(Action::ScrollTo(message.clone()));
-                    }
-                    ui.add_space(crate::theme::SPACE_L);
-                }
-                // Last, so it takes what the actions left, scrolling if it needs
-                // more rather than drawn under them.
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    let line = |size| ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(size)));
-                    let height = line(theme::TEXT_BODY)
-                        + byline.as_ref().map_or(0.0, |_| line(theme::TEXT_CAPTION));
-                    ui.allocate_ui_with_layout(
-                        vec2(ui.available_width(), height),
-                        Layout::top_down(Align::Min),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            crate::ui::widgets::scrolling_text(
-                                ui,
-                                &title,
-                                theme::semibold(theme::TEXT_BODY),
-                                palette.text,
-                                palette.overlay,
-                            );
-                            if let Some(byline) = &byline {
-                                theme::text(
-                                    ui,
-                                    byline,
-                                    theme::regular(theme::TEXT_CAPTION),
-                                    palette.secondary,
-                                );
-                            }
-                        },
-                    );
-                });
-            });
-        },
-    );
-}
-
-/// The hairline between two groups of the header's buttons: what the message
-/// can do, the zoom, and the file with Close.
-fn group_rule(ui: &mut egui::Ui, palette: &theme::Palette) {
-    let (rect, _) = ui.allocate_exact_size(vec2(theme::SPACE_M, theme::SPACE_XL), Sense::hover());
-    ui.painter().vline(
-        rect.center().x,
-        rect.y_range(),
-        egui::Stroke::new(theme::OUTLINE_STROKE, palette.outline),
-    );
-}
-
-/// Plays a motion photo's clip over the photo, or goes back to the photo
-/// while it plays. A clip not downloaded yet is fetched first, and a failed
-/// download says why; a click tries again.
-fn motion_button(
-    app: &App,
-    ui: &mut egui::Ui,
-    preview: &PreviewState,
-    motion: &crate::model::Motion,
-    chat: &str,
-    message: &str,
-    actions: &mut Vec<Action>,
-) {
-    let palette = app.palette;
-    if matches!(motion.state, crate::model::MediaState::Downloading) {
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-        theme::paint_spinner(ui, rect, 18.0, palette.secondary);
-        return;
-    }
-    let playing = preview.motion().is_some();
-    let (icon, hint) = match &motion.state {
-        crate::model::MediaState::Failed(error) if !playing => (
-            Icon::CircleAlert,
-            std::borrow::Cow::Borrowed(error.as_str()),
-        ),
-        _ if playing => (
-            Icon::Image,
-            crate::i18n::gettext(app.locale, "Show the photo"),
-        ),
-        _ => (
-            Icon::Play,
-            crate::i18n::gettext(app.locale, "Play motion photo"),
-        ),
-    };
-    if !theme::icon_button(ui, icon, 18.0, palette.secondary, palette.text, &hint).clicked() {
-        return;
-    }
-    actions.push(match (playing, &motion.path) {
-        (true, _) => Action::ViewImage {
-            message: message.to_owned(),
-            card: None,
-        },
-        (false, Some(path)) => Action::ExpandVideo {
-            message: message.to_owned(),
-            path: path.clone(),
-        },
-        (false, None) => Action::DownloadMotion {
-            chat: chat.to_owned(),
-            message: message.to_owned(),
-        },
+    let message = preview.message();
+    let byline = item.map(|item| {
+        let mut line = byline(app, chat, message, item.timestamp);
+        if let Some(index) = position.filter(|_| album.len() > 1) {
+            let place = crate::i18n::gettext(app.locale, "{current} of {count}")
+                .replace("{current}", &(index + 1).to_string())
+                .replace("{count}", &album.len().to_string());
+            line = format!("{line} · {place}");
+        }
+        line
     });
+
+    let row = Rect::from_min_size(area.min, vec2(area.width(), HEADER));
+    let two_rows = area.height() > HEADER;
+    let place = |left: f32, width: f32, y: f32| {
+        Rect::from_min_size(pos2(left, y - CAPSULE / 2.0), vec2(width, CAPSULE))
+    };
+    // The window's own buttons stand in this corner on macOS and GNOME.
+    let inset = EDGE.max(theme::traffic_light_inset(ui.ctx()));
+    let back = place(row.left() + inset, CAPSULE, row.center().y);
+    let mut corner = ui.new_child(UiBuilder::new().max_rect(back));
+    if theme::circle_button(
+        &mut corner,
+        Icon::ChevronLeft,
+        CAPSULE,
+        capsule_fill(&palette),
+        palette.surface_hover,
+        palette.text,
+        crate::i18n::gettext(app.locale, "Close preview (Esc)").as_ref(),
+    )
+    .clicked()
+    {
+        actions.push(Action::CloseImagePreview);
+    }
+    let mut left = back.right();
+    let mut right = row.right() - EDGE;
+
+    // Zoom is for a picture: a clip fills the stage at its own shape.
+    if !clip {
+        let width = 2.0 * (TOOL + TOOL_GAP) + LEVEL + 2.0 * CAPSULE_PAD;
+        let zoom = if two_rows {
+            right -= width;
+            place(right, width, row.center().y)
+        } else {
+            left += theme::SPACE_S + width;
+            place(left - width, width, row.center().y)
+        };
+        zoom_capsule(ui, &palette, app.locale, zoom, preview, actions);
+    }
+
+    let mut groups = vec![file_tools(app, preview, chat, clip)];
+    if let Some(item) = item {
+        groups.insert(0, message_tools(app, item, chat, message));
+    }
+    groups.retain(|tools| !tools.is_empty());
+    let width = groups
+        .iter()
+        .map(|tools| capsule_width(tools.len()))
+        .sum::<f32>()
+        + groups.len().saturating_sub(1) as f32 * theme::SPACE_S;
+    let (mut x, y) = if two_rows {
+        (
+            area.center().x - width / 2.0,
+            row.bottom() + (area.bottom() - row.bottom()) / 2.0,
+        )
+    } else {
+        right -= width;
+        (right, row.center().y)
+    };
+    for tools in groups {
+        let width = capsule_width(tools.len());
+        tool_capsule(ui, &palette, place(x, width, y), tools, actions);
+        x += width + theme::SPACE_S;
+    }
+
+    let line = |size| ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(size)));
+    let height =
+        line(theme::TEXT_BODY) + byline.as_ref().map_or(0.0, |_| line(theme::TEXT_CAPTION));
+    let span = title_span(area.x_range(), left, right);
+    let middle = egui::Rangef::new(row.center().y - height / 2.0, row.center().y + height / 2.0);
+    let mut words = ui.new_child(
+        UiBuilder::new()
+            .max_rect(Rect::from_x_y_ranges(span, middle))
+            .layout(Layout::top_down(Align::Center)),
+    );
+    words.spacing_mut().item_spacing.y = 0.0;
+    let lines = [
+        Some((&title, theme::semibold(theme::TEXT_BODY), palette.text)),
+        byline
+            .as_ref()
+            .map(|line| (line, theme::regular(theme::TEXT_CAPTION), palette.secondary)),
+    ];
+    for (text, font, color) in lines.into_iter().flatten() {
+        crate::ui::widgets::scrolling_text(&mut words, text, font, color, palette.overlay);
+    }
 }
 
 /// The textures the viewer holds for the photo on screen: the one fitted to
@@ -1545,7 +1620,13 @@ fn video(
     Some(media)
 }
 
-/// The album along the bottom: a thumbnail per item, the current one ringed.
+/// How wide the strip's row of `count` pictures is, one of them on screen.
+fn strip_width(count: usize) -> f32 {
+    count.saturating_sub(1) as f32 * (THUMB.x + STRIP_GAP) + CURRENT.x + 2.0 * CURRENT_GAP
+}
+
+/// The album along the bottom, as Photos lines its own up: narrow pictures
+/// side by side on the viewer's field, the current one wider, apart and ringed.
 #[allow(clippy::too_many_arguments)]
 fn strip_bar(
     app: &App,
@@ -1558,13 +1639,11 @@ fn strip_bar(
 ) {
     let palette = app.palette;
     let is_current = |item: &MediaItem| (item.id.as_str(), item.card) == current;
-    ui.painter().rect_filled(rect, 0.0, palette.shadow);
-    let inner = rect.shrink2(vec2(STRIP_PAD, STRIP_PAD));
+    let inner = rect.shrink2(vec2(EDGE, (STRIP - THUMB.y) / 2.0));
     // Only the room the row cannot fill becomes padding. Adding half the width
     // on each side whatever the row needs made the content wider than the
-    // strip, so the bar showed even for three items.
-    let row = album.len() as f32 * THUMB + album.len().saturating_sub(1) as f32 * STRIP_GAP;
-    let pad = ((inner.width() - row) * 0.5).max(0.0);
+    // strip, so it scrolled even for three items.
+    let pad = ((inner.width() - strip_width(album.len())) * 0.5).max(0.0);
     // The strip is centred on the current item once, when the viewer moves to
     // another one. Asking for it every frame fights the wheel and the bar: egui
     // pulls the strip back to the current thumbnail as soon as the user scrolls
@@ -1581,30 +1660,31 @@ fn strip_bar(
         ui.ctx().data_mut(|data| data.insert_temp(centred, key));
     }
     let mut child = ui.new_child(UiBuilder::new().max_rect(inner));
-    // The app style floats scrollbars over content. This strip needs the bar
-    // under the thumbs, with a handle that is not the same colour as its rail.
-    {
-        let scroll = &mut child.spacing_mut().scroll;
-        scroll.floating = false;
-        scroll.bar_width = 6.0;
-        scroll.bar_inner_margin = 3.0;
-        scroll.bar_outer_margin = 2.0;
-        scroll.foreground_color = true;
-    }
+    // A plain wheel runs along the strip, which has no other way to go.
+    child.style_mut().always_scroll_the_only_direction = true;
     egui::ScrollArea::horizontal()
         .id_salt("viewer-strip")
         .auto_shrink([false, false])
         .show(&mut child, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.set_min_height(THUMB);
+                ui.set_min_height(THUMB.y);
                 ui.add_space(pad);
                 for (index, item) in album.iter().enumerate() {
                     if index > 0 {
                         ui.add_space(STRIP_GAP);
                     }
-                    let (thumb_rect, response) =
-                        ui.allocate_exact_size(Vec2::splat(THUMB), Sense::click());
+                    let size = if is_current(item) {
+                        CURRENT + vec2(2.0 * CURRENT_GAP, 0.0)
+                    } else {
+                        THUMB
+                    };
+                    let (cell, response) = ui.allocate_exact_size(size, Sense::click());
+                    let thumb_rect = if is_current(item) {
+                        cell.shrink2(vec2(CURRENT_GAP, 0.0))
+                    } else {
+                        cell
+                    };
                     if moved && is_current(item) {
                         // Keep the picture being looked at in the middle of the
                         // strip as the album is stepped through.
@@ -1655,11 +1735,11 @@ fn strip_bar(
 /// Where a strip tile's picture comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tile {
-    /// The thumbnail the archive stored with the message: already the 56 px the
-    /// strip wants.
+    /// The thumbnail the archive stored with the message: already as small as
+    /// the strip wants.
     Stored,
     /// The message's kind icon. A tile is never drawn from the file itself: a
-    /// 56 px square is not worth decoding a whole photo on the interface
+    /// tile this small is not worth decoding a whole photo on the interface
     /// thread, nor holding its full-size texture for a strip that scrolls.
     Icon,
 }
@@ -1725,27 +1805,32 @@ fn thumb(
                 Some(card) => format!("{}#{card}", item.id),
                 None => item.id.clone(),
             };
-            egui::Image::new(thumbnail_uri(ui.ctx(), chat, &key, bytes))
-                .fit_to_exact_size(rect.size())
-                .corner_radius(theme::RADIUS_SMALL)
-                .paint_at(ui, rect);
+            let image = egui::Image::new(thumbnail_uri(ui.ctx(), chat, &key, bytes));
+            if let Ok(egui::load::TexturePoll::Ready { texture }) =
+                image.load_for_size(ui.ctx(), rect.size())
+            {
+                image
+                    .uv(super::bubbles::cover_uv(texture.size, rect.size()))
+                    .corner_radius(theme::RADIUS_SMALL)
+                    .paint_at(ui, rect);
+            }
         }
         _ => {
             theme::paint_icon(
                 ui,
                 if item.video { Icon::Video } else { Icon::Image },
                 rect,
-                22.0,
+                TOOL_ICON,
                 palette.secondary,
             );
         }
     }
-    if item.video {
+    if item.video && item.thumbnail.is_some() {
         let disc = Rect::from_center_size(rect.center(), Vec2::splat(18.0));
         ui.painter()
-            .circle_filled(disc.center(), 9.0, palette.shadow);
+            .circle_filled(disc.center(), 9.0, egui::Color32::from_black_alpha(120));
         // Over the thumbnail, so it stays light in either theme.
-        theme::paint_icon(ui, Icon::Play, disc, 12.0, palette.text);
+        theme::paint_icon(ui, Icon::Play, disc, 12.0, egui::Color32::WHITE);
     }
     if current {
         ui.painter().rect_stroke(
@@ -2215,6 +2300,27 @@ mod tests {
         let (_, stage, strip) = panes(window, false);
         assert!(strip.height() < f32::EPSILON);
         assert_eq!(stage.max.y, window.max.y);
+        // A narrow window gives the tools a row of their own.
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 600.0));
+        let (header, stage, _) = panes(narrow, true);
+        assert_eq!(header.height(), HEADER + TOOLS_ROW);
+        assert_eq!(stage.min.y, header.max.y);
+    }
+
+    /// The title stands in the middle of the window while the controls leave
+    /// it room there, and keeps clear of them always. A narrow window's tools,
+    /// all of them, fit across their own row.
+    #[test]
+    fn the_title_keeps_clear_of_the_controls() {
+        let wide = title_span(egui::Rangef::new(0.0, 1400.0), 180.0, 1110.0);
+        assert_eq!(wide.center(), 700.0);
+        assert!(wide.max < 1110.0 && wide.min > 180.0);
+        let tight = title_span(egui::Rangef::new(0.0, 720.0), 180.0, 430.0);
+        assert!(tight.min > 180.0 && tight.max < 430.0);
+        assert!(tight.span() > 200.0, "what is free is the title's");
+        assert!(title_span(egui::Rangef::new(0.0, 100.0), 60.0, 50.0).span() > 0.0);
+        let tools = capsule_width(5) + theme::SPACE_S + capsule_width(3);
+        assert!(tools <= 360.0 - 2.0 * EDGE, "{tools}");
     }
 
     #[test]
@@ -2227,18 +2333,17 @@ mod tests {
     }
 
     /// The row of thumbnails never asks for more room than it has, so the strip
-    /// keeps its bar for an album that overflows and not for one that fits.
+    /// scrolls for an album that overflows and not for one that fits.
     #[test]
     fn the_strip_pads_only_the_room_the_row_does_not_use() {
-        let inner = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 70.0));
-        let row = |count: usize| count as f32 * THUMB + count.saturating_sub(1) as f32 * STRIP_GAP;
-        let pad = |count: usize| ((inner.width() - row(count)) * 0.5).max(0.0);
+        let inner = 600.0;
+        let pad = |count: usize| ((inner - strip_width(count)) * 0.5).max(0.0);
         // Three thumbnails fit, so the padding centres them and the content is
         // exactly the width of the strip.
-        assert_eq!(row(3) + 2.0 * pad(3), inner.width());
-        // More than the strip holds: no padding at all, and the bar appears
-        // because the row is wider than the strip.
+        assert_eq!(strip_width(3) + 2.0 * pad(3), inner);
+        // More than the strip holds: no padding at all, and the strip scrolls
+        // because the row is wider than it.
         assert_eq!(pad(40), 0.0);
-        assert!(row(40) > inner.width());
+        assert!(strip_width(40) > inner);
     }
 }

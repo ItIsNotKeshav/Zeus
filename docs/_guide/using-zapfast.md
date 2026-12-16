@@ -469,9 +469,11 @@ viewer** in a photo's or a video's menu does the same. The chat's photos,
 videos and interactive-card images run along the bottom: click one, press the
 Left and Right arrow keys, or hover over the picture and click the previous and
 next arrows at its sides to move between them. The header says when the photo
-was sent, and by whom in a group, and it replies, reacts, forwards, saves or
-downloads, and shows the message in the chat. A click on the
-empty space around the picture, or Escape, closes the viewer. It also closes
+was sent, by whom in a group, and its place among the others; its buttons
+zoom, reply, react, forward, save or download, show the message in the chat,
+copy the picture, and open it in another app. The arrow at the top left, a
+click on the empty space around the picture, or Escape closes the viewer. It
+also closes
 when its chat is removed, becomes locked outside the unlocked folder, or when
 you close the locked folder. **Save as…** in a downloaded attachment's
 right-click menu keeps a copy wherever you choose.

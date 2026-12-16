@@ -4219,11 +4219,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // The same PDF in the chat, its card showing its first page.
             "pdf-card" => pdf_sample(app, false, false, false),
             // Shows the native image preview over the demo chat.
-            "preview" => {
+            "preview" | "preview-album" => {
                 // Three photos with a text between the second and the third,
-                // the viewer open on the second over the chat's album.
+                // the viewer open on the second over the chat's album; with
+                // `preview-album`, as many more as a strip needs to scroll.
                 let chat = app.open_chat.clone().expect("demo chat");
-                let photos = [stock::ENGINE, stock::LAUNCH, stock::SPACEWALK];
+                let mut photos = vec![stock::ENGINE, stock::LAUNCH, stock::SPACEWALK];
+                if part == "preview-album" {
+                    photos = photos.into_iter().cycle().take(48).collect();
+                }
                 let now = crate::util::now();
                 let mut rows = photos
                     .iter()
@@ -4237,7 +4241,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         );
                         attachment.path =
                             Some(stock::save_photo(&app.dirs.media_cache_dir(), *photo));
-                        message(
+                        let mut row = message(
                             &chat,
                             &format!("preview-{index}"),
                             false,
@@ -4247,7 +4251,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                                 caption: None,
                                 media: attachment,
                             },
-                        )
+                        );
+                        row.thumbnail = Some(photo.bytes.to_vec());
+                        row
                     })
                     .collect::<Vec<_>>();
                 rows.insert(
@@ -7407,6 +7413,7 @@ mod tests {
             "voice,voice-menu",
             "recording",
             "preview",
+            "preview-album,light",
             "pdf",
             "pdf-search",
             "pdf-select",
