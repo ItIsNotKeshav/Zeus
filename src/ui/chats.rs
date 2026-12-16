@@ -251,7 +251,7 @@ fn header_inset_id() -> egui::Id {
 /// How far the list under the header was scrolled off its top when it was
 /// last drawn: the plain header draws a hairline over a scrolled list, and
 /// the frosted one its frost.
-fn list_offset_id() -> egui::Id {
+fn under_header_offset_id() -> egui::Id {
     egui::Id::new("chat-list-scrolled")
 }
 
@@ -262,14 +262,14 @@ fn list_top_id() -> egui::Id {
 }
 
 fn list_offset(ctx: &egui::Context) -> f32 {
-    ctx.data(|data| data.get_temp::<f32>(list_offset_id()))
+    ctx.data(|data| data.get_temp::<f32>(under_header_offset_id()))
         .unwrap_or(0.0)
 }
 
 /// Notes that the list under the header is `offset` points down.
 fn note_scrolled(ctx: &egui::Context, offset: f32) {
     if offset > 0.5 {
-        ctx.data_mut(|data| data.insert_temp(list_offset_id(), offset));
+        ctx.data_mut(|data| data.insert_temp(under_header_offset_id(), offset));
     }
 }
 
@@ -398,7 +398,7 @@ fn show_rows_under(
 /// whether it is scrolled.
 fn body(app: &mut App, ui: &mut egui::Ui) {
     ui.ctx().data_mut(|data| {
-        data.insert_temp(list_offset_id(), 0.0_f32);
+        data.insert_temp(under_header_offset_id(), 0.0_f32);
         data.remove::<f32>(list_top_id());
     });
     if app.page == Page::Calls {
