@@ -7945,6 +7945,8 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Copy file"),
         gettext(locale, "Save as…"),
         gettext(locale, "Show in folder"),
+        gettext(locale, "Open in new window"),
+        gettext(locale, "Open in default app"),
         gettext(locale, "Downloading…"),
         gettext(locale, "Download"),
     ]
@@ -8621,6 +8623,37 @@ fn context_menu(
     if let Some(media) = message.content.media() {
         match &media.path {
             Some(path) => {
+                // A document reads in Zeus on a click; the menu also opens it
+                // in a window of its own, or in the system's app for it.
+                if let Content::Document { file_name, .. } = &message.content {
+                    let readable = media.mime.eq_ignore_ascii_case("application/pdf")
+                        || file_name.to_ascii_lowercase().ends_with(".pdf")
+                        || crate::markdown::is_markdown(file_name, &media.mime);
+                    if readable
+                        && widgets::menu_item(
+                            ui,
+                            &palette,
+                            Some(Icon::PictureInPicture),
+                            &crate::i18n::gettext(view.locale, "Open in new window"),
+                        )
+                    {
+                        actions.push(Action::OpenDocumentWindow {
+                            path: path.clone(),
+                            title: attachment_name(&message.content, path),
+                            mime: media.mime.clone(),
+                            chat: chat.clone(),
+                            message: message.id.clone(),
+                        });
+                    }
+                    if widgets::menu_item(
+                        ui,
+                        &palette,
+                        Some(Icon::ExternalLink),
+                        &crate::i18n::gettext(view.locale, "Open in default app"),
+                    ) {
+                        actions.push(Action::OpenFile(path.clone()));
+                    }
+                }
                 if matches!(message.content, Content::Image { .. }) {
                     if widgets::menu_item(
                         ui,
@@ -12195,7 +12228,13 @@ fn attachment(
         match (&media.path, &media.state) {
             // A PDF reads in the app, anything else opens elsewhere.
             (Some(_), _) => {
-                let icon = if pdf { Icon::Eye } else { Icon::ExternalLink };
+                let reads_here =
+                    pdf || (document && crate::markdown::is_markdown(title, &media.mime));
+                let icon = if reads_here {
+                    Icon::Eye
+                } else {
+                    Icon::ExternalLink
+                };
                 theme::paint_icon(ui, icon, action, 18.0, palette.secondary);
             }
             (None, MediaState::Downloading) => {
@@ -12239,6 +12278,7 @@ fn attachment(
             Some(path) if document => actions.push(Action::ViewDocument {
                 path: path.clone(),
                 title: title.to_owned(),
+                mime: media.mime.clone(),
                 chat: view.chat.id.clone(),
                 message: message.id.clone(),
             }),
@@ -16001,9 +16041,16 @@ mod reaction_tests {
                 note: false,
             }),
             row(Content::Sticker {
-                media: media("image/webp", path, Idle),
+                media: media("image/webp", path.clone(), Idle),
                 animated: false,
                 audio: None,
+            }),
+            // A downloaded PDF also opens in a window or its default app.
+            row(Content::Document {
+                media: media("application/pdf", path, Idle),
+                file_name: "Report.pdf".into(),
+                caption: None,
+                pages: None,
             }),
         ]
     }

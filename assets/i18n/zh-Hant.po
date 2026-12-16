@@ -647,6 +647,12 @@ msgstr "另存為…"
 msgid "Show in folder"
 msgstr "在資料夾中顯示"
 
+msgid "Open in new window"
+msgstr "在新視窗中開啟"
+
+msgid "Open in default app"
+msgstr "在預設 App 中開啟"
+
 #: src/ui/conversation.rs:5659 src/ui/conversation.rs:6195
 msgid "Downloading…"
 msgstr "正在下載…"

@@ -868,6 +868,14 @@ pub struct App {
     /// Where each PDF read in this run was left, scroll and zoom, so it
     /// opens there again until Zeus quits.
     pdf_places: HashMap<PathBuf, (egui::Vec2, f32)>,
+    /// A Markdown document from a chat, read in the app's own reader.
+    pub markdown_viewer: Option<crate::markdown::Reader>,
+    /// The reader just closed and when, kept until its card has flown home.
+    pub markdown_retired: Option<(f64, crate::markdown::Reader)>,
+    /// Documents popped out into windows of their own, oldest first.
+    pub doc_windows: Vec<DocWindow>,
+    /// The number the next document window takes.
+    doc_window_next: u64,
     /// The motion photo whose clip plays over it: its chat and message.
     pub motion_playing: Option<(ChatId, String)>,
     /// The sound sticker clicked while its sound was still downloading: it
@@ -1845,6 +1853,10 @@ impl App {
             pdf_viewer: None,
             pdf_retired: None,
             pdf_places: HashMap::new(),
+            markdown_viewer: None,
+            markdown_retired: None,
+            doc_windows: Vec::new(),
+            doc_window_next: 1,
             motion_playing: None,
             sticker_sound_wanted: None,
             sticker_view: None,
@@ -2209,6 +2221,7 @@ impl App {
         self.recording = None;
         self.image_preview = None;
         self.pdf_viewer = None;
+        self.close_documents(|_| true);
         self.viewer_media.clear();
         self.viewer_media_chat = None;
         self.viewer_media_state.clear();
@@ -3049,6 +3062,7 @@ impl App {
         {
             self.pdf_viewer = None;
         }
+        self.close_documents(|doc_chat| doc_chat == id);
         if matches!(
             &self.dialog,
             Some(
@@ -4235,6 +4249,17 @@ impl App {
                     })
                 {
                     self.pdf_viewer = None;
+                }
+                if !self.events_hidden {
+                    let hidden: Vec<ChatId> = self
+                        .document_chats()
+                        .into_iter()
+                        .filter(|chat| {
+                            self.chat(chat)
+                                .is_none_or(|chat| chat.locked && !self.locked_folder_open())
+                        })
+                        .collect();
+                    self.close_documents(|chat| hidden.iter().any(|gone| gone == chat));
                 }
                 if let Some(open) = self.open_chat.clone() {
                     if self.chat(&open).is_none_or(|chat| chat.locked) {
@@ -5480,6 +5505,7 @@ impl App {
                     self.video.stop();
                     self.image_preview = None;
                     self.pdf_viewer = None;
+                    self.close_documents(|_| true);
                     self.viewer_media.clear();
                     self.viewer_media_chat = None;
                     self.viewer_media_state.clear();
@@ -8757,9 +8783,30 @@ impl App {
             Action::ViewDocument {
                 path,
                 title,
+                mime,
                 chat,
                 message,
-            } => self.view_document(path, title, chat, message, ctx),
+            } => self.view_document(path, title, &mime, chat, message, ctx),
+            Action::CloseMarkdown => {
+                if let Some(reader) = self.markdown_viewer.take() {
+                    self.markdown_retired = Some((ctx.input(|input| input.time), reader));
+                }
+                self.refocus_composer(ctx);
+            }
+            Action::PopOutDocument => self.pop_out_document(ctx),
+            Action::ToggleMarkdownSource => {
+                if let Some(reader) = &mut self.markdown_viewer {
+                    reader.show_source = !reader.show_source;
+                }
+            }
+            Action::OpenDocumentWindow {
+                path,
+                title,
+                mime,
+                chat,
+                message,
+            } => self.open_document_window(path, title, &mime, chat, message, ctx),
+            Action::CloseDocumentWindow(window) => self.close_document_window(window),
             Action::ClosePdf => {
                 if let Some(viewer) = self.pdf_viewer.take() {
                     viewer.stop();
@@ -8771,46 +8818,14 @@ impl App {
                 }
                 self.refocus_composer(ctx);
             }
-            Action::FindInPdf => {
-                if let Some(viewer) = &mut self.pdf_viewer
-                    && !matches!(viewer.load, crate::pdf::Load::Failed(_))
-                {
-                    viewer.search.open = true;
-                    viewer.search.focus = true;
-                    viewer.start_text();
-                }
-            }
-            Action::ClosePdfSearch => {
+            Action::FindInPdf
+            | Action::ClosePdfSearch
+            | Action::CopyPdfText
+            | Action::SelectAllPdfText
+            | Action::ZoomPdf(_) => {
                 if let Some(viewer) = &mut self.pdf_viewer {
-                    viewer.close_search();
-                }
-            }
-            Action::CopyPdfText => {
-                if let Some(text) = self.pdf_viewer.as_mut().and_then(crate::pdf::Viewer::copy) {
-                    if text.is_empty() {
-                        self.toast(crate::i18n::gettext(
-                            self.locale,
-                            "There is no text to copy here",
-                        ));
-                    } else {
-                        ctx.copy_text(text);
-                        self.toast("Copied");
-                    }
-                }
-            }
-            Action::SelectAllPdfText => {
-                if let Some(viewer) = &mut self.pdf_viewer {
-                    viewer.select(crate::pdf::Selection::All);
-                }
-            }
-            Action::ZoomPdf(factor) => {
-                if let Some(viewer) = &mut self.pdf_viewer {
-                    let zoom = if factor > 0.0 {
-                        viewer.zoom * factor
-                    } else {
-                        1.0
-                    };
-                    viewer.set_zoom(zoom, ctx.input(|input| input.time));
+                    let toast = documents::pdf_command(viewer, &action, ctx);
+                    self.pdf_toast(toast);
                 }
             }
             Action::OpenLog(path) => self.backend.send(Command::OpenLog(path)),
@@ -11657,6 +11672,8 @@ impl App {
             || self.motion_playing.is_some()
             || self.image_preview.is_some()
             || self.pdf_viewer.is_some()
+            || self.markdown_viewer.is_some()
+            || !self.doc_windows.is_empty()
             || self.sticker_view.is_some()
             || self.picture_edit.is_some()
             || self.sticker_draft.is_some()
@@ -12194,10 +12211,22 @@ impl App {
         &mut self,
         path: PathBuf,
         title: String,
+        mime: &str,
         chat: ChatId,
         message: String,
         ctx: &egui::Context,
     ) {
+        if let Some(window) = self.document_window_of(&path) {
+            self.focus_document_window(window);
+            return;
+        }
+        if path.is_file()
+            && (crate::markdown::is_markdown(&title, mime)
+                || crate::markdown::is_markdown(&path.to_string_lossy(), ""))
+        {
+            self.view_markdown(path, title, chat, message, ctx);
+            return;
+        }
         if !(path.is_file() && crate::pdf::sniff(&path)) {
             self.actions.push(Action::OpenFile(path));
             return;
@@ -12567,6 +12596,7 @@ impl App {
             let covered = self.dialog.is_some()
                 || self.image_preview.is_some()
                 || self.pdf_viewer.is_some()
+                || self.markdown_viewer.is_some()
                 || egui::Popup::is_any_open(ctx);
             crate::ui::swipe::update(ctx, covered);
             Self::paste_shift_insert(ctx);
@@ -13004,6 +13034,7 @@ impl App {
             && self.dialog.is_none()
             && self.image_preview.is_none()
             && self.pdf_viewer.is_none()
+            && self.markdown_viewer.is_none()
             && self.picker.is_none()
             && self.reaction_target.is_none()
             && self.recording.is_none()
@@ -13615,6 +13646,8 @@ pub(crate) mod split;
 pub use split::{PaneView, PopOut, Side, Split};
 pub(crate) mod bubbles;
 pub use bubbles::{Bubble, Bubbles, MAX_BUBBLES};
+pub(crate) mod documents;
+pub use documents::{Doc, DocWindow};
 mod conversations;
 pub(crate) use conversations::PhoneHistory;
 mod scheduled;

@@ -2149,7 +2149,7 @@ fn slide_position(ui: &egui::Ui, id: egui::Id, target: f32) -> f32 {
 
 /// Options as segments of one pill, the selected one filled with the
 /// accent. Returns the option clicked.
-fn segmented<T: Copy + PartialEq>(
+pub(super) fn segmented<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     palette: &Palette,
     salt: &str,

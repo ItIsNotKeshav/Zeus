@@ -655,6 +655,12 @@ msgstr "Guardar como…"
 msgid "Show in folder"
 msgstr "Mostrar en la carpeta"
 
+msgid "Open in new window"
+msgstr "Abrir en una ventana nueva"
+
+msgid "Open in default app"
+msgstr "Abrir en la app predeterminada"
+
 #: src/ui/conversation.rs:5659 src/ui/conversation.rs:6195
 msgid "Downloading…"
 msgstr "Descargando…"

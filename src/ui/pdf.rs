@@ -59,7 +59,12 @@ struct Glide {
 }
 
 fn view_id(viewer: &Viewer) -> egui::Id {
-    egui::Id::new(("pdf-view", viewer.path.as_path(), viewer.message.as_str()))
+    egui::Id::new((
+        "pdf-view",
+        viewer.path.as_path(),
+        viewer.message.as_str(),
+        viewer.window,
+    ))
 }
 
 fn layer() -> egui::LayerId {
@@ -99,43 +104,67 @@ pub(crate) fn card_rect(window: Rect) -> Rect {
     window.shrink2(vec2(x, y))
 }
 
-/// Where the card flies from: the document's card in its message, when it
-/// is on screen.
-fn source_rect(ctx: &egui::Context, viewer: &Viewer) -> Option<Rect> {
-    let id = super::conversation::bubble_id(&viewer.chat, &viewer.message).with("card");
+/// Where a document's card flies from: its card in its message, when it is
+/// on screen.
+pub(crate) fn source_rect(ctx: &egui::Context, chat: &str, message: &str) -> Option<Rect> {
+    let id = super::conversation::bubble_id(chat, message).with("card");
     ctx.data(|data| data.get_temp::<Rect>(id))
         .filter(|rect| rect.is_positive() && ctx.content_rect().intersects(*rect))
 }
 
-/// Draws `viewer` as a card over the dimmed window, flying out of
-/// its message as it opens (`open`) and back into it as it closes. Returns
-/// whether a closing card has landed.
-fn peek(
+/// How a document's card flies: the layer it draws on, the spring that
+/// carries it, and the message card it leaves from.
+pub(crate) struct Flight {
+    pub layer: egui::LayerId,
+    pub spring: egui::Id,
+    pub source: Option<Rect>,
+}
+
+/// What became of a flying card this frame.
+#[derive(Default)]
+pub(crate) struct Landing {
+    /// A closing card is home.
+    pub landed: bool,
+    /// Escape was pressed over the open card.
+    pub escape: bool,
+    /// The dimmed window around the open card was clicked.
+    pub backdrop: bool,
+}
+
+/// Draws a document's card over the dimmed window, flying out of its
+/// message as it opens (`open`) and back into it as it closes; `fresh`
+/// starts a new flight from the message. `body` draws what is on the card,
+/// given the card's settled rect and its corner radius: mid-flight it is
+/// laid out at full size and scaled into place. The PDF viewer and the
+/// Markdown reader share it, so both open and close alike.
+pub(crate) fn fly(
     ctx: &egui::Context,
-    viewer: &mut Viewer,
+    flight: Flight,
+    fresh: bool,
     palette: &Palette,
-    locale: crate::i18n::Locale,
     open: bool,
-    now: f64,
-    actions: &mut Vec<Action>,
-) -> bool {
-    // A new viewer's flight starts from the message. The spring otherwise
+    body: impl FnOnce(&mut egui::Ui, Rect, f32),
+) -> Landing {
+    // A new card's flight starts from the message. The spring otherwise
     // remembers where it last rested, and when: from there, a reopening
     // minutes later would have caught up at once and skipped the flight.
-    if open && std::mem::take(&mut viewer.fresh) {
-        crate::motion::forget(ctx, egui::Id::new("pdf-peek"));
+    if open && fresh {
+        crate::motion::forget(ctx, flight.spring);
     }
     // Turning round mid-flight with the speed it has.
     let t = crate::motion::spring_from(
         ctx,
-        egui::Id::new("pdf-peek"),
+        flight.spring,
         if open { 1.0 } else { 0.0 },
         0.0,
         crate::motion::Spring::new(FLIGHT_SECONDS, FLIGHT_BOUNCE),
     );
     if !open && t <= 0.001 {
-        crate::motion::forget(ctx, egui::Id::new("pdf-peek"));
-        return true;
+        crate::motion::forget(ctx, flight.spring);
+        return Landing {
+            landed: true,
+            ..Landing::default()
+        };
     }
     // The bounce may carry the flight past its ends; what fades does not.
     let shown = t.clamp(0.0, 1.0);
@@ -143,7 +172,7 @@ fn peek(
     let card = card_rect(window);
     // The card is laid out at its full size and drawn scaled into where the
     // flight has it: from the message's card to the settled one.
-    let flying = match source_rect(ctx, viewer) {
+    let flying = match flight.source {
         Some(from) => Rect::from_min_max(from.min.lerp(card.min, t), from.max.lerp(card.max, t)),
         None => Rect::from_center_size(
             card.center(),
@@ -153,18 +182,12 @@ fn peek(
     let scale = (flying.width() / card.width()).max(0.01);
     let clip = Rect::from_center_size(card.center(), vec2(card.width(), flying.height() / scale));
     let radius = egui::lerp(10.0..=f32::from(theme::RADIUS_MENU), shown) / scale;
-    let id = view_id(viewer);
-    let mut view = ctx.data(|data| data.get_temp::<View>(id)).unwrap_or(View {
-        offset: viewer.restore.unwrap_or(Vec2::ZERO),
-        zoom: viewer.zoom,
-        anchor: None,
-        glide: None,
-        revealed: false,
-    });
+    let layer = flight.layer;
     let mut backdrop_shapes = 0;
-    let response = egui::Modal::new(layer().id)
+    let mut backdrop_clicked = false;
+    let response = egui::Modal::new(layer.id)
         .area(
-            egui::Area::new(layer().id)
+            egui::Area::new(layer.id)
                 .order(egui::Order::Foreground)
                 .fixed_pos(window.min),
         )
@@ -180,14 +203,14 @@ fn peek(
             let (_, backdrop) = ui.allocate_exact_size(window.size(), egui::Sense::click());
             backdrop_shapes = ui
                 .ctx()
-                .graphics(|graphics| graphics.get(layer()).map_or(0, |list| list.next_idx().0));
+                .graphics(|graphics| graphics.get(layer).map_or(0, |list| list.next_idx().0));
             let mut card_ui = ui.new_child(UiBuilder::new().max_rect(card));
             card_ui.set_clip_rect(clip);
             if !open {
                 card_ui.disable();
             }
             // Clicks on the card stay on it.
-            card_ui.interact(card, id.with("card"), egui::Sense::click());
+            card_ui.interact(card, layer.id.with("card"), egui::Sense::click());
             let corners = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
             card_ui
                 .painter()
@@ -195,43 +218,14 @@ fn peek(
             card_ui
                 .painter()
                 .rect_filled(clip, corners, palette.overlay);
-            // In the Light theme the field is a shade darker than the white
-            // pages, so their edges show.
-            if !palette.dark {
-                card_ui
-                    .painter()
-                    .rect_filled(clip, corners, palette.tint(0.07));
-            }
-            let failure = match &viewer.load {
-                Load::Failed(failure) => Some(*failure),
-                Load::Opening | Load::Ready(_) => None,
-            };
-            // Until the pages are known, only the worker's answer is awaited.
-            if viewer.pages().is_empty() {
-                viewer.exchange(ui.ctx(), &[], 0..0, now);
-            }
-            let ui = &mut card_ui;
-            let current = if !viewer.pages().is_empty() {
-                stage(ui, viewer, &mut view, palette, locale, card, now, actions)
-            } else if let Some(failure) = failure {
-                failed(ui, palette, locale, viewer, failure, card, actions);
-                0
-            } else {
-                let middle = Rect::from_center_size(card.center(), Vec2::splat(32.0));
-                theme::paint_spinner(ui, middle, 28.0, palette.secondary);
-                0
-            };
-            header(ui, viewer, palette, locale, card, radius, current, actions);
-            search_card(ui, viewer, &mut view, palette, locale, card, current);
-            ui.painter().rect_stroke(
+            body(&mut card_ui, card, radius);
+            card_ui.painter().rect_stroke(
                 clip,
                 corners,
                 palette.glass_edge(),
                 egui::StrokeKind::Inside,
             );
-            if open && backdrop.clicked() {
-                actions.push(Action::ClosePdf);
-            }
+            backdrop_clicked = open && backdrop.clicked();
         });
     // Mid-flight, everything on the card is scaled into place; the
     // backdrop under it stays where it is.
@@ -241,7 +235,7 @@ fn peek(
             scale,
         );
         ctx.graphics_mut(|graphics| {
-            if let Some(list) = graphics.get_mut(layer()) {
+            if let Some(list) = graphics.get_mut(layer) {
                 for index in backdrop_shapes..list.next_idx().0 {
                     list.mutate_shape(egui::layers::ShapeIdx(index), |clipped| {
                         clipped.transform(transform);
@@ -254,7 +248,45 @@ fn peek(
     if (t - if open { 1.0 } else { 0.0 }).abs() > 0.0005 {
         ctx.request_repaint();
     }
-    if open && response.should_close() {
+    Landing {
+        landed: false,
+        escape: open && response.should_close(),
+        backdrop: backdrop_clicked,
+    }
+}
+
+/// Draws `viewer` as a card over the dimmed window, flying out of
+/// its message as it opens (`open`) and back into it as it closes. Returns
+/// whether a closing card has landed.
+fn peek(
+    ctx: &egui::Context,
+    viewer: &mut Viewer,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    open: bool,
+    now: f64,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let fresh = open && std::mem::take(&mut viewer.fresh);
+    let flight = Flight {
+        layer: layer(),
+        spring: egui::Id::new("pdf-peek"),
+        source: source_rect(ctx, &viewer.chat, &viewer.message),
+    };
+    let id = view_id(viewer);
+    let mut view = load_view(ctx, viewer);
+    let landing = fly(ctx, flight, fresh, palette, open, |ui, card, radius| {
+        contents(
+            ui, viewer, &mut view, palette, locale, card, radius, false, now, actions,
+        );
+    });
+    if landing.landed {
+        return true;
+    }
+    if landing.backdrop {
+        actions.push(Action::ClosePdf);
+    }
+    if landing.escape {
         actions.push(if viewer.search.open {
             Action::ClosePdfSearch
         } else {
@@ -263,6 +295,90 @@ fn peek(
     }
     ctx.data_mut(|data| data.insert_temp(id, view));
     false
+}
+
+fn load_view(ctx: &egui::Context, viewer: &Viewer) -> View {
+    ctx.data(|data| data.get_temp::<View>(view_id(viewer)))
+        .unwrap_or(View {
+            offset: viewer.restore.unwrap_or(Vec2::ZERO),
+            zoom: viewer.zoom,
+            anchor: None,
+            glide: None,
+            revealed: false,
+        })
+}
+
+/// What a viewer shows inside `card`: the pages (or why not, or a spinner
+/// until they are known), the header over them and the search card.
+/// `windowed` when it fills a window of its own rather than a card.
+#[allow(clippy::too_many_arguments)]
+fn contents(
+    ui: &mut egui::Ui,
+    viewer: &mut Viewer,
+    view: &mut View,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    card: Rect,
+    radius: f32,
+    windowed: bool,
+    now: f64,
+    actions: &mut Vec<Action>,
+) {
+    // In the Light theme the field is a shade darker than the white
+    // pages, so their edges show.
+    if !palette.dark {
+        let corners = CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8);
+        ui.painter()
+            .rect_filled(ui.clip_rect().intersect(card), corners, palette.tint(0.07));
+    }
+    let failure = match &viewer.load {
+        Load::Failed(failure) => Some(*failure),
+        Load::Opening | Load::Ready(_) => None,
+    };
+    // Until the pages are known, only the worker's answer is awaited.
+    if viewer.pages().is_empty() {
+        viewer.exchange(ui.ctx(), &[], 0..0, now);
+    }
+    let current = if !viewer.pages().is_empty() {
+        stage(ui, viewer, view, palette, locale, card, now, actions)
+    } else if let Some(failure) = failure {
+        failed(
+            ui, palette, locale, viewer, failure, card, windowed, actions,
+        );
+        0
+    } else {
+        let middle = Rect::from_center_size(card.center(), Vec2::splat(32.0));
+        theme::paint_spinner(ui, middle, 28.0, palette.secondary);
+        0
+    };
+    header(
+        ui, viewer, palette, locale, card, radius, current, windowed, actions,
+    );
+    search_card(ui, viewer, view, palette, locale, card, current);
+}
+
+/// Draws `viewer` filling a window of its own (a popped-out PDF): the same
+/// pages, header and search as the card, fading in as the window opens.
+pub fn window(
+    ui: &mut egui::Ui,
+    viewer: &mut Viewer,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    now: f64,
+    actions: &mut Vec<Action>,
+) {
+    let rect = ui.max_rect();
+    ui.painter()
+        .rect_filled(rect, 0.0, palette.overlay.to_opaque());
+    let id = view_id(viewer);
+    let appear = theme::animate(ui.ctx(), id.with("appear"), true, theme::MOTION_PANEL);
+    ui.set_opacity(appear);
+    let mut view = load_view(ui.ctx(), viewer);
+    let mut inner = ui.new_child(UiBuilder::new().max_rect(rect));
+    contents(
+        &mut inner, viewer, &mut view, palette, locale, rect, 0.0, true, now, actions,
+    );
+    ui.ctx().data_mut(|data| data.insert_temp(id, view));
 }
 
 /// Forgets where the view of `viewer` was, for the next time it opens.
@@ -332,7 +448,7 @@ fn stage(
         }
     }
     let mut scroll = egui::ScrollArea::both()
-        .id_salt("pdf-pages")
+        .id_salt(view_id(viewer).with("pages"))
         .auto_shrink(false)
         .scroll_bar_rect(Rect::from_min_max(
             pos2(window.left(), window.top() + HEADER),
@@ -525,7 +641,7 @@ fn paint_page(
         .as_shape(rect, radius),
     );
     painter.rect_filled(rect, radius, Color32::WHITE);
-    let id = egui::Id::new(("pdf-page", page));
+    let id = view_id(viewer).with(("page", page));
     match viewer.texture(page) {
         Some(held) => {
             let shown = theme::animate(ui.ctx(), id, true, theme::MOTION_QUICK);
@@ -603,7 +719,7 @@ fn paint_hits(
     let first = hits.partition_point(|hit| hit.page < visible.start);
     let lit = theme::animate(
         ui.ctx(),
-        egui::Id::new(("pdf-hit", viewer.search.current)),
+        view_id(viewer).with(("hit", viewer.search.current)),
         true,
         theme::MOTION_QUICK,
     );
@@ -685,7 +801,7 @@ fn select_text(
     }
     let response = ui.interact(
         area,
-        egui::Id::new("pdf-select"),
+        view_id(viewer).with("select"),
         egui::Sense::click_and_drag(),
     );
     let pointer = response.interact_pointer_pos();
@@ -777,6 +893,7 @@ fn paint_selection(
 }
 
 /// Why the document is not shown, and the way to read it anyway.
+#[allow(clippy::too_many_arguments)]
 fn failed(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -784,6 +901,7 @@ fn failed(
     viewer: &Viewer,
     failure: Failure,
     window: Rect,
+    windowed: bool,
     actions: &mut Vec<Action>,
 ) {
     let (icon, title) = match failure {
@@ -827,7 +945,9 @@ fn failed(
     )
     .clicked()
     {
-        actions.push(Action::ClosePdf);
+        if !windowed {
+            actions.push(Action::ClosePdf);
+        }
         actions.push(Action::OpenFile(viewer.path.clone()));
     }
 }
@@ -843,6 +963,7 @@ fn header(
     window: Rect,
     radius: f32,
     current: usize,
+    windowed: bool,
     actions: &mut Vec<Action>,
 ) {
     let rect = Rect::from_min_max(window.min, pos2(window.right(), window.top() + HEADER));
@@ -870,11 +991,28 @@ fn header(
         18.0,
         palette.secondary,
         palette.text,
-        &gettext("Close (Esc)"),
+        &gettext(if windowed {
+            "Close (Ctrl+W)"
+        } else {
+            "Close (Esc)"
+        }),
     )
     .clicked()
     {
         actions.push(Action::ClosePdf);
+    }
+    if !windowed
+        && theme::icon_button(
+            &mut bar,
+            Icon::PictureInPicture,
+            18.0,
+            palette.secondary,
+            palette.text,
+            &gettext("Pop out into its own window"),
+        )
+        .clicked()
+    {
+        actions.push(Action::PopOutDocument);
     }
     if theme::icon_button(
         &mut bar,
@@ -882,11 +1020,13 @@ fn header(
         18.0,
         palette.secondary,
         palette.text,
-        &gettext("Open in another app"),
+        &gettext("Open in default app"),
     )
     .clicked()
     {
-        actions.push(Action::ClosePdf);
+        if !windowed {
+            actions.push(Action::ClosePdf);
+        }
         actions.push(Action::OpenFile(viewer.path.clone()));
     }
     if theme::icon_button(
@@ -1012,7 +1152,7 @@ fn search_card(
 ) {
     let open = theme::animate(
         ui.ctx(),
-        egui::Id::new("pdf-search-open"),
+        view_id(viewer).with("search-open"),
         viewer.search.open,
         theme::MOTION_PANEL,
     );
@@ -1119,7 +1259,7 @@ fn search_card(
         )
         .selectable(false),
     );
-    let field_id = egui::Id::new("pdf-search-field");
+    let field_id = view_id(viewer).with("search-field");
     if std::mem::take(&mut viewer.search.focus) {
         card.memory_mut(|memory| memory.request_focus(field_id));
     }
