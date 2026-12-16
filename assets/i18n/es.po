@@ -618,6 +618,9 @@ msgstr "Seleccionar"
 msgid "Copy text"
 msgstr "Copiar texto"
 
+msgid "Open in Reader"
+msgstr "Abrir en el lector"
+
 #: src/ui/conversation.rs:5650 src/ui/conversation.rs:6097
 msgid "Edit"
 msgstr "Editar"

@@ -65,6 +65,7 @@ pub mod photo_crop;
 pub mod privacy;
 pub mod proxy;
 pub mod qr;
+pub mod reader;
 pub mod safety;
 pub mod scheduled;
 pub mod settings;

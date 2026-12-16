@@ -235,7 +235,7 @@ mod tests {
     impl Writer {
         fn put(&mut self, value: u32, count: u32) {
             for shift in (0..count).rev() {
-                if self.bits % 8 == 0 {
+                if self.bits.is_multiple_of(8) {
                     self.bytes.push(0);
                 }
                 let bit = ((value >> shift) & 1) as u8;

@@ -610,6 +610,9 @@ msgstr "選取"
 msgid "Copy text"
 msgstr "複製文字"
 
+msgid "Open in Reader"
+msgstr "在閱讀器中開啟"
+
 #: src/ui/conversation.rs:5650 src/ui/conversation.rs:6097
 msgid "Edit"
 msgstr "編輯"

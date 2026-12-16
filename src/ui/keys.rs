@@ -28,6 +28,11 @@ pub(super) fn take_quit(input: &mut egui::InputState) -> bool {
 
 /// Routes keyboard commands to actions, respecting overlays and text focus.
 pub fn handle(app: &mut App, ctx: &egui::Context) {
+    // The link reader keeps the keys: its sheet takes Escape and Back, and
+    // nothing reaches the chat it covers.
+    if app.reader.is_some() {
+        return;
+    }
     if app.push_to_talk.capturing {
         capture_push_to_talk_key(app, ctx);
         return;

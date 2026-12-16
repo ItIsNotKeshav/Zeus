@@ -956,6 +956,15 @@ fn sections(app: &App) -> Vec<Section> {
     chats.toggle(translated(locale, "Hide call buttons"), "", |settings| {
         &mut settings.hide_call_buttons
     });
+    chats.toggle(
+        translated(locale, "Always open links in Reader"),
+        if cfg!(target_os = "macos") {
+            "A click shows a link's article inside Zeus, without ads or scripts, and \u{2318}-click opens your browser. Off, Option-click or the message menu opens the Reader."
+        } else {
+            "A click shows a link's article inside Zeus, without ads or scripts, and Ctrl+click opens your browser. Off, Alt+click or the message menu opens the Reader."
+        },
+        |settings| &mut settings.open_links_in_reader,
+    );
     {
         let send = Row {
             title: translated(locale, "Shortcut to send message"),

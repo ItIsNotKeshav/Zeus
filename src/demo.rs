@@ -221,6 +221,167 @@ const SAMPLES: &[Sample] = &[
     },
 ];
 
+/// A made-up storm article open in the link reader; with `kind` "loading",
+/// still on its way, and with "fallback", a video page that has no article.
+fn reader_sample(app: &mut App, kind: &str) {
+    use crate::reader::{Article, Block, Marker, Page, Reason, Span, State, Style, Summary};
+    let plain = |text: &str| Span {
+        text: text.to_owned(),
+        style: Style::default(),
+        link: None,
+    };
+    let styled = |text: &str, bold: bool, italic: bool| Span {
+        text: text.to_owned(),
+        style: Style {
+            bold,
+            italic,
+            code: false,
+        },
+        link: None,
+    };
+    let link = |text: &str, link: u32| Span {
+        text: text.to_owned(),
+        style: Style::default(),
+        link: Some(link),
+    };
+    // A stormy sky, drawn rather than shipped.
+    let sky = |width: usize, height: usize, warm: bool| {
+        let mut pixels = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let v = y as f32 / height as f32;
+                let u = x as f32 / width as f32;
+                let glow = (-(((u - 0.62) * 3.2).powi(2) + ((v - 0.35) * 4.0).powi(2))).exp();
+                let (r, g, b) = if warm {
+                    (40.0 + 180.0 * glow, 34.0 + 120.0 * glow, 60.0 + 40.0 * v)
+                } else {
+                    (
+                        22.0 + 140.0 * glow,
+                        30.0 + 150.0 * glow,
+                        58.0 + 170.0 * glow + 40.0 * v,
+                    )
+                };
+                pixels.push(egui::Color32::from_rgb(
+                    r.min(255.0) as u8,
+                    g.min(255.0) as u8,
+                    b.min(255.0) as u8,
+                ));
+            }
+        }
+        egui::ColorImage::new([width, height], pixels)
+    };
+    let url = if kind == "fallback" {
+        "https://clips.example/storm-timelapse"
+    } else {
+        "https://dailybolt.example/science/why-storms-smell-like-rain"
+    };
+    match kind {
+        "loading" => {
+            crate::reader::seed(url, State::Loading);
+        }
+        "fallback" => {
+            let image = "https://clips.example/storm/still.jpg";
+            crate::reader::seed_picture(image, sky(960, 540, true));
+            crate::reader::seed(
+                url,
+                State::Ready(std::sync::Arc::new(Page::Unreadable {
+                    reason: Reason::NoArticle,
+                    summary: Summary {
+                        title: Some("Twelve hours of thunder over the bay, in four minutes".into()),
+                        site: Some("Clips".into()),
+                        description: Some(
+                            "Pip Tumbleweed's time-lapse of Saturday's storm, from the lighthouse roof."
+                                .into(),
+                        ),
+                        image: Some(image.into()),
+                    },
+                })),
+            );
+        }
+        _ => {
+            let lead = "https://dailybolt.example/img/bay-storm.jpg";
+            let inline = "https://dailybolt.example/img/rain-gauge.jpg";
+            crate::reader::seed_picture(lead, sky(1280, 720, false));
+            crate::reader::seed_picture(inline, sky(1280, 640, true));
+            let article = Article {
+                title: "Why a storm smells like rain before the first drop falls".into(),
+                site: "The Daily Bolt".into(),
+                byline: Some("Ada Lightning".into()),
+                published: Some("11 Dec 2026".into()),
+                lead_image: Some(lead.into()),
+                blocks: vec![
+                    Block::Paragraph(vec![
+                        plain("That sharp, clean smell on the wind before a storm has a name: "),
+                        styled("ozone", true, false),
+                        plain(
+                            ". Lightning splits oxygen in the air, and the pieces join up again in threes. Downdrafts carry it to the ground, often ",
+                        ),
+                        styled("minutes", false, true),
+                        plain(" before the rain arrives."),
+                    ]),
+                    Block::Paragraph(vec![
+                        plain(
+                            "Once the rain starts, a second smell takes over. Drops hitting dry soil throw up tiny bubbles of oils that plants make in dry weather, a scent chemists call ",
+                        ),
+                        link("petrichor", 0),
+                        plain("."),
+                    ]),
+                    Block::Heading {
+                        level: 2,
+                        text: "What you can smell, and when".into(),
+                    },
+                    Block::Item {
+                        marker: Marker::Number(1),
+                        depth: 0,
+                        spans: vec![plain("Ozone, carried ahead of the storm on cold air.")],
+                    },
+                    Block::Item {
+                        marker: Marker::Number(2),
+                        depth: 0,
+                        spans: vec![plain("Petrichor, as the first drops land on warm ground.")],
+                    },
+                    Block::Item {
+                        marker: Marker::Number(3),
+                        depth: 0,
+                        spans: vec![plain(
+                            "Geosmin, the earthy note soil bacteria leave behind.",
+                        )],
+                    },
+                    Block::Image {
+                        src: inline.into(),
+                        caption: Some(
+                            "The rain gauge on Gus Barnacle's pier, minutes before the downpour."
+                                .into(),
+                        ),
+                        alt: String::new(),
+                    },
+                    Block::Quote(vec![plain(
+                        "You smell the storm before you hear it. My grandmother used to close the windows on the smell alone.",
+                    )]),
+                    Block::Paragraph(vec![
+                        plain(
+                            "Forecasters say the nose is a surprisingly good early warning. If the air suddenly smells like a swimming pool, ",
+                        ),
+                        link("head indoors", 1),
+                        plain(": the lightning that made it is rarely far away."),
+                    ]),
+                ],
+                links: vec![
+                    "https://dailybolt.example/glossary/petrichor".into(),
+                    "https://dailybolt.example/safety/lightning".into(),
+                ],
+                words: 900,
+                text_chars: 900,
+            };
+            crate::reader::seed(
+                url,
+                State::Ready(std::sync::Arc::new(Page::Article(article))),
+            );
+        }
+    }
+    app.reader = Some(crate::reader::ReaderView::new(url.to_owned(), -10.0));
+}
+
 /// A made-up report sent in the open chat as a PDF, opened in the viewer;
 /// with `select`, two and a half lines of its first paragraph selected.
 fn pdf_sample(app: &mut App, search: bool, select: bool, open: bool) {
@@ -4206,6 +4367,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 }
                 markdown_sample(app, false, true);
             }
+            // A link open in the link reader: an article, one still loading,
+            // and a page that has no article.
+            "reader" => reader_sample(app, "article"),
+            "reader-loading" => reader_sample(app, "loading"),
+            "reader-fallback" => reader_sample(app, "fallback"),
             // Shows the native image preview over the demo chat.
             "preview" => {
                 // Three photos with a text between the second and the third,
@@ -7358,6 +7524,9 @@ mod tests {
             "pdf-search",
             "pdf-select",
             "pdf-card",
+            "reader",
+            "reader-loading",
+            "reader-fallback",
             "gifs",
             "gifs-badkey",
             "react-menu",

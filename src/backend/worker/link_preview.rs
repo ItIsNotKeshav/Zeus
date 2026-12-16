@@ -116,7 +116,7 @@ fn tag_is(rest: &str, name: &str) -> bool {
 
 /// The attributes of a tag whose name has been read, with lowercase names and
 /// decoded values, and how many bytes of `input` the tag took.
-fn attributes(input: &str) -> (Vec<(String, String)>, usize) {
+pub(crate) fn attributes(input: &str) -> (Vec<(String, String)>, usize) {
     let bytes = input.as_bytes();
     let skip_space = |mut i: usize| {
         while i < bytes.len() && bytes[i].is_ascii_whitespace() {
@@ -187,7 +187,7 @@ fn clean(text: &str, limit: usize) -> Option<String> {
 }
 
 /// Replace the named entities pages use and numeric references.
-fn decode(text: &str) -> String {
+pub(crate) fn decode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(amp) = rest.find('&') {
@@ -281,7 +281,7 @@ fn resolve(value: &str, base: &reqwest::Url) -> Option<String> {
 
 /// Whether `ip` is the machine itself or a private, link-local or shared
 /// address, which a preview fetch must never reach.
-pub(super) fn is_local_ip(ip: IpAddr) -> bool {
+pub(crate) fn is_local_ip(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => local_v4(ip),
         IpAddr::V6(ip) => local_v6(ip),
@@ -332,7 +332,7 @@ fn local_v6(ip: Ipv6Addr) -> bool {
 
 /// `localhost`, `*.localhost` and `*.local` (mDNS), in any case, with or
 /// without the root dot.
-pub(super) fn is_local_name(host: &str) -> bool {
+pub(crate) fn is_local_name(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local")
 }
@@ -340,7 +340,7 @@ pub(super) fn is_local_name(host: &str) -> bool {
 /// Whether a link may be fetched going by its text alone: a web address whose
 /// host is not a local name or a local address. Names that resolve to local
 /// addresses are the fetcher's to catch.
-pub(super) fn literal_host_allowed(url: &reqwest::Url) -> bool {
+pub(crate) fn literal_host_allowed(url: &reqwest::Url) -> bool {
     if !matches!(url.scheme(), "http" | "https") {
         return false;
     }
@@ -398,7 +398,7 @@ pub(super) fn thumbnail(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Resolves names itself so that a name pointing at the reader's own network
 /// is refused, and the connection goes to the addresses that were checked.
-struct GuardedResolver;
+pub(crate) struct GuardedResolver;
 
 impl reqwest::dns::Resolve for GuardedResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
@@ -414,7 +414,10 @@ impl reqwest::dns::Resolve for GuardedResolver {
 }
 
 /// The body up to `limit` bytes, and whether more followed.
-async fn read_body(mut response: reqwest::Response, limit: usize) -> Option<(Vec<u8>, bool)> {
+pub(crate) async fn read_body(
+    mut response: reqwest::Response,
+    limit: usize,
+) -> Option<(Vec<u8>, bool)> {
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.ok()? {
         body.extend_from_slice(&chunk);
@@ -428,7 +431,7 @@ async fn read_body(mut response: reqwest::Response, limit: usize) -> Option<(Vec
 
 /// Makes SOCKS proxies resolve the target name themselves, so it is never
 /// looked up on this computer. Credentials and other schemes are unchanged.
-fn proxy_url_for_preview(url: &str) -> String {
+pub(crate) fn proxy_url_for_preview(url: &str) -> String {
     if let Some(rest) = url.strip_prefix("socks5://") {
         format!("socks5h://{rest}")
     } else if let Some(rest) = url.strip_prefix("socks4://") {

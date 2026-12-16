@@ -862,6 +862,8 @@ pub struct App {
     pub image_preview: Option<PreviewState>,
     /// A PDF from a chat, read in the app's own viewer.
     pub pdf_viewer: Option<crate::pdf::Viewer>,
+    /// A web link read in the app's link reader.
+    pub reader: Option<crate::reader::ReaderView>,
     /// The viewer just closed and when, kept until it has faded out so the
     /// fade still has its pages to draw.
     pub pdf_retired: Option<(f64, crate::pdf::Viewer)>,
@@ -1851,6 +1853,7 @@ impl App {
             pauses_media: false,
             image_preview: None,
             pdf_viewer: None,
+            reader: None,
             pdf_retired: None,
             pdf_places: HashMap::new(),
             markdown_viewer: None,
@@ -8030,6 +8033,21 @@ impl App {
         self.settle_conversations();
     }
 
+    /// Opens a web link in the link reader when `reads`, and otherwise (or
+    /// when it is a call or group link, or not a web page) as any link.
+    fn open_link(&mut self, url: String, reads: bool, ctx: &egui::Context) {
+        let reads = reads
+            && crate::safety::call_link(&url).is_none()
+            && crate::safety::group_invite_code(&url).is_none();
+        match crate::safety::external_url(&url) {
+            Some(link) if reads && crate::reader::readable(&link) => {
+                let now = ctx.input(|input| input.time);
+                self.reader = Some(crate::reader::ReaderView::new(link, now));
+            }
+            _ => self.apply(Action::OpenUrl(url), ctx),
+        }
+    }
+
     /// Applies one model action after drawing the views, respecting the app lock and account state.
     fn apply(&mut self, action: Action, ctx: &egui::Context) {
         if self.app_lock.is_locked() && !allowed_while_locked(&action) {
@@ -8884,6 +8902,48 @@ impl App {
                 } else {
                     self.toast_error("This link type cannot be opened from Zeus");
                 }
+            }
+            Action::ReadLink(url) => {
+                let modifiers = ctx.input(|input| input.modifiers);
+                let reads = if self.settings.open_links_in_reader {
+                    !modifiers.command
+                } else {
+                    modifiers.alt
+                };
+                self.open_link(url, reads, ctx);
+            }
+            Action::OpenInReader(url) => self.open_link(url, true, ctx),
+            Action::ReaderFollow(url) => {
+                let external = ctx.input(|input| input.modifiers.command);
+                match (&mut self.reader, crate::safety::external_url(&url)) {
+                    (Some(reader), Some(link)) if !external && crate::reader::readable(&link) => {
+                        if reader.current() != link {
+                            reader.stack.push(link);
+                            reader.changed = ctx.input(|input| input.time);
+                            // Only the page on screen keeps its pictures.
+                            reader.textures.clear();
+                            crate::reader::forget_pictures();
+                        }
+                    }
+                    _ => self.apply(Action::OpenUrl(url), ctx),
+                }
+            }
+            Action::ReaderBack => {
+                if let Some(reader) = &mut self.reader {
+                    if reader.stack.len() > 1 {
+                        reader.stack.pop();
+                        reader.changed = ctx.input(|input| input.time);
+                        reader.textures.clear();
+                        crate::reader::forget_pictures();
+                    } else {
+                        self.reader = None;
+                        crate::reader::forget_pictures();
+                    }
+                }
+            }
+            Action::CloseReader => {
+                self.reader = None;
+                crate::reader::forget_pictures();
             }
             Action::JoinCallLink { token, video } => {
                 let asked = Dialog::ConfirmJoinCallLink {

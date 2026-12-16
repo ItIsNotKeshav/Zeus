@@ -617,6 +617,9 @@ msgstr "Seç"
 msgid "Copy text"
 msgstr "Metni kopyala"
 
+msgid "Open in Reader"
+msgstr "Okuyucuda aç"
+
 #: src/ui/conversation.rs:5650 src/ui/conversation.rs:6097
 msgid "Edit"
 msgstr "Düzenle"

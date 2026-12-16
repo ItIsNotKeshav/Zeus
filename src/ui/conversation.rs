@@ -7976,6 +7976,7 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Unpin message"),
         gettext(locale, "Select"),
         gettext(locale, "Copy text"),
+        gettext(locale, "Open in Reader"),
         gettext(locale, "Edit"),
         gettext(locale, "Delete"),
         gettext(locale, "Message info"),
@@ -8577,6 +8578,14 @@ fn context_menu(
         Content::Contact { vcard, .. } => Some(vcard.clone()),
         _ => None,
     };
+    // The message's web links, each a way into the link reader.
+    let web_links: Vec<String> = text
+        .as_deref()
+        .map(markup::links)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|link| crate::reader::readable(link))
+        .collect();
     if let Some(text) = text
         && widgets::menu_item(
             ui,
@@ -8587,6 +8596,16 @@ fn context_menu(
     {
         let mentions = mentions_of(view, message);
         actions.push(Action::CopyText(markup::plain(&text, &mentions)));
+    }
+    if let Some(link) = web_links.first()
+        && widgets::menu_item(
+            ui,
+            &palette,
+            Some(Icon::FileText),
+            &crate::i18n::gettext(view.locale, "Open in Reader"),
+        )
+    {
+        actions.push(Action::OpenInReader(link.clone()));
     }
     if crate::app::can_select(&message.content)
         && widgets::menu_item(
@@ -10463,7 +10482,7 @@ fn interactive_buttons(
                 .on_hover_text(format!("{}\n{url}", button.label))
                 .clicked()
             {
-                actions.push(Action::OpenUrl(url.clone()));
+                actions.push(Action::ReadLink(url.clone()));
             }
         } else {
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -10752,7 +10771,7 @@ fn rich_body(
         if let Some(url) = laid.link_at(cursor.index.0) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             if !url.starts_with("tel:") && response.clicked() {
-                actions.push(Action::OpenUrl(url.to_owned()));
+                actions.push(Action::ReadLink(url.to_owned()));
             }
         }
     }
@@ -10799,7 +10818,7 @@ fn preview_card(
         .interact(card, ui.id().with(("preview", &message.id)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() {
-        actions.push(Action::OpenUrl(preview.url.clone()));
+        actions.push(Action::ReadLink(preview.url.clone()));
     }
 }
 
@@ -16074,6 +16093,8 @@ mod reaction_tests {
             photo(path.clone(), Idle),
             photo(None, Idle),
             photo(None, Downloading),
+            // A link, which the reader can open.
+            row(Content::text("Look: https://example.com/storm")),
             row(Content::Video {
                 caption: None,
                 media: media("video/mp4", path.clone(), Idle),
