@@ -5935,6 +5935,34 @@ mod tests {
         }
     }
 
+    /// Each answer of a poll has its bar just under its words, and Show votes
+    /// spans the bubble from edge to edge in every bubble style.
+    #[test]
+    fn a_polls_bars_sit_under_their_answers() {
+        for theme in ["", ",light", ",messages"] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(&format!("poll-voted{theme}")));
+            render(&mut app, &ctx);
+            let bubble = crate::ui::conversation::bubble_id(SAMPLES[0].id, "poll-demo");
+            let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(id));
+            let row = rect(bubble.with(("poll-option", 0usize))).expect("the first answer");
+            assert!(
+                (40.0..50.0).contains(&row.height()),
+                "{theme}: one line and its bar ({row:?})"
+            );
+            let frame = rect(bubble.with("rect")).expect("the bubble");
+            let votes = rect(bubble.with("poll-results-rect")).expect("Show votes");
+            assert!(
+                (votes.left() - frame.left()).abs() < 1.0
+                    && (votes.right() - frame.right()).abs() < 1.0
+                    && (votes.bottom() - frame.bottom()).abs() < 1.0,
+                "{theme}: {votes:?} in {frame:?}"
+            );
+        }
+    }
+
     #[test]
     fn poll_results_open_only_with_votes_and_ballots_send_choices() {
         for voted in [false, true] {
