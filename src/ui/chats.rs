@@ -179,7 +179,7 @@ fn column(app: &mut App, ui: &mut egui::Ui) {
         .is_some();
     if copy || !app.palette.vibrant() || !crate::backdrop::blur() {
         // Last frame's list says whether it is scrolled: the body resets it.
-        let scrolled = list_scrolled(ui.ctx());
+        let scrolled = list_offset(ui.ctx()) > 0.0;
         let head = header(app, ui);
         body(app, ui);
         if scrolled {
@@ -194,34 +194,22 @@ fn column(app: &mut App, ui: &mut egui::Ui) {
     let top = area.top() - HEADER_DROP;
     let layer = egui::LayerId::new(egui::Order::Middle, ui.id().with("chat-list-header"));
     let reach_id = layer.id.with("reach");
-    ui.scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
-        // A click in a gap of the header must not reach a row scrolled
-        // under it.
-        if let Some(last) = ui.ctx().data(|data| data.get_temp::<Rect>(reach_id)) {
-            ui.interact(last, reach_id, Sense::click_and_drag());
-        }
-        let glass = ui.painter().add(egui::Shape::Noop);
-        let veil = ui.painter().add(egui::Shape::Noop);
-        let _ = header(app, ui);
-        let bar = ui.min_rect();
-        let reach = Rect::from_x_y_ranges(area.x_range(), top..=bar.bottom());
-        // Fully frosted down to the filters, so no row under the header can
-        // be read, then easing off over the tail below them.
-        let frosted = reach.with_max_y(reach.bottom() + FROST_TAIL);
-        let ease = FROST_TAIL + FROST_OVERLAP;
-        ui.painter()
-            .set(glass, super::glass::sheet_progressive(frosted, ease));
-        ui.painter().set(
-            veil,
-            conversation::header_veil(
-                app.palette.vibrant_header(app.palette.column()),
-                frosted,
-                ease,
-                0.0,
-            ),
-        );
-        ui.ctx().data_mut(|data| data.insert_temp(reach_id, reach));
-    });
+    let (glass, veil, reach) = ui
+        .scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
+            // A click in a gap of the header must not reach a row scrolled
+            // under it.
+            if let Some(last) = ui.ctx().data(|data| data.get_temp::<Rect>(reach_id)) {
+                ui.interact(last, reach_id, Sense::click_and_drag());
+            }
+            let glass = ui.painter().add(egui::Shape::Noop);
+            let veil = ui.painter().add(egui::Shape::Noop);
+            let _ = header(app, ui);
+            let bar = ui.min_rect();
+            let reach = Rect::from_x_y_ranges(area.x_range(), top..=bar.bottom());
+            ui.ctx().data_mut(|data| data.insert_temp(reach_id, reach));
+            (glass, veil, reach)
+        })
+        .inner;
     // The list starts where the header's layer left the panel's cursor, and
     // its scroll areas reach back up behind the header from there.
     let inset = ui.available_rect_before_wrap().top() - top;
@@ -230,6 +218,28 @@ fn column(app: &mut App, ui: &mut egui::Ui) {
     body(app, ui);
     ui.ctx()
         .data_mut(|data| data.remove::<f32>(header_inset_id()));
+    // At rest nothing lies under the header, and the frost would only smear
+    // the first row's colour up out of its card. The tail grows in over the
+    // first points scrolled, so it never appears at once.
+    let scrolled = list_offset(ui.ctx());
+    if scrolled > 0.0 {
+        let tail = FROST_TAIL * (scrolled / FROST_TAIL).min(1.0);
+        // Fully frosted down to the filters, so no row under the header can
+        // be read, then easing off over the tail below them.
+        let frosted = reach.with_max_y(reach.bottom() + tail);
+        let ease = tail + FROST_OVERLAP;
+        let painter = ui.painter().clone().with_layer_id(layer);
+        painter.set(glass, super::glass::sheet_progressive(frosted, ease));
+        painter.set(
+            veil,
+            conversation::header_veil(
+                app.palette.vibrant_header(app.palette.column()),
+                frosted,
+                ease,
+                0.0,
+            ),
+        );
+    }
 }
 
 /// How far the list's scroll areas reach up under the frosted header while
@@ -238,9 +248,10 @@ fn header_inset_id() -> egui::Id {
     egui::Id::new("chat-list-header-inset")
 }
 
-/// Whether the list under the header was scrolled off its top when it was
-/// last drawn, so the plain header draws a hairline over it.
-fn list_scrolled_id() -> egui::Id {
+/// How far the list under the header was scrolled off its top when it was
+/// last drawn: the plain header draws a hairline over a scrolled list, and
+/// the frosted one its frost.
+fn list_offset_id() -> egui::Id {
     egui::Id::new("chat-list-scrolled")
 }
 
@@ -250,15 +261,15 @@ fn list_top_id() -> egui::Id {
     egui::Id::new("chat-list-scroll-top")
 }
 
-fn list_scrolled(ctx: &egui::Context) -> bool {
-    ctx.data(|data| data.get_temp::<bool>(list_scrolled_id()))
-        .unwrap_or(false)
+fn list_offset(ctx: &egui::Context) -> f32 {
+    ctx.data(|data| data.get_temp::<f32>(list_offset_id()))
+        .unwrap_or(0.0)
 }
 
 /// Notes that the list under the header is `offset` points down.
 fn note_scrolled(ctx: &egui::Context, offset: f32) {
     if offset > 0.5 {
-        ctx.data_mut(|data| data.insert_temp(list_scrolled_id(), true));
+        ctx.data_mut(|data| data.insert_temp(list_offset_id(), offset));
     }
 }
 
@@ -387,7 +398,7 @@ fn show_rows_under(
 /// whether it is scrolled.
 fn body(app: &mut App, ui: &mut egui::Ui) {
     ui.ctx().data_mut(|data| {
-        data.insert_temp(list_scrolled_id(), false);
+        data.insert_temp(list_offset_id(), 0.0_f32);
         data.remove::<f32>(list_top_id());
     });
     if app.page == Page::Calls {
@@ -3373,7 +3384,13 @@ pub fn preview_icon(last: &crate::model::LastMessage) -> Option<(Icon, bool)> {
     }
     // The English label the summary starts with names the kind; the row only
     // keeps the summary, not the message.
-    Some(match crate::model::summary_label_of(&last.summary)? {
+    label_icon(crate::model::summary_label_of(&last.summary)?)
+}
+
+/// The glyph for a kind of message by its content label in English, and
+/// whether it is drawn in the danger colour.
+pub(super) fn label_icon(label: &str) -> Option<(Icon, bool)> {
+    Some(match label {
         "Photo" | "View once photo" => (Icon::Image, false),
         "GIF" => (Icon::Gif, false),
         "Video" | "Video message" | "View once video" => (Icon::Video, false),

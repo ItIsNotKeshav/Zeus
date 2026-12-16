@@ -340,13 +340,14 @@ Component rules are shared defaults. A screen may depart from them when the cont
 - Use bubble shape, background, and alignment to clarify authorship without making the conversation visually noisy.
 - Do not force every type of message into the exact same geometry. Media, voice messages, polls, replies, system events, and long text have different content needs.
 - Maintain readable text line lengths, stable spacing between consecutive messages, and clear grouping when messages belong together.
-- Make quoted/replied-to content visibly subordinate to the current message but still readable.
+- Make quoted/replied-to content visibly subordinate to the current message but still readable. A quote of media leads with its kind's icon, in the bubble and above the composer alike.
 - Reactions, delivery indicators, and timestamps must not collide with text or become clipped at narrow widths.
 - Support long URLs, RTL scripts, emoji sequences, and media dimensions without breaking the timeline layout.
 
 ### Composer and attachments
 
 - Visually connect the composer to the active conversation without merging it into the message content.
+- Strips and suggestion lists over the composer are its own surface: the same fill, made opaque, and the same hairline (`strip_surface`).
 - Keep text entry, attachment actions, emoji/sticker controls, voice controls, and send action spatially coherent.
 - Ensure the send action is distinguishable when enabled and unavailable when there is no sendable content, according to the product's behavior.
 - A multiline draft should grow or scroll predictably and must not obscure the latest conversation messages.

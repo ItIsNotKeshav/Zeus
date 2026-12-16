@@ -2839,10 +2839,10 @@ fn last_line<R>(ui: &mut egui::Ui, line: f32, add: impl FnOnce(&mut egui::Ui) ->
         .inner
 }
 
-/// The rounded field that holds the composer's controls, or the recorder.
-fn composer_pill(palette: &Palette) -> Frame {
-    // Glass over a vibrant conversation, as the header's.
-    let (fill, edge) = if palette.vibrant() {
+/// The fill and the edge of the composer's field: glass over a vibrant
+/// conversation, as the header's.
+fn composer_surface(palette: &Palette) -> (Color32, Stroke) {
+    if palette.vibrant() {
         (
             palette.menu_glass(),
             Stroke::new(theme::OUTLINE_STROKE, palette.text.gamma_multiply(0.16)),
@@ -2852,7 +2852,12 @@ fn composer_pill(palette: &Palette) -> Frame {
             palette.bubble_in,
             Stroke::new(theme::OUTLINE_STROKE, palette.outline),
         )
-    };
+    }
+}
+
+/// The rounded field that holds the composer's controls, or the recorder.
+fn composer_pill(palette: &Palette) -> Frame {
+    let (fill, edge) = composer_surface(palette);
     Frame::new()
         .fill(fill)
         .stroke(edge)
@@ -2929,21 +2934,28 @@ fn strip_gap(ui: &mut egui::Ui) {
 /// lists: rounder than a bubble, closer to the composer's own ends.
 const STRIP_RADIUS: u8 = 22;
 
-/// The frame of a strip above the composer (reply, edit, unsent voice).
-/// Like the composer it takes the incoming bubble's colour, which in the
-/// light theme is white on the chat rather than the grey interface surface.
-/// Its content starts 14 points in, so a reply's accent bar lines up with
-/// the composer's plus below it.
-fn strip_frame(palette: &Palette) -> Frame {
+/// What floats over the composer (strips and suggestion lists) is made of:
+/// the composer's own fill and edge, so they read as one piece with it. The
+/// fill is the glass as it looks over the plain chat but solid, since the
+/// messages it covers are not frosted.
+fn strip_surface(palette: &Palette) -> Frame {
+    let (fill, edge) = composer_surface(palette);
     Frame::new()
-        .fill(palette.bubble_in)
+        .fill(palette.chat.blend(fill))
+        .stroke(edge)
         .corner_radius(CornerRadius::same(STRIP_RADIUS))
-        .inner_margin(Margin {
-            left: 14,
-            right: 10,
-            top: 6,
-            bottom: 6,
-        })
+}
+
+/// The frame of a strip above the composer (reply, edit, unsent voice). Its
+/// content starts 14 points in, so a reply's accent bar lines up with the
+/// composer's plus below it.
+fn strip_frame(palette: &Palette) -> Frame {
+    strip_surface(palette).inner_margin(Margin {
+        left: 14,
+        right: 10,
+        top: 6,
+        bottom: 6,
+    })
 }
 
 /// The link preview that goes with the message being written: "Loading
@@ -2989,10 +3001,7 @@ pub(crate) fn link_preview_strip_id() -> egui::Id {
 /// The emoji and @mention suggestion lists, raised above the composer like
 /// the strips, with the same fill and corners.
 fn suggestion_frame(palette: &Palette) -> Frame {
-    Frame::new()
-        .fill(palette.bubble_in)
-        .corner_radius(CornerRadius::same(STRIP_RADIUS))
-        .inner_margin(Margin::same(SUGGESTION_INSET))
+    strip_surface(palette).inner_margin(Margin::same(SUGGESTION_INSET))
 }
 
 /// Space between a suggestion list's edge and its rows.
@@ -3039,13 +3048,14 @@ fn unsent_voice_strip(app: &mut App, ui: &mut egui::Ui, seconds: u32) {
 
 fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
+    let locale = app.locale;
     strip_frame(&palette).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             theme::icon(ui, Icon::Pencil, 16.0, palette.accent);
             theme::text(
                 ui,
-                "Editing message",
+                crate::i18n::gettext(locale, "Editing message"),
                 theme::semibold(theme::TEXT_CAPTION),
                 palette.accent,
             );
@@ -3056,7 +3066,7 @@ fn edit_strip(app: &mut App, ui: &mut egui::Ui) {
                     16.0,
                     palette.secondary,
                     palette.text,
-                    "Stop editing (Esc)",
+                    &crate::i18n::gettext(locale, "Stop editing (Esc)"),
                 )
                 .clicked()
                 {
@@ -6131,7 +6141,7 @@ pub(super) fn bubble_radius(palette: &Palette) -> u8 {
 }
 
 /// Room around a text bubble's contents in `palette`'s style.
-fn text_bubble_margin(palette: &Palette) -> Margin {
+pub(super) fn text_bubble_margin(palette: &Palette) -> Margin {
     match palette.bubbles {
         theme::BubbleStyle::Messages => MESSAGES_BUBBLE_MARGIN,
         theme::BubbleStyle::Nothing => NOTHING_TEXT_MARGIN,
@@ -6656,14 +6666,9 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
 const QUOTE_MIN_WIDTH: f32 = 120.0;
 
 /// Width a quote card wants: its name or summary on one line, whichever is
-/// wider, plus the bar, padding, thumbnail and bleed `quote_block` adds.
+/// wider, plus the bar, padding, glyph, thumbnail and bleed `quote_block` adds.
 fn quote_natural_width(ui: &egui::Ui, view: &View<'_>, quoted: &crate::model::Quoted) -> f32 {
-    let mine = view.me == Some(quoted.sender.as_str());
-    let who = if mine {
-        "You".to_owned()
-    } else {
-        (view.names_or)(&quoted.sender, quoted.sender_name.as_deref())
-    };
+    let who = quoted_name(view, quoted);
     let summary = markup::plain(
         &quoted.summary_in(view.locale),
         &quote_mentions(view, quoted),
@@ -6674,11 +6679,12 @@ fn quote_natural_width(ui: &egui::Ui, view: &View<'_>, quoted: &crate::model::Qu
             .size()
             .x
     };
+    let glyph = quoted_icon(quoted).map_or(0.0, |_| QUOTE_ICON + theme::SPACE_XS);
     let text = line(who, theme::semibold(theme::TEXT_CAPTION))
-        .max(line(summary, theme::regular(theme::TEXT_CAPTION)));
+        .max(glyph + line(summary, theme::regular(theme::TEXT_CAPTION)));
     let (bleed, _) = edge_card(ui, &view.palette, QUOTE_RADIUS);
     let right = if quoted_picture(view, quoted).is_some() {
-        6.0 + 7.0 + 2.0 * theme::regular(12.5).size * 1.25 + QUOTE_PICTURE_GAP
+        QUOTE_PICTURE + QUOTE_PICTURE_GAP
     } else {
         f32::from(QUOTE_SIDE)
     };
@@ -6744,14 +6750,64 @@ const QUOTE_BAR: f32 = 4.0;
 const QUOTE_RADIUS: u8 = 12;
 /// Room between a quote's text and the picture it quotes.
 const QUOTE_PICTURE_GAP: f32 = 8.0;
+/// Width of the picture at a quote's right edge: about as wide as the
+/// card's two lines of text are tall with their padding.
+const QUOTE_PICTURE: f32 = 44.0;
+/// Size of the glyph before a quote's words that says what kind of message
+/// it quotes.
+const QUOTE_ICON: f32 = theme::TEXT_CAPTION;
+
+/// How tall a line of a quote's text is.
+fn caption_height(ui: &egui::Ui) -> f32 {
+    ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(theme::TEXT_CAPTION)))
+}
+
+/// What a quoted message says, on one line after the glyph of its kind.
+fn quoted_line(ui: &mut egui::Ui, glyph: Option<Icon>, summary: &str, color: Color32) {
+    ui.allocate_ui_with_layout(
+        vec2(ui.available_width(), caption_height(ui)),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = theme::SPACE_XS;
+            if let Some(glyph) = glyph {
+                theme::icon(ui, glyph, QUOTE_ICON, color);
+            }
+            widgets::rich_text(ui, summary, theme::regular(theme::TEXT_CAPTION), color);
+        },
+    );
+}
+
+/// Who wrote the message a reply quotes.
+fn quoted_name(view: &View<'_>, quoted: &crate::model::Quoted) -> String {
+    if view.me == Some(quoted.sender.as_str()) {
+        crate::i18n::gettext(view.locale, "You").into_owned()
+    } else {
+        (view.names_or)(&quoted.sender, quoted.sender_name.as_deref())
+    }
+}
+
+/// The glyph for the kind of message a reply quotes, as the chat list leads
+/// its preview with. Text has none.
+fn quoted_icon(quoted: &crate::model::Quoted) -> Option<Icon> {
+    if quoted.labelled == Some(false) {
+        return None;
+    }
+    let label = crate::model::summary_label_of(&quoted.summary)?;
+    super::chats::label_icon(label).map(|(icon, _)| icon)
+}
+
+/// The message a quote points at, when it is loaded in this chat.
+fn quoted_original<'a>(view: &View<'a>, quoted: &crate::model::Quoted) -> Option<&'a Message> {
+    if quoted.chat.is_some() {
+        return None;
+    }
+    view.messages.iter().rev().find(|row| row.id == quoted.id)
+}
 
 /// The thumbnail of the photo or video a quote points at, when that message
 /// is loaded in this chat, as WhatsApp shows it beside the quoted words.
 fn quoted_picture<'a>(view: &View<'a>, quoted: &crate::model::Quoted) -> Option<&'a [u8]> {
-    if quoted.chat.is_some() {
-        return None;
-    }
-    let original = view.messages.iter().rev().find(|row| row.id == quoted.id)?;
+    let original = quoted_original(view, quoted)?;
     if !matches!(
         original.content,
         Content::Image { .. } | Content::Video { .. }
@@ -6762,6 +6818,73 @@ fn quoted_picture<'a>(view: &View<'a>, quoted: &crate::model::Quoted) -> Option<
         .thumbnail
         .as_deref()
         .filter(|bytes| !bytes.is_empty())
+}
+
+/// Draws the picture a quote points at in `slot`.
+fn paint_quoted_picture(
+    ui: &egui::Ui,
+    view: &View<'_>,
+    quoted: &crate::model::Quoted,
+    bytes: &[u8],
+    slot: Rect,
+    corners: CornerRadius,
+) {
+    let video = quoted_original(view, quoted)
+        .is_some_and(|original| matches!(original.content, Content::Video { .. }));
+    paint_small_picture(ui, (&view.chat.id, &quoted.id), bytes, slot, corners, video);
+}
+
+/// Draws the thumbnail of `message` in `chat`, both by their ids, in `slot`,
+/// cropped to its middle. A video's carries a play mark.
+fn paint_small_picture(
+    ui: &egui::Ui,
+    (chat, message): (&str, &str),
+    bytes: &[u8],
+    slot: Rect,
+    corners: CornerRadius,
+    video: bool,
+) {
+    // The same key the photo's own bubble draws with, so both share a texture.
+    let uri = thumbnail_uri(ui.ctx(), chat, message, bytes);
+    if let Ok(egui::load::TexturePoll::Ready { texture }) =
+        egui::Image::new(uri).load_for_size(ui.ctx(), slot.size())
+    {
+        egui::Image::from_texture(texture)
+            .uv(super::bubbles::cover_uv(texture.size, slot.size()))
+            .corner_radius(corners)
+            .paint_at(ui, slot);
+    }
+    if video {
+        paint_play_mark(ui, slot);
+    }
+}
+
+/// How dark the disc under a small play mark is.
+const PLAY_MARK_SCRIM: u8 = 140;
+
+/// The play mark over a video's small picture, so it is not taken for a
+/// photo.
+fn paint_play_mark(ui: &egui::Ui, slot: Rect) {
+    let side = (slot.size().min_elem() * 0.5).min(theme::SPACE_XL);
+    ui.painter().circle_filled(
+        slot.center(),
+        side / 2.0,
+        Color32::from_black_alpha(PLAY_MARK_SCRIM),
+    );
+    theme::paint_icon(ui, Icon::Play, slot, side * 0.55, Color32::WHITE);
+}
+
+/// Goes to the message a quote points at, in this chat or the one it was
+/// quoted from.
+fn follow_quote(quoted: &crate::model::Quoted, actions: &mut Vec<Action>) {
+    if let Some(chat) = &quoted.chat {
+        actions.push(Action::OpenMessage {
+            chat: chat.clone(),
+            message: quoted.id.clone(),
+        });
+    } else {
+        actions.push(Action::ScrollTo(quoted.id.clone()));
+    }
 }
 
 /// Draws a stored quote and routes navigation to its source conversation.
@@ -6839,11 +6962,7 @@ fn quote_block(
 ) {
     let palette = view.palette;
     let mine = view.me == Some(quoted.sender.as_str());
-    let who = if mine {
-        "You".to_owned()
-    } else {
-        (view.names_or)(&quoted.sender, quoted.sender_name.as_deref())
-    };
+    let who = quoted_name(view, quoted);
     let summary = markup::plain(
         &quoted.summary_in(view.locale),
         &quote_mentions(view, quoted),
@@ -6869,15 +6988,13 @@ fn quote_block(
     });
     let (bleed, radius) = edge_card(ui, &palette, QUOTE_RADIUS);
     let picture = quoted_picture(view, quoted);
-    // The picture takes a square at the card's right edge, as tall as the
-    // two lines of text with their padding.
-    let picture_side = 6.0 + 7.0 + 2.0 * theme::regular(12.5).size * 1.25;
+    let glyph = quoted_icon(quoted);
     // The same room on both sides of the text: after the bar and before the
     // card's right edge, or the picture.
     let padding = Margin {
         left: QUOTE_BAR as i8 + QUOTE_SIDE,
         right: if picture.is_some() {
-            (picture_side + QUOTE_PICTURE_GAP).round() as i8
+            (QUOTE_PICTURE + QUOTE_PICTURE_GAP) as i8
         } else {
             QUOTE_SIDE
         },
@@ -6905,36 +7022,21 @@ fn quote_block(
                         theme::semibold(theme::TEXT_CAPTION),
                         colours.name,
                     );
-                    widgets::rich_text(
-                        ui,
-                        &summary,
-                        theme::regular(theme::TEXT_CAPTION),
-                        colours.text,
-                    );
+                    quoted_line(ui, glyph, &summary, colours.text);
                 },
             );
         })
         .response;
     let card = response.rect - bleed;
     if let Some(bytes) = picture {
-        let side = card.height();
-        let slot = Rect::from_min_size(pos2(card.max.x - side, card.min.y), vec2(side, side));
-        // The same key the photo's own bubble draws with, so both share a texture.
-        let uri = thumbnail_uri(ui.ctx(), &view.chat.id, &quoted.id, bytes);
-        if let Ok(egui::load::TexturePoll::Ready { texture }) =
-            egui::Image::new(uri).load_for_size(ui.ctx(), slot.size())
-        {
-            // Cropped to the middle square rather than squeezed into it.
-            egui::Image::from_texture(texture)
-                .uv(crate::video::square_uv(texture.size.x, texture.size.y))
-                .corner_radius(CornerRadius {
-                    nw: 0,
-                    sw: 0,
-                    ne: radius,
-                    se: radius,
-                })
-                .paint_at(ui, slot);
-        }
+        let slot = card.with_min_x(card.max.x - QUOTE_PICTURE);
+        let corners = CornerRadius {
+            nw: 0,
+            sw: 0,
+            ne: radius,
+            se: radius,
+        };
+        paint_quoted_picture(ui, view, quoted, bytes, slot, corners);
     }
     // The bar is the card's own left edge, cut to its rounded corners.
     widgets::quote_bar(
@@ -6955,14 +7057,7 @@ fn quote_block(
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.clicked() {
-        if let Some(chat) = &quoted.chat {
-            actions.push(Action::OpenMessage {
-                chat: chat.clone(),
-                message: quoted.id.clone(),
-            });
-        } else {
-            actions.push(Action::ScrollTo(quoted.id.clone()));
-        }
+        follow_quote(quoted, actions);
     }
 }
 
@@ -15747,6 +15842,26 @@ mod reaction_tests {
         let quoted = quote_colours(&file, true, || tint);
         assert_eq!((quoted.name, quoted.bar), (tint, tint));
         assert_eq!(quoted.fill, file.window.gamma_multiply(0.35));
+    }
+
+    /// A strip over the composer is the composer's own surface, hairline and
+    /// all, and opaque: it lies over the newest messages.
+    #[test]
+    fn strips_match_the_composer_and_hide_what_is_under_them() {
+        for palette in [
+            Palette::dark(),
+            Palette::light(),
+            Palette::nothing_dark(),
+            Palette::nothing_light(),
+            Palette::messages(),
+            Palette::messages_light(),
+        ] {
+            let (fill, edge) = composer_surface(&palette);
+            let strip = strip_frame(&palette);
+            assert!(strip.fill.is_opaque(), "{palette:?}");
+            assert_eq!(strip.fill, palette.chat.blend(fill));
+            assert_eq!(strip.stroke, edge);
+        }
     }
 
     #[test]

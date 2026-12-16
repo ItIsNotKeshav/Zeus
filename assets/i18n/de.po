@@ -589,6 +589,23 @@ msgstr "Antworten"
 msgid "Reply privately"
 msgstr "Privat antworten"
 
+#: src/ui/conversation/composer.rs
+#, rust-format
+msgid "Replying to {name}"
+msgstr "Antwort an {name}"
+
+#: src/ui/conversation/composer.rs
+msgid "Cancel reply (Esc)"
+msgstr "Antwort abbrechen (Esc)"
+
+#: src/ui/conversation.rs src/ui/conversation/bubble.rs
+msgid "Editing message"
+msgstr "Nachricht wird bearbeitet"
+
+#: src/ui/conversation.rs
+msgid "Stop editing (Esc)"
+msgstr "Bearbeitung beenden (Esc)"
+
 #: src/ui/conversation.rs:5642 src/ui/conversation.rs:5982
 msgid "Star"
 msgstr "Markieren"

@@ -554,6 +554,7 @@ fn header(
                 )
         });
     let message = preview.message().to_owned();
+    let byline = item.map(|item| byline(app, chat, &message, item.timestamp));
     // The file already on the computer, when the item has one: the header
     // offers Save as for it, as the message menu does, instead of fetching it
     // again and leaving the viewer.
@@ -632,7 +633,7 @@ fn header(
                 // Zoom is for a picture: a clip fills the stage at its own shape,
                 // so the controls are left out while one is on screen.
                 if !clip {
-                    ui.add_space(crate::theme::SPACE_S);
+                    group_rule(ui, &palette);
                     // Right to left: zoom in, the current scale, zoom out.
                     if theme::icon_button(
                         ui,
@@ -683,7 +684,7 @@ fn header(
                 // What the message itself can do, when the viewer knows which one
                 // it is. A picture opened on its own has nothing to act on.
                 if has_message {
-                    ui.add_space(crate::theme::SPACE_S);
+                    group_rule(ui, &palette);
                     if theme::icon_button(
                         ui,
                         Icon::Reply,
@@ -796,21 +797,50 @@ fn header(
                         actions.push(Action::CloseImagePreview);
                         actions.push(Action::ScrollTo(message.clone()));
                     }
-                    ui.add_space(crate::theme::SPACE_S);
+                    ui.add_space(crate::theme::SPACE_L);
                 }
                 // Last, so it takes what the actions left, scrolling if it needs
                 // more rather than drawn under them.
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    crate::ui::widgets::scrolling_text(
-                        ui,
-                        &title,
-                        theme::semibold(theme::TEXT_BODY),
-                        palette.text,
-                        palette.overlay,
+                    let line = |size| ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(size)));
+                    let height = line(theme::TEXT_BODY)
+                        + byline.as_ref().map_or(0.0, |_| line(theme::TEXT_CAPTION));
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width(), height),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            crate::ui::widgets::scrolling_text(
+                                ui,
+                                &title,
+                                theme::semibold(theme::TEXT_BODY),
+                                palette.text,
+                                palette.overlay,
+                            );
+                            if let Some(byline) = &byline {
+                                theme::text(
+                                    ui,
+                                    byline,
+                                    theme::regular(theme::TEXT_CAPTION),
+                                    palette.secondary,
+                                );
+                            }
+                        },
                     );
                 });
             });
         },
+    );
+}
+
+/// The hairline between two groups of the header's buttons: what the message
+/// can do, the zoom, and the file with Close.
+fn group_rule(ui: &mut egui::Ui, palette: &theme::Palette) {
+    let (rect, _) = ui.allocate_exact_size(vec2(theme::SPACE_M, theme::SPACE_XL), Sense::hover());
+    ui.painter().vline(
+        rect.center().x,
+        rect.y_range(),
+        egui::Stroke::new(theme::OUTLINE_STROKE, palette.outline),
     );
 }
 
@@ -1999,6 +2029,28 @@ fn fit(size: Vec2, max: Vec2) -> Vec2 {
     }
     let scale = (max.x / size.x).min(max.y / size.y);
     size * scale
+}
+
+/// When the message on screen was sent, and by whom where the title does not
+/// say: an album runs through a whole chat, and its title names only that.
+pub(crate) fn byline(app: &App, chat: &str, message: &str, timestamp: i64) -> String {
+    let when = crate::util::moment_stamp(app.locale, timestamp);
+    let group = app.chat(chat).is_some_and(|known| known.is_group());
+    let sender = app
+        .conversations
+        .get(chat)
+        .and_then(|conversation| conversation.message(message))
+        .and_then(|row| {
+            if row.from_me {
+                Some(crate::i18n::gettext(app.locale, "You").into_owned())
+            } else {
+                group.then(|| app.display_name_or(&row.sender, row.sender_name.as_deref()))
+            }
+        });
+    match sender {
+        Some(sender) => format!("{sender} · {when}"),
+        None => when,
+    }
 }
 
 #[cfg(test)]

@@ -584,6 +584,23 @@ msgstr "Yanıtla"
 msgid "Reply privately"
 msgstr "Özel olarak yanıtla"
 
+#: src/ui/conversation/composer.rs
+#, rust-format
+msgid "Replying to {name}"
+msgstr "Yanıtlanan: {name}"
+
+#: src/ui/conversation/composer.rs
+msgid "Cancel reply (Esc)"
+msgstr "Yanıtı iptal et (Esc)"
+
+#: src/ui/conversation.rs src/ui/conversation/bubble.rs
+msgid "Editing message"
+msgstr "Mesaj düzenleniyor"
+
+#: src/ui/conversation.rs
+msgid "Stop editing (Esc)"
+msgstr "Düzenlemeyi bırak (Esc)"
+
 #: src/ui/conversation.rs:5642 src/ui/conversation.rs:5982
 msgid "Star"
 msgstr "Yıldızla"

@@ -586,6 +586,23 @@ msgstr "Balas"
 msgid "Reply privately"
 msgstr "Balas secara pribadi"
 
+#: src/ui/conversation/composer.rs
+#, rust-format
+msgid "Replying to {name}"
+msgstr "Membalas {name}"
+
+#: src/ui/conversation/composer.rs
+msgid "Cancel reply (Esc)"
+msgstr "Batalkan balasan (Esc)"
+
+#: src/ui/conversation.rs src/ui/conversation/bubble.rs
+msgid "Editing message"
+msgstr "Mengedit pesan"
+
+#: src/ui/conversation.rs
+msgid "Stop editing (Esc)"
+msgstr "Berhenti mengedit (Esc)"
+
 #: src/ui/conversation.rs:5642 src/ui/conversation.rs:5982
 msgid "Star"
 msgstr "Beri bintang"

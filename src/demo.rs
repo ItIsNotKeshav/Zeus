@@ -17027,7 +17027,8 @@ mod tests {
                     output.textures_delta.clear();
                     if let Some(tree) = output.platform_output.accesskit_update {
                         for (_, node) in tree.nodes {
-                            if node.label() == Some("Cancel reply (Esc)")
+                            let label = crate::i18n::gettext(locale, "Cancel reply (Esc)");
+                            if node.label() == Some(label.as_ref())
                                 && let Some(bounds) = node.bounds()
                             {
                                 let scale = ctx.pixels_per_point() as f64;
@@ -20614,6 +20615,26 @@ mod bubble_detail_tests {
                 );
             }
         }
+    }
+
+    /// The picture viewer's second line: the time alone in a chat with one
+    /// person, whom the title names, and the sender with it for our own.
+    #[test]
+    fn the_viewer_names_a_sender_its_title_does_not() {
+        let mut app = app();
+        apply_flags(&mut app, Some("preview"));
+        let chat = app.open_chat.clone().expect("demo chat");
+        let at = 1_773_237_600;
+        let when = crate::util::moment_stamp(app.locale, at);
+        let byline = |app: &App| crate::ui::image_preview::byline(app, &chat, "preview-0", at);
+        assert_eq!(byline(&app), when);
+        app.account_mut()
+            .conversations
+            .get_mut(&chat)
+            .and_then(|conversation| conversation.message_mut("preview-0"))
+            .expect("the first photo")
+            .from_me = true;
+        assert_eq!(byline(&app), format!("You · {when}"));
     }
 
     fn photos() -> (App, egui::Context) {

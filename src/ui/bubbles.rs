@@ -934,7 +934,7 @@ fn lay_out_tiles(tiles: &[Tile], room: f32) -> (Vec<Rect>, f32) {
 
 /// The part of a picture `size` large that covers a tile shaped like
 /// `frame`, from its middle.
-fn cover_uv(size: Vec2, frame: Vec2) -> Rect {
+pub(super) fn cover_uv(size: Vec2, frame: Vec2) -> Rect {
     if size.x <= 0.0 || size.y <= 0.0 || frame.x <= 0.0 || frame.y <= 0.0 {
         return Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     }

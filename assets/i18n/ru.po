@@ -590,6 +590,23 @@ msgstr "Ответить"
 msgid "Reply privately"
 msgstr "Ответить лично"
 
+#: src/ui/conversation/composer.rs
+#, rust-format
+msgid "Replying to {name}"
+msgstr "Ответ: {name}"
+
+#: src/ui/conversation/composer.rs
+msgid "Cancel reply (Esc)"
+msgstr "Отменить ответ (Esc)"
+
+#: src/ui/conversation.rs src/ui/conversation/bubble.rs
+msgid "Editing message"
+msgstr "Изменение сообщения"
+
+#: src/ui/conversation.rs
+msgid "Stop editing (Esc)"
+msgstr "Прекратить изменение (Esc)"
+
 #: src/ui/conversation.rs:5642 src/ui/conversation.rs:5982
 msgid "Star"
 msgstr "Отметить"

@@ -577,6 +577,23 @@ msgstr "回复"
 msgid "Reply privately"
 msgstr "私下回复"
 
+#: src/ui/conversation/composer.rs
+#, rust-format
+msgid "Replying to {name}"
+msgstr "正在回复 {name}"
+
+#: src/ui/conversation/composer.rs
+msgid "Cancel reply (Esc)"
+msgstr "取消回复 (Esc)"
+
+#: src/ui/conversation.rs src/ui/conversation/bubble.rs
+msgid "Editing message"
+msgstr "正在编辑消息"
+
+#: src/ui/conversation.rs
+msgid "Stop editing (Esc)"
+msgstr "停止编辑 (Esc)"
+
 #: src/ui/conversation.rs:5642 src/ui/conversation.rs:5982
 msgid "Star"
 msgstr "加星标"
