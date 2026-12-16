@@ -1018,6 +1018,7 @@ pub async fn run(
         older_ids_match: false,
         interactive_sending: HashMap::new(),
         awaiting_ack: HashMap::new(),
+        send_turns: HashMap::new(),
         early_acks: HashMap::new(),
         account_session: 0,
         receipts_watch: None,
@@ -1491,6 +1492,8 @@ struct Worker {
     /// Messages we sent that WhatsApp has not acknowledged yet, by id, with
     /// their chat: the first ack's server time replaces their local stamp.
     awaiting_ack: HashMap<String, AwaitingAck>,
+    /// The end of each chat's queue of messages going out.
+    send_turns: HashMap<ChatId, tokio::sync::oneshot::Receiver<()>>,
     /// A server ack that arrived before the send naming it, held briefly.
     early_acks: HashMap<String, disappearing::EarlyAck>,
     /// Bumped when the account stops, so late completions are discarded.
@@ -2526,11 +2529,24 @@ impl Worker {
         let Some(at) = ack.timestamp.filter(|_| ack.error.is_none()) else {
             return;
         };
-        match self.archive.restamp_sent(&chat, &ack.id, at.as_secs()) {
-            Ok(changed) => {
+        let waiting: Vec<&str> = self
+            .awaiting_ack
+            .iter()
+            .filter(|(id, awaiting)| {
+                **id != ack.id && matches!(awaiting, AwaitingAck::Message(other) if *other == chat)
+            })
+            .map(|(id, _)| id.as_str())
+            .collect();
+        match self
+            .archive
+            .restamp_sent(&chat, &ack.id, at.as_secs(), &waiting)
+        {
+            Ok(moved) => {
                 self.awaiting_ack.remove(&ack.id);
-                if changed {
-                    self.emit_message(&chat, &ack.id);
+                for id in &moved {
+                    self.emit_message(&chat, id);
+                }
+                if !moved.is_empty() {
                     self.emit_chat(&chat);
                 }
             }
@@ -6232,6 +6248,16 @@ impl Worker {
         if let Some(existing) = &existing {
             message.content.keep_local_paths(&existing.content);
             keep_live_location_notice(&mut message.content, existing);
+        } else if message.from_me && message.status == Delivery::Pending {
+            // What is sent now goes below everything already here. With this
+            // computer's clock behind the server's, it would land above the
+            // message before it until its own answer came.
+            match self.archive.newest_message_time(&chat) {
+                Ok(newest) => {
+                    message.timestamp = message.timestamp.max(newest.unwrap_or_default());
+                }
+                Err(error) => log::warn!("could not read a chat's newest time: {error}"),
+            }
         }
         if let Err(error) = self.archive.insert_message(&message, raw.as_deref()) {
             log::warn!("could not store a message: {error}");
@@ -10169,15 +10195,7 @@ impl Worker {
             thumbnail,
         };
         self.store_message(row, Some(message.encode_to_vec()), None);
-        tokio::spawn(send_outgoing(
-            client,
-            self.commands.clone(),
-            chat,
-            jid,
-            id,
-            message,
-            expiration,
-        ));
+        self.dispatch(client, chat, jid, id, message, expiration);
     }
 
     /// Builds the outgoing body, its stored content and thumbnail. A preview
@@ -10286,15 +10304,7 @@ impl Worker {
             thumbnail: None,
         };
         self.store_message(row, Some(message.encode_to_vec()), None);
-        tokio::spawn(send_outgoing(
-            client,
-            self.commands.clone(),
-            chat,
-            jid,
-            id,
-            message,
-            expiration,
-        ));
+        self.dispatch(client, chat, jid, id, message, expiration);
     }
 
     /// How many chats these archived messages may go to at once. The
@@ -10368,15 +10378,7 @@ impl Worker {
             // A batch is already going: these follow it, in order.
             return;
         };
-        tokio::spawn(send_outgoing(
-            client,
-            self.commands.clone(),
-            to_chat,
-            jid,
-            id,
-            message,
-            expiration,
-        ));
+        self.dispatch(client, to_chat, jid, id, message, expiration);
     }
 
     /// Starts the next queued forward once `id` reports its first tick, or its
@@ -10393,15 +10395,7 @@ impl Worker {
             return;
         };
         let (to_chat, jid, message, expiration) = job;
-        tokio::spawn(send_outgoing(
-            client,
-            self.commands.clone(),
-            to_chat,
-            jid,
-            id,
-            message,
-            expiration,
-        ));
+        self.dispatch(client, to_chat, jid, id, message, expiration);
     }
 
     /// Rechecks the current privacy and chat state at the worker's send boundary.
@@ -12336,7 +12330,9 @@ impl Worker {
         let expiration = self.apply_ephemeral(chat, &mut message);
         let client = client.clone();
         let parent = id.clone();
+        let mut turn = self.send_turn(chat);
         tokio::spawn(async move {
+            turn.come().await;
             let result = async {
                 let message_id =
                     whatsapp_rust::MessageId::new(&parent).map_err(|error| error.to_string())?;
@@ -12698,6 +12694,34 @@ impl Worker {
         }
     }
 
+    /// The chat's next place in line to send.
+    fn send_turn(&mut self, chat: &str) -> SendTurn {
+        let (done, next) = tokio::sync::oneshot::channel();
+        SendTurn {
+            before: self.send_turns.insert(chat.to_owned(), next),
+            _done: done,
+        }
+    }
+
+    /// Sends a stored message once those sent to the chat before it are on
+    /// their way, so two sent in quick succession arrive in that order.
+    fn dispatch(
+        &mut self,
+        client: Arc<Client>,
+        chat: ChatId,
+        jid: Jid,
+        id: String,
+        message: wa::Message,
+        expiration: Option<u32>,
+    ) {
+        let mut turn = self.send_turn(&chat);
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            turn.come().await;
+            send_outgoing(client, commands, chat, jid, id, message, expiration).await;
+        });
+    }
+
     fn outbound(&mut self, chat: ChatId, row: Message, raw: Vec<u8>) {
         let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(&chat)) else {
             self.emit(Event::Error("Not connected to WhatsApp".to_owned()));
@@ -12711,15 +12735,7 @@ impl Worker {
         let raw = attachment_archive_raw(&message);
         let id = row.id.clone();
         self.store_message(row, Some(raw), None);
-        tokio::spawn(send_outgoing(
-            client,
-            self.commands.clone(),
-            chat,
-            jid,
-            id,
-            message,
-            expiration,
-        ));
+        self.dispatch(client, chat, jid, id, message, expiration);
     }
 
     fn react(&mut self, chat: ChatId, id: String, emoji: String) {
@@ -12973,6 +12989,25 @@ fn apply_ephemeral_expiration(message: &mut wa::Message, expiration: Option<u32>
     message
         .set_ephemeral_expiration(expiration)
         .then_some(expiration)
+}
+
+/// A message's place in its chat's queue of messages going out. The next one
+/// goes when this is dropped, sent or not.
+struct SendTurn {
+    before: Option<tokio::sync::oneshot::Receiver<()>>,
+    _done: tokio::sync::oneshot::Sender<()>,
+}
+
+impl SendTurn {
+    /// How long one message may hold up the next. A send ends as soon as it
+    /// is on the wire, so only a stuck one takes this long.
+    const PATIENCE: Duration = Duration::from_secs(30);
+
+    async fn come(&mut self) {
+        if let Some(before) = self.before.take() {
+            let _ = tokio::time::timeout(Self::PATIENCE, before).await;
+        }
+    }
 }
 
 async fn send_outgoing(
@@ -21424,6 +21459,7 @@ mod receipt_tests {
             older_ids_match: false,
             interactive_sending: HashMap::new(),
             awaiting_ack: HashMap::new(),
+            send_turns: HashMap::new(),
             early_acks: HashMap::new(),
             account_session: 0,
             link_previews_disabled: false,
@@ -24636,6 +24672,80 @@ mod receipt_tests {
         );
         worker.server_ack(&ack("other", "receipt", 90));
         assert_eq!(stamp(&worker, "other"), 300);
+    }
+
+    /// Two messages sent in one second, our clock five seconds behind: the
+    /// window is told of each move in an order that never shows the second
+    /// above the first, and one sent after that still goes below both.
+    #[test]
+    fn messages_sent_together_keep_their_order_as_the_server_answers() {
+        let (mut worker, events, _inbox, _wa) = worker();
+        let send = |worker: &mut Worker, id: &str, at: i64| {
+            worker.store_message(
+                Message {
+                    status: Delivery::Pending,
+                    ..own_message(id, at)
+                },
+                None,
+                None,
+            );
+        };
+        let answer = |worker: &mut Worker, id: &str, at: i64| {
+            worker.server_ack(
+                &wa_events::ServerAck::builder()
+                    .id(id.to_owned())
+                    .class("message".to_owned())
+                    .timestamp(whatsapp_rust::wacore::time::from_secs(at).unwrap())
+                    .build(),
+            );
+        };
+        send(&mut worker, "first", 100);
+        send(&mut worker, "second", 100);
+        while events.try_recv().is_ok() {}
+        answer(&mut worker, "first", 105);
+        let moves: Vec<(String, i64)> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::MessageUpdated(message) => Some((message.id.clone(), message.timestamp)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            moves,
+            [("second".to_owned(), 105), ("first".to_owned(), 105)]
+        );
+        send(&mut worker, "third", 101);
+        answer(&mut worker, "second", 105);
+        answer(&mut worker, "third", 106);
+        let order: Vec<String> = worker
+            .archive
+            .messages(PEER, None, 10)
+            .unwrap()
+            .into_iter()
+            .map(|message| message.id)
+            .collect();
+        assert_eq!(order, ["first", "second", "third"]);
+    }
+
+    /// A chat's messages go out one after the other; another chat's do not
+    /// wait for them, and one that ends without sending lets the next go.
+    #[tokio::test]
+    async fn a_chats_messages_go_out_in_turn() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let mut first = worker.send_turn(PEER);
+        let mut second = worker.send_turn(PEER);
+        let mut elsewhere = worker.send_turn("15550009999@s.whatsapp.net");
+        first.come().await;
+        elsewhere.come().await;
+        let (went, mut seen) = mpsc::unbounded_channel();
+        let next = tokio::spawn(async move {
+            second.come().await;
+            let _ = went.send(());
+        });
+        tokio::task::yield_now().await;
+        assert!(seen.try_recv().is_err(), "the second waits for the first");
+        drop(first);
+        assert_eq!(seen.recv().await, Some(()));
+        next.await.unwrap();
     }
 
     #[test]

@@ -2869,26 +2869,60 @@ impl Archive {
     /// Replaces the local clock's stamp on a message we sent with the time
     /// WhatsApp's server acknowledged it, which incoming messages are stamped
     /// with too, so a reply never sorts above it when this computer's clock is
-    /// ahead. Returns whether the stamp changed.
-    /// The chat's activity follows: an activity time this message set moves
+    /// ahead.
+    /// `waiting` names messages of ours the server has not answered yet.
+    /// Those sent after this one never stay above it, nor those sent before
+    /// it below, so they come along until their own answers place them.
+    /// Returns what moved, ordered so that announcing one at a time never
+    /// shows a message above one sent before it.
+    /// The chat's activity follows: an activity time one of them set moves
     /// to the chat's newest message, and later activity stays.
-    pub fn restamp_sent(&self, chat: &str, id: &str, timestamp: i64) -> Result<bool> {
+    pub fn restamp_sent(
+        &self,
+        chat: &str,
+        id: &str,
+        timestamp: i64,
+        waiting: &[&str],
+    ) -> Result<Vec<String>> {
         let transaction = Batch::begin(&self.connection)?;
-        let Some(old) = transaction
-            .query_row(
-                "SELECT timestamp FROM messages
-                 WHERE chat = ?1 AND id = ?2 AND from_me = 1 AND timestamp != ?3",
-                params![chat, id, timestamp],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?
-        else {
-            return Ok(false);
+        let find = |id: &str| {
+            transaction
+                .query_row(
+                    "SELECT rowid, timestamp FROM messages
+                     WHERE chat = ?1 AND id = ?2 AND from_me = 1",
+                    params![chat, id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()
         };
-        transaction.execute(
-            "UPDATE messages SET timestamp = ?3 WHERE chat = ?1 AND id = ?2",
-            params![chat, id, timestamp],
-        )?;
+        let Some((place, stamp)) = find(id)? else {
+            return Ok(Vec::new());
+        };
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        for other in waiting {
+            match find(other)? {
+                Some((row, at)) if row < place && at > timestamp => before.push((row, at, *other)),
+                Some((row, at)) if row > place && at < timestamp => after.push((row, at, *other)),
+                _ => {}
+            }
+        }
+        before.sort_unstable();
+        after.sort_unstable_by(|a, b| b.cmp(a));
+        let moved: Vec<(i64, &str)> = after
+            .into_iter()
+            .chain(before)
+            .map(|(_, at, id)| (at, id))
+            .chain((stamp != timestamp).then_some((stamp, id)))
+            .collect();
+        let Some(old) = moved.iter().map(|(at, _)| *at).max() else {
+            return Ok(Vec::new());
+        };
+        for (_, id) in &moved {
+            transaction.execute(
+                "UPDATE messages SET timestamp = ?3 WHERE chat = ?1 AND id = ?2",
+                params![chat, id, timestamp],
+            )?;
+        }
         transaction.execute(
             "UPDATE chats SET last_activity = MAX(?3, CASE WHEN last_activity = ?2
                  THEN COALESCE((SELECT MAX(timestamp) FROM messages WHERE chat = ?1), ?3)
@@ -2896,8 +2930,18 @@ impl Archive {
              WHERE id = ?1",
             params![chat, old, timestamp],
         )?;
+        let moved = moved.into_iter().map(|(_, id)| id.to_owned()).collect();
         transaction.commit()?;
-        Ok(true)
+        Ok(moved)
+    }
+
+    /// When the chat's newest message was sent.
+    pub fn newest_message_time(&self, chat: &str) -> Result<Option<i64>> {
+        self.connection.query_row(
+            "SELECT MAX(timestamp) FROM messages WHERE chat = ?1",
+            [chat],
+            |row| row.get(0),
+        )
     }
 
     /// Advances outgoing messages through `timestamp` to `status` and returns changed ids.
@@ -5881,12 +5925,25 @@ pub(crate) mod tests {
             ids(archive.messages(chat, None, 10).unwrap()),
             ["reply", "mine"]
         );
-        assert!(archive.restamp_sent(chat, "mine", 140).unwrap());
-        assert!(!archive.restamp_sent(chat, "mine", 140).unwrap());
+        assert_eq!(
+            archive.restamp_sent(chat, "mine", 140, &[]).unwrap(),
+            ["mine"]
+        );
+        assert!(
+            archive
+                .restamp_sent(chat, "mine", 140, &[])
+                .unwrap()
+                .is_empty()
+        );
         // The chat's activity came from our message and now follows the reply.
         assert_eq!(archive.chat(chat).unwrap().unwrap().last_activity, 150);
         // Only our own messages are restamped.
-        assert!(!archive.restamp_sent(chat, "reply", 100).unwrap());
+        assert!(
+            archive
+                .restamp_sent(chat, "reply", 100, &[])
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(
             archive.message(chat, "reply").unwrap().unwrap().timestamp,
             150
@@ -5895,6 +5952,43 @@ pub(crate) mod tests {
             ids(archive.messages(chat, None, 10).unwrap()),
             ["mine", "reply"]
         );
+    }
+
+    /// Two messages sent in one second keep their order whichever answer
+    /// comes first, and whether our clock runs behind the server's or ahead.
+    #[test]
+    fn messages_sent_together_move_to_the_server_time_in_order() {
+        for (server, answered, other) in [
+            (105, "first", "second"),
+            (95, "first", "second"),
+            (105, "second", "first"),
+            (95, "second", "first"),
+        ] {
+            let archive = Archive::in_memory().unwrap();
+            let chat = "fixture@s.whatsapp.net";
+            archive.ensure_chat(chat, "Fixture").unwrap();
+            for id in ["first", "second"] {
+                archive
+                    .insert_message(&message(chat, id, 100, true), None)
+                    .unwrap();
+            }
+            let order = || {
+                let rows = archive.messages(chat, None, 10).unwrap();
+                rows.into_iter().map(|m| m.id).collect::<Vec<_>>()
+            };
+            let moved = archive
+                .restamp_sent(chat, answered, server, &["first", "second"])
+                .unwrap();
+            assert_eq!(
+                moved.last().map(String::as_str),
+                Some(answered),
+                "{answered} answered at {server}"
+            );
+            assert_eq!(order(), ["first", "second"], "{answered} at {server}");
+            archive.restamp_sent(chat, other, server, &[other]).unwrap();
+            assert_eq!(order(), ["first", "second"], "then {other} at {server}");
+            assert_eq!(archive.chat(chat).unwrap().unwrap().last_activity, server);
+        }
     }
 
     #[test]
