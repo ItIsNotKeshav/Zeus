@@ -4902,7 +4902,15 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                     };
                     let fly = front && !reduce_motion;
                     let names = view.mention_names;
-                    upload_rows(ui, &palette, &uploads, names, view.time_inside, fly);
+                    let inside = view.time_inside;
+                    if let Some(upload) =
+                        upload_rows(ui, &palette, &uploads, names, inside, fly, view.locale)
+                    {
+                        actions.push(Action::CancelUpload {
+                            chat: chat.id.clone(),
+                            upload,
+                        });
+                    }
                     if !typing.is_empty() {
                         typing_indicator(ui, &view, &typing);
                     }

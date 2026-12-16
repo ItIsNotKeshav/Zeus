@@ -3316,6 +3316,11 @@ pub enum Action {
     /// Restricts the in-chat search to a local calendar day.
     SetChatSearchDay(Option<jiff::civil::Date>),
     CloseChat,
+    /// Stops an attachment still on its way, by the X in its progress ring.
+    CancelUpload {
+        chat: ChatId,
+        upload: UploadId,
+    },
     SendText {
         chat: ChatId,
         text: String,

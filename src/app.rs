@@ -815,7 +815,8 @@ pub struct App {
     /// wherever the pointer rests.
     #[cfg(any(test, feature = "demo"))]
     pub demo_carry: Option<String>,
-    /// Demo/test: hold a popup open for a screenshot: `title-menu` (the
+    /// Demo/test: hold a popup open for a screenshot: `edit-message` (our
+    /// newest text, edited in its bubble), `title-menu` (the
     /// chat list's title menu) or `accent-picker` (Appearance's colour
     /// wheel).
     #[cfg(any(test, feature = "demo"))]
@@ -4625,6 +4626,18 @@ impl App {
                 upload,
                 message,
             } => self.end_upload(&chat, upload, message),
+            Event::UploadCancelled { chat, upload } => {
+                let caption = self
+                    .uploads
+                    .iter_mut()
+                    .find(|entry| entry.id == upload && entry.chat == chat)
+                    .and_then(|entry| entry.caption.take());
+                self.end_upload(&chat, upload, None);
+                // What was typed is not lost with the picture it went with.
+                if let Some(caption) = caption {
+                    self.restore_text(&chat, caption);
+                }
+            }
             Event::Typing {
                 chat,
                 sender,
@@ -8382,6 +8395,9 @@ impl App {
                 if let Some(open) = self.open_chat.clone() {
                     self.close_split_pane(&open, ctx);
                 }
+            }
+            Action::CancelUpload { chat, upload } => {
+                self.backend.send(Command::CancelUpload { chat, upload });
             }
             Action::CloseChat => {
                 self.close_info();
