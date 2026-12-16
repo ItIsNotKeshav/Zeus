@@ -52,16 +52,23 @@ pub(crate) fn is_precise(unit: egui::MouseWheelUnit, delta: f32) -> bool {
     }
 }
 
-/// The wheel input over `list` this frame. A wheel notch is not precise, so
+/// Whether the wheel turns `list`: the pointer is over it with no panel,
+/// dialog or viewer in between, as egui's own scroll areas ask. Going by the
+/// place alone, scrolling a PDF pulled at the chat behind it.
+pub(crate) fn takes_wheel(ui: &egui::Ui, list: Rect) -> bool {
+    ui.input(|input| input.pointer.hover_pos().is_some()) && ui.rect_contains_pointer(list)
+}
+
+/// The wheel input `list` takes this frame. A wheel notch is not precise, so
 /// it never stretches the list.
-pub(crate) fn read_wheel(input: &egui::InputState, list: Rect) -> Wheel {
-    if !input
-        .pointer
-        .hover_pos()
-        .is_some_and(|pos| list.contains(pos))
-    {
+pub(crate) fn read_wheel(ui: &egui::Ui, list: Rect) -> Wheel {
+    if !takes_wheel(ui, list) {
         return Wheel::default();
     }
+    ui.input(wheel_events)
+}
+
+fn wheel_events(input: &egui::InputState) -> Wheel {
     let mut precise = false;
     let mut began = false;
     let mut lifted = false;
@@ -320,6 +327,47 @@ mod tests {
             precise: true,
             delta,
             ..Wheel::default()
+        }
+    }
+
+    /// A panel, dialog or viewer over the list keeps the wheel to itself.
+    #[test]
+    fn a_panel_over_the_list_keeps_its_wheel() {
+        for covered in [false, true] {
+            let ctx = egui::Context::default();
+            let list = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
+            let mut wheel = Wheel::default();
+            for _ in 0..3 {
+                let mut output = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(list),
+                        events: vec![
+                            egui::Event::PointerMoved(list.center()),
+                            egui::Event::MouseWheel {
+                                unit: egui::MouseWheelUnit::Point,
+                                delta: egui::vec2(0.0, 40.0),
+                                modifiers: egui::Modifiers::NONE,
+                                phase: egui::TouchPhase::Move,
+                            },
+                        ],
+                        ..Default::default()
+                    },
+                    |ui| {
+                        wheel = read_wheel(ui, list);
+                        if covered {
+                            egui::Area::new(egui::Id::new("panel"))
+                                .order(egui::Order::Foreground)
+                                .fixed_pos(egui::pos2(100.0, 100.0))
+                                .show(ui.ctx(), |ui| {
+                                    ui.allocate_space(egui::vec2(200.0, 200.0));
+                                });
+                        }
+                    },
+                );
+                output.textures_delta.clear();
+            }
+            assert_eq!(wheel.precise, !covered, "covered: {covered}");
+            assert_eq!(wheel.delta != 0.0, !covered, "covered: {covered}");
         }
     }
 

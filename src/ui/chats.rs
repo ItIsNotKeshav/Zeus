@@ -1764,7 +1764,7 @@ fn chat_rows(app: &mut App, ui: &mut egui::Ui, chats: &[usize], to_top: bool, in
     if copy || !ui.is_enabled() || crate::motion::reduced(ui.ctx()) {
         overscroll.clear();
     } else {
-        let wheel = ui.input(|input| super::overscroll::read_wheel(input, list_rect));
+        let wheel = super::overscroll::read_wheel(ui, list_rect);
         overscroll.advance(ui.input(|input| input.time), wheel);
     }
     let stretch = overscroll.position();

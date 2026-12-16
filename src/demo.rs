@@ -13736,6 +13736,44 @@ mod tests {
         assert!(!egui::Popup::is_id_open(&ctx, id.with("popup")));
     }
 
+    /// A swipe over an open PDF stays with the PDF: the chat behind it
+    /// neither scrolls nor stretches, as it does with nothing over it.
+    #[test]
+    fn scrolling_a_pdf_leaves_the_chat_behind_it_alone() {
+        for open in [false, true] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(if open { "pdf" } else { "pdf-card" }));
+            render(&mut app, &ctx);
+            let chat = app.open_chat.clone().expect("the demo's chat");
+            let row = crate::ui::conversation::bubble_id(&chat, "demo-pdf").with("rect");
+            let place = || ctx.data(|data| data.get_temp::<egui::Rect>(row)).unwrap();
+            let before = place();
+            let mut pulled = 0.0_f32;
+            for delta in [-40.0, -40.0, -40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0] {
+                frame_with(
+                    &mut app,
+                    &ctx,
+                    vec![
+                        egui::Event::PointerMoved(egui::pos2(760.0, 400.0)),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0.0, delta),
+                            modifiers: egui::Modifiers::NONE,
+                            phase: egui::TouchPhase::Move,
+                        },
+                    ],
+                );
+                let band = crate::ui::overscroll::Overscroll::load(&ctx, &chat);
+                pulled = pulled
+                    .max(band.position().abs())
+                    .max((place().top() - before.top()).abs());
+            }
+            assert_eq!(pulled > 1.0, !open, "PDF open: {open}, moved {pulled}");
+        }
+    }
+
     #[test]
     fn opening_settings_does_not_write_account_privacy() {
         let mut app = app();

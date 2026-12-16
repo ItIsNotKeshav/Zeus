@@ -3836,18 +3836,15 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     // turn over the message list, before it takes another step.
     let mut key_scroll = conversation.key_scroll.take();
     let list = ui.available_rect_before_wrap();
-    let wheel_over_list = ui.input(|input| {
-        (input.smooth_scroll_delta.y != 0.0
-            || input
-                .raw
-                .events
-                .iter()
-                .any(|event| matches!(event, egui::Event::MouseWheel { .. })))
-            && input
-                .pointer
-                .hover_pos()
-                .is_some_and(|pos| list.contains(pos))
-    });
+    let wheel_over_list = super::overscroll::takes_wheel(ui, list)
+        && ui.input(|input| {
+            input.smooth_scroll_delta.y != 0.0
+                || input
+                    .raw
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
+        });
     // The reaction bar holds the view still.
     let carried = if view.reaction.is_some() {
         0.0
@@ -3913,7 +3910,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     if reduce_motion || !view.animate || view.reaction.is_some() {
         overscroll.clear();
     } else {
-        let wheel = ui.input(|input| super::overscroll::read_wheel(input, list));
+        let wheel = super::overscroll::read_wheel(ui, list);
         overscroll.advance(time, wheel);
     }
     let stretch = overscroll.position();
@@ -4688,20 +4685,21 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                                 // Rows are laid out in full while the anchor
                                 // is set, so the distance is exact.
                                 let distance = response.rect.center().y - viewport.center().y;
-                                let interrupted = ui.input(|input| {
-                                    input.smooth_scroll_delta != Vec2::ZERO
-                                        || input.events.iter().any(|event| {
-                                            matches!(event, egui::Event::MouseWheel { .. })
-                                        })
-                                        || (input.pointer.is_decidedly_dragging()
+                                let interrupted = wheel_over_list
+                                    || carried != 0.0
+                                    || ui.input(|input| {
+                                        (input.pointer.is_decidedly_dragging()
                                             && input
                                                 .pointer
                                                 .press_origin()
                                                 .is_some_and(|origin| viewport.contains(origin)))
-                                        || input.events.iter().any(|event| {
-                                            matches!(event, egui::Event::Key { pressed: true, .. })
-                                        })
-                                });
+                                            || input.events.iter().any(|event| {
+                                                matches!(
+                                                    event,
+                                                    egui::Event::Key { pressed: true, .. }
+                                                )
+                                            })
+                                    });
                                 match state {
                                     None => {
                                         let (instant, _) = jump_plan(distance, viewport.height());
@@ -4933,19 +4931,15 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
         pos2(output.inner_rect.right() - 16.0, output.inner_rect.top()),
         output.inner_rect.right_bottom(),
     );
-    let reader_scrolled = ui.input(|input| {
-        input.smooth_scroll_delta.y != 0.0
-            || input
-                .raw
-                .events
-                .iter()
-                .any(|event| matches!(event, egui::Event::MouseWheel { .. }))
-            || (input.pointer.primary_down()
+    let reader_scrolled = wheel_over_list
+        || carried != 0.0
+        || ui.input(|input| {
+            input.pointer.primary_down()
                 && input
                     .pointer
                     .interact_pos()
-                    .is_some_and(|pos| bar.contains(pos)))
-    });
+                    .is_some_and(|pos| bar.contains(pos))
+        });
     // The reader's own scroll this frame pushes the rows when the next frame
     // draws them at the new offset, against the scroll and more the further
     // they are from the pointer. A redone pass already had this frame's.
@@ -4953,7 +4947,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     // the list's bottom-out stretch moves them (`overscroll`).
     if super::scroll_springs::RIPPLE_ON_SCROLL && springs_calm.allows_springs() {
         let moved = super::scroll_springs::Moved {
-            by_reader: reader_scrolled || carried != 0.0,
+            by_reader: reader_scrolled,
             by_app: pinned
                 || key_scroll.is_some()
                 || jump_moving.get()
