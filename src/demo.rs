@@ -11935,6 +11935,77 @@ mod tests {
         }
     }
 
+    /// Whether a Control-click on the draft's first word opens the
+    /// composer's spelling menu on it, with the clicks sent through
+    /// [`crate::control_click::ControlClick`] as the macOS window does, or
+    /// as winit reports them.
+    fn control_click_on_a_misspelled_word(remapped: bool) -> Option<crate::ui::spelling::Target> {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.composer = "Definately see you tomorow".to_owned();
+        // The dictionary is read on a thread of its own.
+        let language = crate::spelling::Spelling::resolve(app.settings.spelling);
+        for _ in 0..500 {
+            if !crate::spelling::misspelled(&ctx, language, &[], "Definately").is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        render(&mut app, &ctx);
+        let text = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_text_id()))
+            .expect("the composer is on screen");
+        let on_word = egui::pos2(text.left() + 20.0, text.center().y);
+        let control = egui::Modifiers {
+            ctrl: true,
+            ..egui::Modifiers::NONE
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: on_word,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: control,
+        };
+        let mut remap = crate::control_click::ControlClick::default();
+        for events in [
+            vec![egui::Event::PointerMoved(on_word), button(true)],
+            vec![button(false)],
+            Vec::new(),
+        ] {
+            let mut input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            if remapped {
+                remap.apply(&mut input);
+            }
+            frame_with(&mut app, &ctx, input.events);
+        }
+        let composer = egui::Id::new("composer-text");
+        let open = egui::Popup::is_id_open(&ctx, composer.with("popup"));
+        let target = ctx.data(|data| {
+            data.get_temp::<crate::ui::spelling::Target>(composer.with("spelling-target"))
+        });
+        open.then_some(target).flatten()
+    }
+
+    /// On a Mac, Control-click is how a one-button mouse or a trackpad
+    /// right-clicks. winit reports it as a left click, which never opened
+    /// the spelling menu; the macOS window now sends it on as a right click.
+    #[test]
+    fn a_control_click_on_a_misspelled_word_opens_the_spelling_menu() {
+        assert!(control_click_on_a_misspelled_word(false).is_none());
+        let target = control_click_on_a_misspelled_word(true).expect("the spelling menu opens");
+        assert_eq!(target.word.text, "Definately");
+        assert!(target.misspelled);
+        assert!(
+            target.suggestions.iter().any(|word| word == "Definitely"),
+            "{:?}",
+            target.suggestions
+        );
+    }
+
     #[test]
     fn ctrl_click_selects_messages_and_shift_click_takes_the_ones_between() {
         let mut app = app();

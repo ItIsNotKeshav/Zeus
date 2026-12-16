@@ -552,6 +552,8 @@ fn run() -> eframe::Result<()> {
                         taskbar: Default::default(),
                         #[cfg(target_os = "macos")]
                         pacer: zeus::pacing::for_display(),
+                        #[cfg(target_os = "macos")]
+                        control_click: Default::default(),
                         #[cfg(feature = "demo")]
                         shot,
                         #[cfg(feature = "demo")]
@@ -799,6 +801,9 @@ struct Shell {
     /// wait for it (macOS 13 and later).
     #[cfg(target_os = "macos")]
     pacer: Option<zeus::pacing::Pacer<zeus::pacing::DisplayLink>>,
+    /// Sends a Control-click on as a right click, as Mac apps take it.
+    #[cfg(target_os = "macos")]
+    control_click: zeus::control_click::ControlClick,
     #[cfg(feature = "demo")]
     shot: Option<Shot>,
     #[cfg(feature = "demo")]
@@ -872,6 +877,8 @@ impl eframe::App for Shell {
         if let Some(pacer) = &mut self.pacer {
             pacer.hold();
         }
+        #[cfg(target_os = "macos")]
+        self.control_click.apply(input);
         // A maximized Windows window hides its sizing frame, which leaves the
         // interface that much closer to a shorter title bar: start it lower.
         let inset = zeus::window_inset::top(input);
