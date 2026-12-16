@@ -583,12 +583,24 @@ pub(crate) fn glass(palette: &Palette, rect: Rect, radius: f32) -> egui::Shape {
     ])
 }
 
-/// The picture over a Messages title: 34 points on the Mac.
-const TITLE_PICTURE: f32 = 38.0;
+/// The picture over a Messages title: a little over the Mac's 37 points,
+/// which belong to 13-point text, as this text is larger.
+const TITLE_PICTURE: f32 = 44.0;
 /// The capsule the name stands on, hung over the picture's foot.
-const TITLE_CAPSULE: f32 = 23.0;
+const TITLE_CAPSULE: f32 = 27.0;
 /// How far the capsule covers the picture.
-const TITLE_OVERLAP: f32 = 6.0;
+const TITLE_OVERLAP: f32 = 5.0;
+/// How much taller the capsule is with a status under the name.
+const TITLE_STATUS: f32 = 13.0;
+/// How tall the picture and its capsule stand with a status. The header keeps
+/// this room always, so nothing moves when one comes or goes.
+const TITLE_HEIGHT: f32 = TITLE_PICTURE + TITLE_CAPSULE + TITLE_STATUS - TITLE_OVERLAP;
+/// Room over the header's row of buttons.
+const TITLE_MARGIN: f32 = 8.0;
+/// Room over the picture, clear of the card's edge.
+const TITLE_TOP: f32 = theme::SPACE_M;
+/// Room under the capsule, where the header's veil already eases off.
+const TITLE_FOOT: f32 = theme::SPACE_XS;
 /// Room at either end of the capsule: off the spacing scale, a little short
 /// of its round ends' radius, as Messages sets its name.
 const TITLE_PAD: f32 = 10.0;
@@ -597,7 +609,7 @@ const TITLE_CHEVRON: f32 = 12.0;
 
 /// The Messages title: the chat's picture in the middle of the header with
 /// its name on a glass capsule over the picture's foot, and a chevron, since
-/// the header opens the info panel. `status` follows the name, quieter. It
+/// the header opens the info panel. `status` is a line under the name. It
 /// keeps inside `room`, off the buttons, and centres on the whole header
 /// while it fits there. `drop` is how far the header's row sits below its
 /// usual margin.
@@ -615,32 +627,28 @@ fn centred_title(
     let whole = ui.max_rect();
     let fixed = 2.0 * TITLE_PAD + TITLE_CHEVRON;
     let most = (room.width() - fixed).max(1.0);
-    // A long name leaves its status a third of the capsule at least.
-    let name_most = if status.is_some() { most * 0.65 } else { most };
-    let name = widgets::line(
-        ui,
-        title,
-        theme::semibold(theme::TEXT_CAPTION),
-        palette.text,
-        name_most,
-        1,
-    );
+    let name = widgets::line(ui, title, theme::semibold(BODY_SIZE), palette.text, most, 1);
     let status = status.map(|(words, color)| {
-        let left = (most - name.size().x - theme::SPACE_S).max(1.0);
+        let most = (room.width() - 2.0 * TITLE_PAD).max(1.0);
         (
-            widgets::line(ui, words, theme::regular(theme::TEXT_MICRO), color, left, 1),
+            widgets::line(ui, words, theme::regular(theme::TEXT_MICRO), color, most, 1),
             color,
         )
     });
-    let words = name.size().x
-        + status
+    let width = (name.size().x + fixed).max(
+        status
             .as_ref()
-            .map_or(0.0, |(line, _)| theme::SPACE_S + line.size().x);
-    let width = words + fixed;
-    let height = TITLE_PICTURE + TITLE_CAPSULE - TITLE_OVERLAP;
-    // The picture and its capsule stand taller than the row of buttons, in
-    // the room the header leaves around it.
-    let top = whole.top() - drop / 2.0 + (HEADER_ROW - height) / 2.0;
+            .map_or(0.0, |(line, _)| line.size().x + 2.0 * TITLE_PAD),
+    );
+    let under = theme::animate_value(
+        ui.ctx(),
+        ui.id().with("title-status"),
+        if status.is_some() { TITLE_STATUS } else { 0.0 },
+        theme::MOTION_QUICK,
+    );
+    // The picture and its capsule stand taller than the row of buttons, from
+    // near the card's edge down into the room it leaves under the row.
+    let top = whole.top() - drop + TITLE_TOP - TITLE_MARGIN;
     let half = width / 2.0;
     let x = whole
         .center()
@@ -659,17 +667,17 @@ fn centred_title(
     }
     let capsule = Rect::from_min_size(
         pos2(x - half, avatar.bottom() - TITLE_OVERLAP),
-        vec2(width, TITLE_CAPSULE),
+        vec2(width, TITLE_CAPSULE + under),
     );
     ui.painter()
         .add(glass(palette, capsule, TITLE_CAPSULE / 2.0));
-    let y = capsule.center().y;
-    let mut at = capsule.left() + TITLE_PAD;
+    let y = capsule.top() + TITLE_CAPSULE / 2.0;
+    // The name and its chevron centre as one over a longer status.
+    let at = x - (name.size().x + fixed) / 2.0 + TITLE_PAD;
     name.paint(ui, pos2(at, y - name.size().y / 2.0), palette.text);
-    at += name.size().x;
     if let Some((line, color)) = &status {
-        at += theme::SPACE_S;
-        line.paint(ui, pos2(at, y - line.size().y / 2.0), *color);
+        let top = y + name.size().y / 2.0 - theme::SPACE_HAIR;
+        line.paint(ui, pos2(x - line.size().x / 2.0, top), *color);
     }
     theme::paint_icon(
         ui,
@@ -677,7 +685,7 @@ fn centred_title(
         Rect::from_center_size(
             // The glyph fills the middle of its box, so it looks centred in
             // the round end 2 points past where the box would sit.
-            pos2(capsule.right() - TITLE_PAD - TITLE_CHEVRON / 2.0 + 2.0, y),
+            pos2(at + name.size().x + TITLE_CHEVRON / 2.0 + 2.0, y),
             Vec2::splat(TITLE_CHEVRON),
         ),
         TITLE_CHEVRON,
@@ -697,6 +705,12 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
     } else {
         (super::chats::HEADER_DROP - super::chats::CARD_GAP) as i8
     };
+    // The Messages title stands taller than the row of buttons.
+    let bottom = if palette.bubbles == theme::BubbleStyle::Messages {
+        (TITLE_TOP - TITLE_MARGIN + TITLE_HEIGHT - HEADER_ROW + TITLE_FOOT) as i8 - drop
+    } else {
+        8
+    };
     egui::Panel::top(ui.id().with("chat-header"))
         .show_separator_line(false)
         .frame(
@@ -711,8 +725,8 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                 .inner_margin(Margin {
                     left: 14,
                     right: 14,
-                    top: 8 + drop,
-                    bottom: 8,
+                    top: TITLE_MARGIN as i8 + drop,
+                    bottom,
                 }),
         )
         .show(ui, |ui| {
