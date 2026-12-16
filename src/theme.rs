@@ -232,7 +232,7 @@ impl Palette {
     pub fn messages() -> Self {
         Self {
             dark: true,
-            window: Color32::from_rgb(0x21, 0x21, 0x22),
+            window: Color32::from_rgb(0x1e, 0x1e, 0x1e),
             panel: Color32::from_rgb(0x2a, 0x2a, 0x2c),
             surface: Color32::from_rgb(0x36, 0x36, 0x38),
             surface_hover: Color32::from_rgb(0x3f, 0x3f, 0x41),
@@ -251,7 +251,7 @@ impl Palette {
             warning: Color32::from_rgb(0xff, 0xd6, 0x0a),
             overlay: Color32::from_rgb(0x2f, 0x2f, 0x31),
             shadow: Color32::from_black_alpha(150),
-            chat: Color32::from_rgb(0x21, 0x21, 0x22),
+            chat: Color32::from_rgb(0x1e, 0x1e, 0x1e),
             bubble_in: MESSAGES_GRAY_DARK,
             bubble_out: MESSAGES_BLUE_DARK[0],
             link: Color32::from_rgb(0x64, 0xd2, 0xff),
@@ -782,6 +782,43 @@ impl Palette {
     /// The faint edge around glass.
     pub fn glass_edge(&self) -> Stroke {
         Stroke::new(OUTLINE_STROKE, self.text.gamma_multiply(0.08))
+    }
+
+    /// The palette for the contents of a list's selected row. The Messages
+    /// style fills that row with the accent, as macOS fills a sidebar's, so
+    /// its words, badges and ticks turn to what reads on it. Elsewhere the
+    /// row keeps the list's colours.
+    pub fn selected_row(&self) -> Self {
+        if self.bubbles != BubbleStyle::Messages {
+            return *self;
+        }
+        let (fill, on) = (self.accent_fill, self.on_accent);
+        let soft = blend(on, fill, 0.15);
+        Self {
+            surface: blend(fill, on, 0.2),
+            outline: blend(fill, on, 0.35),
+            text: on,
+            secondary: soft,
+            dim: soft,
+            accent: on,
+            accent_fill: on,
+            accent_hover: on,
+            on_accent: fill,
+            danger: on,
+            link: on,
+            read: on,
+            ..*self
+        }
+    }
+
+    /// The scroll bars' handles in the lists: the accent, or the system's
+    /// grey in the Messages style.
+    pub fn scroll_handle(&self) -> Color32 {
+        if self.bubbles == BubbleStyle::Messages {
+            blend(self.chat, self.text, 0.45)
+        } else {
+            self.accent
+        }
     }
 
     /// The palette for a message bubble's contents. Secondary and dim text,
@@ -3335,6 +3372,33 @@ mod tests {
             assert!(white(inside.text), "dark {}: text", palette.dark);
             assert!(white(inside.link), "dark {}: link", palette.dark);
             assert_eq!(inside.accent, Color32::WHITE);
+        }
+    }
+
+    /// A selected row in the Messages lists is the accent with white on it,
+    /// as macOS fills a sidebar's, its badges the other way round. The other
+    /// looks keep the list's own colours.
+    #[test]
+    fn only_messages_turns_a_selected_row_white_on_the_accent() {
+        for palette in [Palette::messages(), Palette::messages_light()] {
+            let row = palette.selected_row();
+            let best = contrast(Color32::WHITE, palette.accent_fill);
+            for color in [row.text, row.secondary, row.dim, row.read, row.danger] {
+                assert!(contrast(color, palette.accent_fill) >= best * 0.8);
+            }
+            assert_eq!(
+                (row.accent_fill, row.on_accent),
+                (Color32::WHITE, palette.accent_fill)
+            );
+        }
+        for palette in [
+            Palette::dark(),
+            Palette::light(),
+            Palette::nothing_dark(),
+            Palette::nothing_light(),
+        ] {
+            assert_eq!(palette.selected_row(), palette);
+            assert_eq!(palette.scroll_handle(), palette.accent);
         }
     }
 

@@ -68,7 +68,7 @@ pub(super) fn upload_rows(
         });
         let (run, after) = rest.split_at(members.max(1));
         rest = after;
-        ui.add_space(RUN_GAP);
+        ui.add_space(run_gap(look.palette));
         if run.len() > 1 {
             upload_album(ui, look, run);
         } else {
@@ -506,6 +506,7 @@ pub(super) fn upload_caption(
         color: colours.text,
         secondary: colours.secondary,
         link: colours.link,
+        emoji: markup::emoji_sizes(BODY_SIZE),
         mention: colours.accent,
     };
     let mentions: Vec<markup::Mention> = upload
@@ -944,13 +945,14 @@ pub(crate) fn pending_picture_size(ctx: &egui::Context, path: &std::path::Path) 
 /// style; [`WHATSAPP_WIDTH_SHARE`] and [`MESSAGES_WIDTH_SHARE`] are the
 /// others'.
 pub(super) const NOTHING_WIDTH_SHARE: f32 = 0.70;
-/// The widest our own bubble grows, however wide the transcript.
+/// The widest a bubble grows, however wide the transcript. Messages has no
+/// such limit: on the Mac its share of the width is the only one.
 pub(super) const OWN_BUBBLE_WIDEST: f32 = 560.0;
 
 /// How wide our own bubble may grow in a transcript `width` wide.
 pub(super) fn own_bubble_width(palette: &Palette, width: f32) -> f32 {
     let share = match palette.bubbles {
-        theme::BubbleStyle::Messages => MESSAGES_WIDTH_SHARE,
+        theme::BubbleStyle::Messages => return width * MESSAGES_WIDTH_SHARE,
         theme::BubbleStyle::Nothing => NOTHING_WIDTH_SHARE,
         theme::BubbleStyle::WhatsApp => WHATSAPP_WIDTH_SHARE,
     };
@@ -1046,7 +1048,7 @@ pub(super) fn own_album_margin(palette: &Palette, captioned: bool, _video: bool)
         theme::BubbleStyle::Messages | theme::BubbleStyle::WhatsApp if !captioned => Margin::ZERO,
         theme::BubbleStyle::Messages => MESSAGES_BUBBLE_MARGIN,
         theme::BubbleStyle::Nothing if captioned => NOTHING_TEXT_MARGIN,
-        theme::BubbleStyle::Nothing => Margin::same(NOTHING_ATTACHMENT_RIM),
+        theme::BubbleStyle::Nothing => Margin::same(ATTACHMENT_RIM),
         theme::BubbleStyle::WhatsApp => WHATSAPP_TEXT_MARGIN,
     }
 }
@@ -1055,8 +1057,7 @@ pub(super) fn own_album_margin(palette: &Palette, captioned: bool, _video: bool)
 /// [`bubble_margin`] gives it.
 pub(super) fn own_file_margin(palette: &Palette) -> Margin {
     match palette.bubbles {
-        theme::BubbleStyle::Messages => MESSAGES_BUBBLE_MARGIN,
-        theme::BubbleStyle::Nothing => Margin::same(NOTHING_ATTACHMENT_RIM),
+        theme::BubbleStyle::Messages | theme::BubbleStyle::Nothing => Margin::same(ATTACHMENT_RIM),
         theme::BubbleStyle::WhatsApp => WHATSAPP_TEXT_MARGIN,
     }
 }

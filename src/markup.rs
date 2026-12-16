@@ -29,6 +29,13 @@ pub struct Style {
     pub secondary: Color32,
     pub link: Color32,
     pub mention: Color32,
+    /// How large a message of one emoji is drawn, and one of two or three.
+    pub emoji: [f32; 2],
+}
+
+/// The sizes of [`Style::emoji`] beside text of `size`.
+pub const fn emoji_sizes(size: f32) -> [f32; 2] {
+    [size * 2.4; 2]
 }
 
 /// Message text prepared for painting.
@@ -78,8 +85,12 @@ pub fn layout(
     style: &Style,
     max_width: f32,
 ) -> Text {
-    let big = emoji::only_emoji(text).is_some_and(|count| count <= 3);
-    let size = if big { style.size * 2.4 } else { style.size };
+    let emoji = emoji::only_emoji(text).filter(|count| *count <= 3);
+    let big = emoji.is_some();
+    let size = match emoji {
+        Some(count) => style.emoji[usize::from(count > 1)],
+        None => style.size,
+    };
     let mut job = LayoutJob::default();
     job.wrap.max_width = max_width;
     let mut placements = Vec::new();

@@ -122,8 +122,12 @@ rows sits in its own white rounded card.
   Settings. Under it the themes are tiles that scroll sideways: **Zeus**
   (monochrome glass), **WhatsApp**, and **Messages**, which draws bubbles
   shaped, spaced and coloured as Messages on the Mac draws them (yours in
-  iMessage blue, shading deeper down the window), the Mac's system blue for
-  buttons and highlights, and photos without a bubble, then **Vercel**,
+  iMessage blue, shading deeper down the window) and the Mac's system blue
+  for buttons and the selected chat. It also follows the Mac in what stands
+  without a bubble (photos, and up to three emoji sent alone), in where a
+  reply's quote goes (above the bubble, joined to it by a line), in
+  reactions, which sit on the bubble's top corner, and in the chat's picture
+  and name, centred in the header. The other themes are **Vercel**,
   **Catppuccin**, **Dracula**, **Nord**, **Gruvbox** and **Solarized**,
   palettes from
   [Agent Orchestrator](https://github.com/OrchestratorInc/agent-orchestrator).

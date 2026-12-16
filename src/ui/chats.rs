@@ -276,21 +276,21 @@ fn note_scrolled(ctx: &egui::Context, offset: f32) {
 /// Runs `contents` in a rect that reaches up under the frosted header, given
 /// how far (nothing, where the header is not frosted): its scroll area starts
 /// with that much space, so the first row rests below the header and the rest
-/// scroll up under it.
+/// scroll up under it. `handle` is the scroll bar's handle.
 pub(super) fn under_header<R>(
     ui: &mut egui::Ui,
+    handle: egui::Color32,
     contents: impl FnOnce(&mut egui::Ui, f32) -> R,
 ) -> R {
     let inset = ui
         .ctx()
         .data(|data| data.get_temp::<f32>(header_inset_id()))
         .unwrap_or(0.0);
-    // The scroll bar's handle takes the accent; the rows put the plain
+    // The scroll bar's handle has a colour of its own; the rows put the plain
     // colours back (see [`scroll_area`]).
-    let accent = ui.visuals().selection.stroke.color;
     let plain = widget_visuals(ui.visuals_mut()).map(|widget| {
         let color = widget.fg_stroke.color;
-        widget.fg_stroke.color = accent;
+        widget.fg_stroke.color = handle;
         color
     });
     let inner = if inset <= 0.0 {
@@ -1419,7 +1419,7 @@ fn starred_list(app: &mut App, ui: &mut egui::Ui) {
     // Rows read the list from the app while they hand their actions back, so
     // the actions are collected here and applied once the list is drawn.
     let mut actions = Vec::new();
-    under_header(ui, |ui, inset| {
+    under_header(ui, app.palette.scroll_handle(), |ui, inset| {
         scroll_area(ui, inset).show(ui, |ui| {
             plain_rows(ui);
             ui.add_space(inset);
@@ -1683,7 +1683,9 @@ fn list(app: &mut App, ui: &mut egui::Ui) {
         widgets::empty_state(ui, &palette, Icon::MessageCircle, title, body);
         return;
     }
-    under_header(ui, |ui, inset| chat_rows(app, ui, &chats, to_top, inset));
+    under_header(ui, app.palette.scroll_handle(), |ui, inset| {
+        chat_rows(app, ui, &chats, to_top, inset)
+    });
 }
 
 /// The scrolling rows of `chats`, positions in `app.chats`, the first
@@ -2231,7 +2233,7 @@ fn locked_list(app: &mut App, ui: &mut egui::Ui) {
         );
         return;
     }
-    under_header(ui, |ui, inset| {
+    under_header(ui, app.palette.scroll_handle(), |ui, inset| {
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut scroll_area = scroll_area(ui, inset).id_salt("locked-chats");
         let target_row = app.scroll_chat_into_view.as_ref().and_then(|target| {
@@ -2439,7 +2441,7 @@ fn results(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     ui.spacing_mut().item_spacing.y = 0.0;
-    under_header(ui, |ui, inset| {
+    under_header(ui, app.palette.scroll_handle(), |ui, inset| {
         let mut area = scroll_area(ui, inset).id_salt("search-results");
         // Arrow keys reveal the reached chat: its row's place is known
         // without laying out the rows above it.
@@ -2717,7 +2719,8 @@ fn person_row(
     detail: Option<&str>,
     selected: bool,
 ) -> egui::Response {
-    let palette = app.palette;
+    let list = app.palette;
+    let palette = if selected { list.selected_row() } else { list };
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), theme::ROW_HEIGHT),
         Sense::click(),
@@ -2748,7 +2751,7 @@ fn person_row(
     }
     if ui.is_rect_visible(rect) {
         if selected {
-            widgets::row_highlight(ui, &palette, rect, palette.surface_active);
+            widgets::selected_row(ui, &list, rect);
         } else if response.hovered() {
             widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
         }
@@ -2860,6 +2863,8 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         .filter(|_| !app.search.trim().is_empty())
         .or(app.open_chat.as_ref())
         .is_some_and(|selected| *selected == chat.id);
+    let list = palette;
+    let palette = if selected { list.selected_row() } else { list };
     let now = crate::util::now();
     let muted = chat.muted(now);
     let shapes = super::swipe::mark(ui);
@@ -2897,7 +2902,7 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
     );
     if ui.is_rect_visible(rect) {
         if selected {
-            widgets::row_highlight(ui, &palette, rect, palette.surface_active);
+            widgets::selected_row(ui, &list, rect);
         } else if hover > 0.0 {
             ui.scope(|ui| {
                 ui.multiply_opacity(hover);
@@ -3249,7 +3254,8 @@ fn row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
         app.actions.push(Action::PreloadChat(chat.id.clone()));
     }
     swipe(app, ui, chat, rect, shapes);
-    let menu_palette = palette;
+    // The menu floats over the list, whatever the row's own colours are.
+    let menu_palette = list;
     // The favorite item is translated, so its width counts in the reader's
     // language.
     let favorite_label = if chat.favorite {
@@ -3654,9 +3660,10 @@ fn compact_locked_id() -> egui::Id {
 /// One avatar in the collapsed chat list: a click opens the chat, hovering
 /// names it, and unread chats carry the same badge as a full row.
 fn compact_row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response {
-    let palette = app.palette;
+    let list = app.palette;
     let title = app.chat_title(chat);
     let selected = app.open_chat.as_deref() == Some(chat.id.as_str());
+    let palette = if selected { list.selected_row() } else { list };
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), COMPACT_CELL), Sense::click());
     // A short window leaves the rail's avatars little more than one row.
@@ -3671,8 +3678,16 @@ fn compact_row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response 
     });
     let hover = row_hover_amount(ui, response.id, response.hovered());
     if ui.is_rect_visible(rect) {
-        if hover > 0.0 {
-            let plate = Rect::from_center_size(rect.center(), Vec2::splat(COMPACT_CELL - 4.0));
+        let plate = Rect::from_center_size(rect.center(), Vec2::splat(COMPACT_CELL - 4.0));
+        // Messages fills the selected cell with its blue, as it does a row.
+        let filled = selected && list.bubbles == theme::BubbleStyle::Messages;
+        if filled {
+            ui.painter().rect_filled(
+                plate,
+                egui::CornerRadius::same(theme::RADIUS - 4),
+                list.accent_fill,
+            );
+        } else if hover > 0.0 {
             ui.scope(|ui| {
                 ui.multiply_opacity(hover);
                 ui.painter().rect_filled(
@@ -3695,7 +3710,7 @@ fn compact_row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response 
         if chat.disappearing_timer().is_some() {
             widgets::paint_disappearing_badge(ui, &palette, avatar_rect);
         }
-        if selected {
+        if selected && !filled {
             // A short accent bar stands in for the selected row's background.
             ui.painter().rect_filled(
                 Rect::from_min_size(

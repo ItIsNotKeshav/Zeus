@@ -935,6 +935,13 @@ impl Quoted {
             localized_summary(locale, &self.summary)
         }
     }
+
+    /// The sender's own words in a quoted photo or video: what follows its
+    /// content label in `summary`.
+    pub fn caption(&self) -> Option<&str> {
+        let label = summary_label_of(&self.summary)?;
+        self.summary[label.len()..].strip_prefix(": ")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -289,7 +289,7 @@ Zeus rounds as generously as iOS 26's glass, and nests shapes the same way: a sh
 - **Card (20):** settings groups, call tiles, and previews.
 - **Panel (24):** the conversation card beside the list.
 - **Dialog (28):** dialogs, the emoji pickers, and other large surfaces that float over the window, over frosted glass.
-- Message bubbles: 10 (`widgets::BUBBLE_RADIUS`). The grouped balloons of the legacy Nothing look use 18 (`widgets::NOTHING_BUBBLE_RADIUS`, 4 where two in a run meet), kept for saved settings. Messages keeps Apple's own balloon. Bubbles stay tighter than panels on purpose.
+- Message bubbles: 10 (`widgets::BUBBLE_RADIUS`). The grouped balloons of the legacy Nothing look use 18 (`widgets::NOTHING_BUBBLE_RADIUS`, 4 where two in a run meet), kept for saved settings. Messages keeps Apple's own balloon (`widgets::MESSAGES_BUBBLE_RADIUS`, 16): Apple's measures at 13-point text, times `widgets::MESSAGES_SCALE`. Bubbles stay tighter than panels on purpose.
 - **Pill:** tags, compact status chips, or genuinely pill-shaped controls only. Do not make all buttons pill-shaped by default.
 - **Circle:** avatars and circular icon controls where established by the product or platform.
 

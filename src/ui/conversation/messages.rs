@@ -434,12 +434,10 @@ pub(super) fn typing_indicator(ui: &mut egui::Ui, view: &View<'_>, typers: &[(St
             0.0
         };
         let avatar_gap = if show_avatars { 8.0 } else { 0.0 };
-        let row_height = one_line_bubble_height(ui, &palette).max(SENDER_AVATAR);
+        let bubble = typing_bubble_size(ui, &palette);
+        let row_height = bubble.y.max(SENDER_AVATAR);
         ui.allocate_ui_with_layout(
-            vec2(
-                avatars_width + avatar_gap + TYPING_BUBBLE_PAD_X * 2.0 + TYPING_DOTS.x,
-                row_height,
-            ),
+            vec2(avatars_width + avatar_gap + bubble.x, row_height),
             Layout::left_to_right(Align::Center),
             |ui| {
                 // Message rows put the bubble the avatar's width plus 8 from

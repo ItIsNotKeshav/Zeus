@@ -238,7 +238,12 @@ pub(super) fn bubble_outline_corners(
 /// A photo without accompanying text can use a tighter frame than a text
 /// balloon; quotes and forwarded labels keep the room they need.
 pub(super) fn compact_picture_message(message: &Message) -> bool {
-    (matches!(message.content, Content::Image { caption: None, .. })
+    uncaptioned_picture(message) && message.quoted.is_none() && !message.forwarded
+}
+
+/// Whether a message is a photo or a video to play, with no words of its own.
+pub(super) fn uncaptioned_picture(message: &Message) -> bool {
+    matches!(message.content, Content::Image { caption: None, .. })
         || (matches!(
             message.content,
             Content::Video {
@@ -246,9 +251,7 @@ pub(super) fn compact_picture_message(message: &Message) -> bool {
                 note: false,
                 ..
             }
-        ) && !compact_attachment_message(message)))
-        && message.quoted.is_none()
-        && !message.forwarded
+        ) && !compact_attachment_message(message))
 }
 
 /// How far a picture or video in a bubble that also holds a quote, a
@@ -260,7 +263,7 @@ pub(super) fn picture_bleed(
     message: &Message,
     captioned: bool,
 ) -> Margin {
-    if compact_picture_message(message) {
+    if compact_picture_message(message) || bare_picture(palette, message) {
         return Margin::ZERO;
     }
     if palette.bubbles != theme::BubbleStyle::Nothing {

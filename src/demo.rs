@@ -1884,9 +1884,9 @@ fn photos_sample(app: &mut App) {
 
 /// Runs of bubbles from both sides, for the Messages style's balloons and
 /// their tails (`bubbles,messages` and `bubbles,messages-light`): single
-/// lines, a wrapped paragraph, a message of emoji alone, a quoted reply on
-/// our own blue balloon, and a lone photo, which leaves the tail to the text
-/// after it. Only each run's last balloon curls a tail. Every row fits
+/// lines, a wrapped paragraph, a message of emoji alone, a reply with what it
+/// answers over our own blue balloon, and a lone photo. A tail hangs under
+/// each run's last balloon only. Every row fits
 /// a 1280 by 800 window, so all four runs show at once.
 fn bubbles_sample(app: &mut App) {
     let id = SAMPLES[0].id;
@@ -6537,6 +6537,7 @@ mod tests {
                     secondary: palette.secondary,
                     link: palette.accent,
                     mention: palette.accent,
+                    emoji: crate::markup::emoji_sizes(14.0),
                 },
                 300.0,
             );
@@ -20509,10 +20510,10 @@ mod bubble_detail_tests {
     }
 
     /// The `bubbles` page in both Messages palettes: every message of the
-    /// sample is drawn, and only each run's last balloon curls a tail out of
-    /// its side, as far as Apple's reaches at ZapFast's text size; a lone
-    /// photo leaves the tail to the balloon after it. All of it fits a 1280
-    /// by 800 window.
+    /// sample is drawn, and only each run's last balloon hangs a tail under
+    /// itself, as far as Apple's reaches at Zeus's text size and never past
+    /// its side; a lone photo and a pair of emoji have no balloon at all. All
+    /// of it fits a 1280 by 800 window.
     #[test]
     fn messages_balloons_tail_only_the_last_of_each_run() {
         // These runs belong to one day. Near midnight a real clock puts a
@@ -20524,7 +20525,7 @@ mod bubble_detail_tests {
             twelve_hour: false,
         });
         const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
-        let reach = crate::ui::widgets::balloon::TIP[0] * crate::ui::widgets::MESSAGES_SCALE;
+        let drop = crate::ui::widgets::MESSAGES_TAIL_DROP;
         for page in ["bubbles,messages", "bubbles,messages-light"] {
             let mut app = app();
             let ctx = egui::Context::default();
@@ -20553,45 +20554,37 @@ mod bubble_detail_tests {
             for clipped in &shapes {
                 untextured(&clipped.shape, &mut meshes);
             }
-            let out_past = |id: &str, own: bool| {
+            let below = |id: &str| {
                 let bubble = rect(
                     &ctx,
                     crate::ui::conversation::bubble_id(chat, id).with("rect"),
                 )
                 .unwrap_or_else(|| panic!("{page}: {id} is drawn"));
-                let balloon = meshes
+                meshes
                     .iter()
                     .find(|mesh| {
                         (mesh.top() - bubble.top()).abs() < 1.5
-                            && (mesh.bottom() - bubble.bottom()).abs() < 1.5
-                            && mesh.contains(bubble.center())
+                            && (mesh.left() - bubble.left()).abs() < 1.5
+                            && (mesh.right() - bubble.right()).abs() < 1.5
                     })
-                    .unwrap_or_else(|| panic!("{page}: {id} has a balloon"));
-                if own {
-                    balloon.right() - bubble.right()
-                } else {
-                    bubble.left() - balloon.left()
-                }
+                    .map(|balloon| balloon.bottom() - bubble.bottom())
             };
-            for (id, own, tailed) in [
-                ("bubbles-in-1", false, false),
-                ("bubbles-in-2", false, true),
-                ("bubbles-out-1", true, false),
-                ("bubbles-out-2", true, false),
-                ("bubbles-out-3", true, true),
-                ("bubbles-in-4", false, true),
-                ("bubbles-out-4", true, true),
+            for (id, tailed) in [
+                ("bubbles-in-1", false),
+                ("bubbles-in-2", true),
+                ("bubbles-out-1", false),
+                ("bubbles-out-3", true),
+                ("bubbles-in-4", true),
+                ("bubbles-out-4", true),
             ] {
-                let past = out_past(id, own);
-                if tailed {
-                    assert!(
-                        (past - reach).abs() < 1.0,
-                        "{page}: {id}'s tail reaches {past}, not {reach}"
-                    );
-                } else {
-                    assert!(past < 1.0, "{page}: {id} has a tail ({past})");
-                }
+                let past = below(id).unwrap_or_else(|| panic!("{page}: {id} has a balloon"));
+                let expected = if tailed { drop } else { 0.0 };
+                assert!(
+                    (past - expected).abs() < 1.0,
+                    "{page}: {id} reaches {past} below itself, not {expected}"
+                );
             }
+            assert_eq!(below("bubbles-out-2"), None, "{page}: emoji stand alone");
             // Every row, the lone photo included, shows in the window: the
             // view is not scrolled past the first runs.
             for id in [
@@ -20612,6 +20605,48 @@ mod bubble_detail_tests {
                 assert!(
                     shown.top() >= 0.0 && shown.bottom() <= SIZE.y,
                     "{page}: {id} is off the 1280 by 800 window at {shown:?}"
+                );
+            }
+        }
+    }
+
+    /// The open chat's menu floats over the list in the menu's own colours,
+    /// not in the white its selected row takes in the Messages palettes.
+    #[test]
+    fn a_selected_chats_menu_keeps_the_menus_colours() {
+        fn colours(shape: &egui::Shape, words: &str, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == words => {
+                    let own = text.galley.job.sections[0].format.color;
+                    out.push(if own == egui::Color32::PLACEHOLDER {
+                        text.fallback_color
+                    } else {
+                        own
+                    });
+                }
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        colours(shape, words, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for page in ["chat-menu,messages", "chat-menu,messages-light"] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            assert_eq!(app.open_chat.as_ref(), Some(&app.chats[0].id));
+            let mut drawn = Vec::new();
+            for clipped in &frames(&mut app, &ctx, egui::vec2(1180.0, 780.0)) {
+                colours(&clipped.shape, "Archive", &mut drawn);
+            }
+            assert!(!drawn.is_empty(), "{page}: the menu is open");
+            for colour in drawn {
+                assert!(
+                    crate::theme::contrast(colour, app.palette.overlay) >= 4.5,
+                    "{page}: {colour:?}"
                 );
             }
         }

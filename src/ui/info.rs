@@ -3490,6 +3490,7 @@ fn linked_text(
         secondary: palette.secondary,
         link: palette.link,
         mention: palette.accent,
+        emoji: crate::markup::emoji_sizes(size),
     };
     let laid = crate::markup::layout(ui, text, &[], &style, ui.available_width());
     let (rect, response) = ui.allocate_exact_size(laid.galley.size(), Sense::click_and_drag());

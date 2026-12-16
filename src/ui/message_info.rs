@@ -130,6 +130,10 @@ fn preview(
             bubble(ui, &on_bubble, message, text, width, delivery);
         },
     );
+    if palette.bubbles == theme::BubbleStyle::Messages {
+        // That of a balloon hangs under it.
+        ui.add_space(widgets::MESSAGES_TAIL_DROP);
+    }
 }
 
 fn bubble(

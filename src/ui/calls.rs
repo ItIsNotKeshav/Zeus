@@ -242,7 +242,7 @@ fn history(app: &mut App, ui: &mut egui::Ui) {
         .map(|row| row.into_iter().cloned().collect())
         .collect();
     let mut actions = Vec::new();
-    super::chats::under_header(ui, |ui, inset| {
+    super::chats::under_header(ui, app.palette.scroll_handle(), |ui, inset| {
         super::chats::scroll_area(ui, inset)
             .id_salt("call-history")
             .show(ui, |ui| {
@@ -336,6 +336,8 @@ fn history_row(app: &mut App, ui: &mut egui::Ui, row: &[Message], actions: &mut 
             .picked_call
             .as_ref()
             .is_some_and(|(chat, id)| *chat == message.chat && *id == message.id);
+    let list = palette;
+    let palette = if selected { list.selected_row() } else { list };
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, theme::ROW_HEIGHT), Sense::hover());
     // The row's own target goes first, so the call-back button inside keeps
@@ -364,6 +366,10 @@ fn history_row(app: &mut App, ui: &mut egui::Ui, row: &[Message], actions: &mut 
             chat: message.chat.clone(),
             message: message.id.clone(),
         });
+    }
+    if selected && ui.is_rect_visible(rect) {
+        // Under the call-back button, which the solid fill would cover.
+        widgets::selected_row(ui, &list, rect);
     }
     // A person's call is called back, and a group's call in its group while
     // group calls are on; a call among several people with no group behind
@@ -406,9 +412,7 @@ fn history_row(app: &mut App, ui: &mut egui::Ui, row: &[Message], actions: &mut 
     if !ui.is_rect_visible(rect) {
         return;
     }
-    if selected {
-        widgets::row_highlight(ui, &palette, rect, palette.surface_active);
-    } else if response.hovered() {
+    if !selected && response.hovered() {
         widgets::row_highlight(ui, &palette, rect, palette.surface_hover);
     }
     let avatar_rect = Rect::from_center_size(
@@ -539,7 +543,7 @@ fn new_call_list(app: &mut App, ui: &mut egui::Ui) {
         Vec::new()
     };
     let mut actions = Vec::new();
-    super::chats::under_header(ui, |ui, inset| {
+    super::chats::under_header(ui, app.palette.scroll_handle(), |ui, inset| {
         super::chats::scroll_area(ui, inset)
             .id_salt("new-call-contacts")
             .show(ui, |ui| {

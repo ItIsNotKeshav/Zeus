@@ -408,9 +408,13 @@ pub(super) fn bubble_row(
     // line up with everyone else's.
     let right = view.on_right(message);
     // The row under the bubble sits on the chat, not on the bubble: under
-    // the Black accent's ink bubbles their white greys would vanish there.
+    // the Black accent's ink bubbles and Messages' blue ones their white
+    // greys would vanish there.
     let under = View {
-        palette: if own && view.palette.own_bubble_inverted() {
+        palette: if own
+            && (view.palette.own_bubble_inverted()
+                || view.palette.bubbles == theme::BubbleStyle::Messages)
+        {
             view.palette
         } else {
             view.palette.on_bubble(own)
@@ -418,8 +422,13 @@ pub(super) fn bubble_row(
         ..*view
     };
     // Greys that read on the panel can vanish on the bubble; use its own.
+    // Emoji without a balloon have whatever goes with them on the chat.
     let view = &View {
-        palette: view.palette.on_bubble(own),
+        palette: if bare_emoji(&view.palette, message) {
+            view.palette
+        } else {
+            view.palette.on_bubble(own)
+        },
         ..*view
     };
     let with_avatar = !right && shows_sender_pictures(view.chat);
@@ -497,7 +506,10 @@ pub(super) fn bubble_row(
                             Rect::from_min_size(
                                 pos2(
                                     space.left(),
-                                    (bubble.rect.bottom() - SENDER_AVATAR).max(space.top()),
+                                    // Level with a Messages tail's tip.
+                                    (bubble.rect.bottom() + tail_drop(&view.palette)
+                                        - SENDER_AVATAR)
+                                        .max(space.top()),
                                 ),
                                 Vec2::splat(SENDER_AVATAR),
                             )
@@ -543,7 +555,22 @@ pub(super) fn bubble_row(
             // An album row carries every member's reactions, each set
             // reacting to its own item.
             let members = album.unwrap_or(std::slice::from_ref(message));
-            if members.iter().any(|member| !member.reactions.is_empty()) {
+            let reacted = members.iter().any(|member| !member.reactions.is_empty());
+            if reacted && view.palette.bubbles == theme::BubbleStyle::Messages {
+                // Discs over the balloon's top corner, in the room it left.
+                let balloon = ui.ctx().data(|data| data.get_temp::<Rect>(id.with("rect")));
+                if let Some(balloon) = balloon {
+                    let bounds = ui.max_rect().x_range();
+                    for (index, member) in members
+                        .iter()
+                        .filter(|member| !member.reactions.is_empty())
+                        .enumerate()
+                    {
+                        let disc = tapback_rect(balloon, right, index, bounds);
+                        reactions(ui, view, member, Some(disc), actions);
+                    }
+                }
+            } else if reacted {
                 // Off the spacing scale on purpose: the chips overlap the
                 // bubble's lower edge.
                 ui.add_space(-5.0);
@@ -573,7 +600,7 @@ pub(super) fn bubble_row(
                         shown.reverse();
                     }
                     for member in shown {
-                        reactions(ui, view, member, actions);
+                        reactions(ui, view, member, None, actions);
                     }
                 });
                 ui.add_space(4.0);
@@ -686,6 +713,15 @@ pub(super) fn bubble_row(
     response
 }
 
+/// How far a bubble's tail hangs below it in `palette`'s style.
+pub(super) fn tail_drop(palette: &Palette) -> f32 {
+    if palette.bubbles == theme::BubbleStyle::Messages {
+        widgets::MESSAGES_TAIL_DROP
+    } else {
+        0.0
+    }
+}
+
 /// How long a pause (seconds) has to be for a line in the middle of the
 /// transcript to say when the messages after it began.
 pub(super) const TIME_LINE_GAP: i64 = 15 * 60;
@@ -748,6 +784,10 @@ pub(super) fn time_line_row(
     locale: crate::i18n::Locale,
     timestamp: i64,
 ) {
+    if palette.bubbles == theme::BubbleStyle::Messages {
+        separator(ui, palette, locale, timestamp, true);
+        return;
+    }
     ui.add_space(theme::SPACE_M);
     ui.vertical_centered(|ui| {
         widgets::rich_text(
@@ -816,18 +856,26 @@ pub(super) fn reference_timestamp(
     // The line used to start four points under the bubble, then sit in the
     // middle of a 16 point row. Two points, on the text's own line, is about
     // half that gap and stays clear of the bubble.
-    const SPACING: f32 = 2.0;
     const GAP: f32 = 4.0;
     let time_font = theme::regular(theme::TEXT_MICRO);
     let status_font = theme::regular(10.0);
     let glyph_font = theme::semibold(theme::TEXT_CAPTION);
-    let line_height = ui.fonts_mut(|fonts| {
+    let (line_height, word_height) = ui.fonts_mut(|fonts| {
         let time = fonts.row_height(&time_font);
         let word = fonts.row_height(&theme::bold(status_font.size));
         let glyph = fonts.row_height(&glyph_font);
-        time.max(word).max(glyph)
+        (time.max(word).max(glyph), word)
     });
-    let full_height = SPACING + line_height;
+    let (spacing, inset) = if view.palette.bubbles == theme::BubbleStyle::Messages {
+        // In from the side past the tail, and the word itself at Messages'
+        // distance from the balloon: the list's gap and the room over the
+        // word in its line are part of it.
+        let above = ui.spacing().item_spacing.y + (line_height - word_height) / 2.0;
+        ((STATUS_DROP - above).max(0.0), STATUS_INSET)
+    } else {
+        (2.0, 0.0)
+    };
+    let full_height = spacing + line_height;
     let reveal_height = full_height * progress.clamp(0.0, 1.0);
     let available = ui.available_rect_before_wrap();
     let slot_top = ui.cursor().top();
@@ -896,12 +944,14 @@ pub(super) fn reference_timestamp(
     // of cutting it short.
     let x = bubble.map_or(available.x_range(), |bubble| bubble.x_range());
     let x = if view.on_right(message) {
+        let x = egui::Rangef::new(x.min, (x.max - inset).max(x.min));
         widen_to(x, needed, available.x_range())
     } else {
+        let x = egui::Rangef::new((x.min + inset).min(x.max), x.max);
         let right = (x.min + needed).max(x.max).min(available.right());
         egui::Rangef::new((right - needed).min(x.min), right)
     };
-    let row_rect = Rect::from_x_y_ranges(x, slot_top + SPACING..=slot_top + SPACING + line_height);
+    let row_rect = Rect::from_x_y_ranges(x, slot_top + spacing..=slot_top + spacing + line_height);
     // A leaving word or clock rises into the bubble, so the shrinking slot
     // must not clip it. The allocated height still closes, and the messages
     // under it follow.
@@ -2062,7 +2112,7 @@ pub(super) fn inline_editor(
     // The time stays beside the last line where the body put it there:
     // right-to-left text keeps it beside a single line only, and text under
     // a quote or a preview spans the card, as in `rich_body`.
-    let card = message.quoted.is_some()
+    let card = quote_inside(&view.palette, message)
         || matches!(
             &message.content,
             Content::Text {
