@@ -2075,14 +2075,23 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                             } else {
                                 palette.secondary
                             };
+                            // Over a vibrant conversation the button is the
+                            // same frosted glass as the field beside it, so
+                            // the wallpaper doesn't show through one and not
+                            // the other.
                             let (plus_fill, plus_hover) = if palette.vibrant() {
                                 (
-                                    palette.text.gamma_multiply(0.12),
-                                    palette.text.gamma_multiply(0.2),
+                                    palette.menu_glass(),
+                                    palette.frosted(theme::blend(
+                                        palette.overlay,
+                                        palette.text,
+                                        0.08,
+                                    )),
                                 )
                             } else {
                                 (palette.surface, palette.surface_hover)
                             };
+                            let plus_glass = ui.painter().add(egui::Shape::Noop);
                             let tools = last_line(ui, band, |ui| {
                                 theme::circle_button(
                                     ui,
@@ -2095,6 +2104,20 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                 )
                             })
                             .tab_stop(Stop::Attach);
+                            if palette.vibrant() {
+                                ui.painter().set(
+                                    plus_glass,
+                                    crate::ui::glass::sheet_rounded(tools.rect, outer / 2.0),
+                                );
+                                ui.painter().circle_stroke(
+                                    tools.rect.center(),
+                                    outer / 2.0 - theme::OUTLINE_STROKE / 2.0,
+                                    Stroke::new(
+                                        theme::OUTLINE_STROKE,
+                                        palette.text.gamma_multiply(0.16),
+                                    ),
+                                );
+                            }
                             composer_tools_menu(app, chat, &tools);
                         }
                         let pill = composer_glass(ui, &palette, |ui| {
