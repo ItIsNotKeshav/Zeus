@@ -1,0 +1,123 @@
+<!doctype html>
+<!-- README artwork for Zeus, in the landing page's style (dark paper, Fraunces
+     headlines, Geist text, blue halftone sky). render.js opens it once per
+     picture: ?part=hero|lights|themes|features&shots=DIR&still=FILE, where
+     FILE is the MacBook photograph stills.py put Zeus on. -->
+<html>
+<head>
+<meta charset="utf-8">
+<script src="icons.js"></script>
+<style>
+@font-face { font-family: Geist; src: url(../../assets/fonts/Geist.ttf); }
+@font-face { font-family: Fraunces; src: url(../../assets/fonts/Fraunces.ttf); }
+:root {
+  --paper: #08090c; --ink: #e9edf4; --secondary: #9aa3b2; --tertiary: #7b8494;
+  --line: #20242b; --line-3: #2e333c; --surface: #0f1115; --surface-2: #14171c;
+  --brand: #2f7bff; --brand-hi: #6aa4ff; --brand-ink: #9cc4ff;
+  --sky-top: #0e2547; --sky-mid: #0b1830; --sky-dots: #dce9ff;
+  --mono: "DejaVu Sans Mono", ui-monospace, monospace;
+}
+html, body { margin: 0; background: transparent; }
+body { font-family: Geist, system-ui, sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+#art { position: relative; width: 1600px; overflow: hidden; background: var(--paper); border-radius: 28px; border: 1px solid var(--line); }
+.serif { font-family: Fraunces, Georgia, serif; font-weight: 400; letter-spacing: -1.5px; }
+.serif em { font-style: italic; color: var(--brand-ink); }
+.mono { font-family: var(--mono); }
+
+/* blue halftone sky, as behind the landing page's hero */
+.sky { position: absolute; left: 0; right: 0; bottom: 0; }
+.sky::before { content: ""; position: absolute; inset: 0;
+  background: linear-gradient(180deg, transparent, var(--sky-mid) 35%, var(--sky-top)); }
+.sky::after { content: ""; position: absolute; inset: 0;
+  background-image: radial-gradient(circle, var(--sky-dots) 1.1px, transparent 1.7px); background-size: 9px 9px;
+  -webkit-mask-image: linear-gradient(180deg, transparent 10%, rgba(0,0,0,.35) 55%, rgba(0,0,0,.8)); opacity: .55; }
+
+/* headline */
+.head { position: relative; text-align: center; padding: 86px 80px 0; z-index: 2; }
+.head h1 { margin: 0; font-size: 92px; line-height: 1.02; }
+.head p { margin: 28px auto 0; max-width: 880px; font-size: 24px; line-height: 1.5; color: var(--secondary); }
+.chips { margin-top: 30px; display: flex; gap: 10px; justify-content: center; }
+.chips span { font-size: 15px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line-3); color: var(--secondary); background: rgba(15,17,21,.7); }
+.chips span b { color: var(--brand-ink); font-weight: 400; }
+
+/* the hero photograph */
+.still { position: relative; z-index: 2; display: block; width: 1500px; margin: 0 auto; border-radius: 18px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 90% at 50% 45%, #000 75%, transparent 100%); }
+.win { position: relative; border-radius: 10px; overflow: hidden; background: #111; box-shadow: 0 0 0 1px rgba(255,255,255,.12), 0 20px 50px rgba(0,0,0,.5); }
+.win .bar { height: 20px; background: #1c1d21; display: flex; gap: 6px; align-items: center; padding-left: 9px; }
+.win .bar i { width: 8px; height: 8px; border-radius: 50%; display: block; }
+.r { background: #ff5f57; } .y { background: #febc2e; } .g { background: #28c840; }
+.win img { display: block; width: 100%; }
+
+/* traffic lights explainer */
+.lights { display: flex; justify-content: center; gap: 70px; padding: 54px 60px; align-items: center; }
+.lights .k { display: flex; align-items: center; gap: 16px; }
+.lights .k i { width: 30px; height: 30px; border-radius: 50%; display: block; box-shadow: inset 0 0 0 1px rgba(0,0,0,.25); }
+.lights .k b { display: block; font-size: 24px; font-weight: 500; }
+.lights .k span { color: var(--secondary); font-size: 17px; }
+
+/* themes and features cards */
+.sect { padding: 70px 70px 76px; }
+.kicker { font-family: var(--mono); color: var(--brand-hi); font-size: 15px; letter-spacing: 2px; text-transform: uppercase; }
+.sect h2 { margin: 14px 0 0; font-size: 64px; line-height: 1.05; }
+.sect .lead { margin: 18px 0 0; font-size: 22px; color: var(--secondary); max-width: 900px; line-height: 1.5; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; margin-top: 46px; }
+.tile .win.lb .bar { background: #e9eaee; }
+.tile .label { margin-top: 14px; font-size: 18px; color: var(--secondary); }
+.tile .label b { color: var(--ink); font-weight: 500; }
+.grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; margin-top: 46px; background: var(--line); border: 1px solid var(--line); border-radius: 20px; overflow: hidden; }
+.cell { background: var(--surface); padding: 30px 28px 32px; }
+.cell .ico { width: 26px; height: 26px; color: var(--brand-hi); }
+.cell h3 { margin: 18px 0 6px; font-size: 22px; font-weight: 500; }
+.cell p { margin: 0; font-size: 17px; color: var(--secondary); line-height: 1.45; }
+</style>
+</head>
+<body>
+<div id="art"></div>
+<script>
+const q = new URLSearchParams(location.search);
+const part = q.get('part') || 'hero', shots = q.get('shots') || 'raw', still = q.get('still') || '';
+const S = n => `${shots}/${n}.png`;
+const art = document.getElementById('art');
+
+const window_ = (src, cls = '') => `<div class="win ${cls}"><div class="bar"><i class="r"></i><i class="y"></i><i class="g"></i></div><img src="${src}"></div>`;
+
+if (part === 'hero') {
+  art.style.background = '#000';
+  art.innerHTML = `<div class="head"><h1 class="serif">WhatsApp on your desktop.<br>Without the <em>browser</em>.</h1>
+      <p>Zeus is a native WhatsApp app for Windows, macOS and Linux, written in Rust. It opens in a blink and needs a fraction of WhatsApp Web's memory.</p>
+      <div class="chips mono"><span><b>●</b> native</span><span>rust</span><span>MIT</span><span>windows</span><span>macOS</span><span>linux</span></div></div>
+    <div style="height:40px"></div><img class="still" src="${still}"><div style="height:30px"></div>`;
+}
+
+if (part === 'lights') {
+  art.innerHTML = `<div class="lights">
+    <div class="k"><i class="r"></i><div><b>Close</b><span>Zeus can wait in your tray</span></div></div>
+    <div class="k"><i class="y"></i><div><b>Minimise</b><span>Into the Dock</span></div></div>
+    <div class="k"><i class="g"></i><div><b>Full screen</b><span>Or hold Option to zoom</span></div></div></div>`;
+}
+
+if (part === 'themes') {
+  const t = [['dark', 'Zeus', 'Dark'], ['light', 'Zeus', 'Light'], ['dracula', 'Dracula', 'Dark'], ['catppuccin', 'Catppuccin', 'Dark'], ['nord', 'Nord', 'Dark'], ['doodles', 'Doodles', 'any accent']];
+  art.innerHTML = `<div class="sect"><div class="kicker">Appearance</div><h2 class="serif">Nine themes, <em>any</em> accent.</h2>
+    <p class="lead">Zeus, WhatsApp, Messages and six more, each Light or Dark, with an accent of your own.</p>
+    <div class="grid3">${t.map(([n, a, b]) => `<div class="tile">${window_(S(n), ['light', 'doodles'].includes(n) ? 'lb' : '')}<div class="label"><b>${a}</b> · ${b}</div></div>`).join('')}</div></div>`;
+}
+
+if (part === 'features') {
+  const f = [
+    ['zap', 'Native', 'Written in Rust, with no browser underneath.'],
+    ['sparkles-fill', 'Light', 'One process, a fraction of WhatsApp Web\'s memory.'],
+    ['keyboard', 'Keyboard first', 'Search, switch, reply and record without the mouse.'],
+    ['star', 'In your tray', 'Close the window and stay linked, unread count and all.'],
+    ['contact', 'Several numbers', 'Link more than one and switch from the bar.'],
+    ['shield-check', 'Kept on this computer', 'Your archive is encrypted and stays local.'],
+    ['palette', 'Nine themes', 'Light or Dark, with an accent of your own.'],
+    ['video', 'Calls that carry', 'Echo cancelling, push to talk, groups included.'],
+  ];
+  art.innerHTML = `<div class="sect"><div class="kicker">Features</div><h2 class="serif">Everything else, <em>too</em>.</h2>
+    <div class="grid4">${f.map(([i, t, d]) => `<div class="cell"><div class="ico">${ICONS[i]}</div><h3>${t}</h3><p>${d}</p></div>`).join('')}</div></div>`;
+}
+</script>
+</body>
+</html>
