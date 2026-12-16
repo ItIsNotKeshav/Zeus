@@ -1206,6 +1206,9 @@ pub struct JumpHighlight {
     /// When the message came into view, in egui's input time; `None` until
     /// then.
     pub since: Option<f64>,
+    /// Whether the view glides to the message. A jump from the pinned line
+    /// cuts straight to it instead.
+    pub glide: bool,
 }
 
 impl JumpHighlight {
@@ -1217,6 +1220,15 @@ impl JumpHighlight {
             chat,
             message,
             since: None,
+            glide: true,
+        }
+    }
+
+    /// A jump that lands on the message at once, without a glide.
+    pub fn cut(chat: ChatId, message: String) -> Self {
+        Self {
+            glide: false,
+            ..Self::new(chat, message)
         }
     }
 
@@ -8363,6 +8375,24 @@ impl App {
                             ctx,
                         );
                     }
+                }
+            }
+            Action::OpenPinned { chat, message } => {
+                self.apply(
+                    Action::OpenMessage {
+                        chat: chat.clone(),
+                        message: message.clone(),
+                    },
+                    ctx,
+                );
+                // Straight there: a glide over a long day of messages would
+                // lay out every loaded row on each of its frames.
+                if let Some(jump) = self
+                    .jump_highlight
+                    .as_mut()
+                    .filter(|jump| jump.chat == chat && jump.message == message)
+                {
+                    jump.glide = false;
                 }
             }
             Action::OpenMessage { chat, message } => {

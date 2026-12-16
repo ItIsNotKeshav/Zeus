@@ -3290,6 +3290,11 @@ pub enum Action {
         chat: ChatId,
         message: String,
     },
+    /// Opens a chat at one of its pinned messages, cutting straight to it.
+    OpenPinned {
+        chat: ChatId,
+        message: String,
+    },
     /// Opens the search pane beside the open chat, or focuses its field.
     OpenChatSearch,
     /// Closes the pane and drops its query and day.
