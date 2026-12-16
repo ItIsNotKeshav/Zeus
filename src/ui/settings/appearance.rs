@@ -183,10 +183,57 @@ pub(super) fn theme_card(ui: &mut egui::Ui, app: &mut App) {
     accent_modal(ui.ctx(), app);
 }
 
-/// The card under the theme card: the mode, Glass and the wallpaper's tint,
-/// a hairline between each.
+/// A setting that is on or off. Answers whether it was switched.
+fn switch_row(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    description: &str,
+    on: &mut bool,
+) -> bool {
+    let mut changed = false;
+    widgets::setting_row(ui, palette, label, description, |ui| {
+        let response = widgets::switch(ui, palette, on);
+        theme::reveal_focus(&response);
+        response.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, ui.is_enabled(), *on, label)
+        });
+        changed = response.changed();
+    });
+    changed
+}
+
+/// Whether conversations are laid out as Messages does in any theme. The
+/// Messages theme always is, so there it shows on and cannot be switched.
+fn imessage_style(ui: &mut egui::Ui, app: &mut App) {
+    let palette = app.palette;
+    let own = palette.look == theme::BubbleStyle::Messages;
+    let label = crate::i18n::gettext(app.locale, "iMessage style");
+    let description = if own {
+        crate::i18n::gettext(app.locale, "The Messages theme always uses it.")
+    } else {
+        crate::i18n::gettext(
+            app.locale,
+            "Tailed bubbles, a centred header and threaded replies, in this theme's colours.",
+        )
+    };
+    let mut on = own || app.settings.imessage_style;
+    let changed = ui
+        .add_enabled_ui(!own, |ui| {
+            switch_row(ui, &palette, &label, &description, &mut on)
+        })
+        .inner;
+    if changed {
+        app.actions.push(Action::SetImessageStyle(on));
+    }
+}
+
+/// The card under the theme card: the iMessage style, the mode, Glass and
+/// the wallpaper's tint, a hairline between each.
 pub(super) fn look_card(ui: &mut egui::Ui, app: &mut App) {
     let palette = app.palette;
+    imessage_style(ui, app);
+    hairline(ui, &palette);
     let label = crate::i18n::gettext(app.locale, "Mode");
     widgets::setting_row(ui, &palette, &label, "", |ui| mode_menu(ui, app));
     // macOS draws no glass, so its slider would move nothing.
@@ -199,21 +246,7 @@ pub(super) fn look_card(ui: &mut egui::Ui, app: &mut App) {
     hairline(ui, &palette);
     let mut tint = app.settings.tint_wallpaper;
     let label = crate::i18n::gettext(app.locale, "Tint the wallpaper");
-    let mut changed = false;
-    widgets::setting_row(ui, &palette, &label, "", |ui| {
-        let response = widgets::switch(ui, &palette, &mut tint);
-        theme::reveal_focus(&response);
-        response.widget_info(|| {
-            egui::WidgetInfo::selected(
-                egui::WidgetType::Checkbox,
-                ui.is_enabled(),
-                tint,
-                label.as_ref(),
-            )
-        });
-        changed = response.changed();
-    });
-    if changed {
+    if switch_row(ui, &palette, &label, "", &mut tint) {
         app.actions.push(Action::SetTintWallpaper(tint));
     }
 }
@@ -747,7 +780,10 @@ fn theme_tiles(ui: &mut egui::Ui, app: &mut App) {
         .map(|choice| {
             (
                 choice,
-                Some(choice.palette_with(palette.dark, accent, wheel)),
+                Some(
+                    app.settings
+                        .styled(choice.palette_with(palette.dark, accent, wheel)),
+                ),
                 !custom && app.settings.chat_theme == choice,
                 choice.label().to_owned(),
             )

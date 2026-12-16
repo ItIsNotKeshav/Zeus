@@ -607,6 +607,18 @@ msgstr "Изменение сообщения"
 msgid "Stop editing (Esc)"
 msgstr "Прекратить изменение (Esc)"
 
+#: src/ui/settings/appearance.rs
+msgid "iMessage style"
+msgstr "Стиль iMessage"
+
+#: src/ui/settings/appearance.rs
+msgid "Tailed bubbles, a centred header and threaded replies, in this theme's colours."
+msgstr "Облачка с хвостиком, заголовок по центру и связанные ответы в цветах этой темы."
+
+#: src/ui/settings/appearance.rs
+msgid "The Messages theme always uses it."
+msgstr "Тема Messages всегда использует его."
+
 #: src/ui/conversation.rs:5642 src/ui/conversation.rs:5982
 msgid "Star"
 msgstr "Отметить"

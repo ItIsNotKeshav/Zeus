@@ -3680,7 +3680,7 @@ fn compact_row(app: &mut App, ui: &mut egui::Ui, chat: &Chat) -> egui::Response 
     if ui.is_rect_visible(rect) {
         let plate = Rect::from_center_size(rect.center(), Vec2::splat(COMPACT_CELL - 4.0));
         // Messages fills the selected cell with its blue, as it does a row.
-        let filled = selected && list.bubbles == theme::BubbleStyle::Messages;
+        let filled = selected && list.look == theme::BubbleStyle::Messages;
         if filled {
             ui.painter().rect_filled(
                 plate,
@@ -4576,7 +4576,7 @@ mod tests {
     #[test]
     fn a_frosted_header_leaves_the_first_row_below_it_and_rows_scroll_under_it() {
         let (_directory, mut app, ids, ctx) = rail_app(24);
-        app.palette.bubbles = crate::theme::BubbleStyle::Nothing;
+        app.palette.look = crate::theme::BubbleStyle::Nothing;
         let frame = |app: &mut App| {
             let mut output = ctx.run_ui(
                 egui::RawInput {

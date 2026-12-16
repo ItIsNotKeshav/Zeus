@@ -3676,6 +3676,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             // Attachments on their way at the end of the open chat.
             "uploads" => uploads_sample(app),
+            "imessage" => app.settings.imessage_style = true,
             "mode-light" => app.settings.mode = crate::chat_themes::Mode::Light,
             "mode-dark" => app.settings.mode = crate::chat_themes::Mode::Dark,
             "noblur" => app.settings.set_glass(1.0),
@@ -7250,6 +7251,10 @@ mod tests {
             "disappearing-direct,info",
             "disappearing-off,info",
             "settings",
+            "imessage",
+            "imessage,light",
+            "imessage,nothing-light,group",
+            "imessage,settings,section-0",
             "settings-search=Notifications",
             "settings-search=System",
             "settings-search=Storage",

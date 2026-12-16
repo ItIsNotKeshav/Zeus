@@ -606,6 +606,18 @@ msgstr "Nachricht wird bearbeitet"
 msgid "Stop editing (Esc)"
 msgstr "Bearbeitung beenden (Esc)"
 
+#: src/ui/settings/appearance.rs
+msgid "iMessage style"
+msgstr "iMessage-Stil"
+
+#: src/ui/settings/appearance.rs
+msgid "Tailed bubbles, a centred header and threaded replies, in this theme's colours."
+msgstr "Sprechblasen mit Spitze, eine zentrierte Kopfzeile und verbundene Antworten in den Farben dieses Designs."
+
+#: src/ui/settings/appearance.rs
+msgid "The Messages theme always uses it."
+msgstr "Das Design „Messages“ verwendet ihn immer."
+
 #: src/ui/conversation.rs:5642 src/ui/conversation.rs:5982
 msgid "Star"
 msgstr "Markieren"

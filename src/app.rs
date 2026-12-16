@@ -2402,7 +2402,7 @@ impl App {
             color,
             // Messages draws its conversations on a plain background.
             doodles: self.settings.show_wallpaper
-                && self.palette.bubbles != crate::theme::BubbleStyle::Messages,
+                && self.palette.look != crate::theme::BubbleStyle::Messages,
             style: self.settings.doodle_style,
             intensity: self.settings.doodle_intensity,
             density: self.settings.doodle_density,
@@ -10585,6 +10585,11 @@ impl App {
                 self.settings.tint_wallpaper = on;
                 self.mark_settings_dirty();
                 ctx.request_repaint();
+            }
+            Action::SetImessageStyle(on) => {
+                self.settings.imessage_style = on;
+                self.mark_settings_dirty();
+                self.apply_theme(ctx);
             }
             Action::SetMotion(preference) => {
                 self.settings.motion_preference = preference;

@@ -1986,7 +1986,7 @@ pub fn row_highlight(ui: &Ui, palette: &Palette, rect: Rect, color: Color32) {
 /// style the accent itself, as macOS fills a sidebar's. `palette` is the
 /// list's; the row's contents take [`Palette::selected_row`].
 pub fn selected_row(ui: &Ui, palette: &Palette, rect: Rect) {
-    if palette.bubbles == theme::BubbleStyle::Messages {
+    if palette.look == theme::BubbleStyle::Messages {
         ui.painter().rect_filled(
             rect.shrink2(vec2(ROW_CARD_X, 2.0)),
             CornerRadius::same(theme::RADIUS - 4),

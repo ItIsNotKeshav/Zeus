@@ -898,6 +898,7 @@ fn sections(app: &App) -> Vec<Section> {
     appearance.separator();
     appearance.block(
         vec![
+            translated(locale, "iMessage style"),
             translated(locale, "Mode"),
             translated(locale, "Auto"),
             translated(locale, "Light"),

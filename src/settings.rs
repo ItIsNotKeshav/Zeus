@@ -936,6 +936,9 @@ pub struct Settings {
     /// A colour from the colour wheel over `accent`; `None` keeps `accent`.
     /// A field of its own, so older releases still read the file.
     pub custom_accent: Option<crate::chat_themes::CustomAccent>,
+    /// Lays conversations out as Messages does, in the theme's own colours.
+    /// The Messages theme always does.
+    pub imessage_style: bool,
     /// Washes the chat wallpaper with the accent.
     pub tint_wallpaper: bool,
     /// How much the interface moves.
@@ -1201,6 +1204,7 @@ impl Default for Settings {
             mode: Mode::Dark,
             accent: Accent::Theme,
             custom_accent: None,
+            imessage_style: false,
             tint_wallpaper: false,
             motion_preference: crate::motion::MotionPreference::Auto,
             last_look: ChatTheme::WhatsApp,
@@ -1439,10 +1443,20 @@ impl Settings {
 
     /// The palette to draw with, given whether the window is dark.
     pub fn palette(&self, dark: bool) -> crate::theme::Palette {
-        self.cached_palette().unwrap_or_else(|| {
+        let palette = self.cached_palette().unwrap_or_else(|| {
             self.chat_theme
                 .palette_with(dark, self.accent, self.custom_accent)
-        })
+        });
+        self.styled(palette)
+    }
+
+    /// `palette` laid out as these settings ask.
+    pub fn styled(&self, palette: crate::theme::Palette) -> crate::theme::Palette {
+        if self.imessage_style {
+            palette.in_imessage_style()
+        } else {
+            palette
+        }
     }
 
     /// Sets Glass, and Blur with it for older releases: on short of Solid.
@@ -2125,6 +2139,33 @@ mod tests {
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.custom_accent, settings.custom_accent);
         assert!(back.tint_wallpaper);
+    }
+
+    /// The iMessage style is off in older settings, is kept, and lays out a
+    /// ready-made theme and a theme file alike without touching its colours.
+    #[test]
+    fn the_imessage_style_lies_over_any_theme() {
+        use crate::theme::{BubbleStyle, Palette};
+        let mut settings: Settings = serde_json::from_str("{}").unwrap();
+        assert!(!settings.imessage_style);
+        settings.imessage_style = true;
+        let json = serde_json::to_string(&settings).unwrap();
+        assert!(
+            serde_json::from_str::<Settings>(&json)
+                .unwrap()
+                .imessage_style
+        );
+        let zeus = settings.palette(true);
+        assert_eq!(zeus.bubbles, BubbleStyle::Messages);
+        assert_eq!(zeus.panel, Palette::nothing_dark().panel);
+        settings.custom_theme = Some("mine.json".into());
+        settings.custom_theme_cache = Some(crate::theme::CustomTheme {
+            filename: "mine.json".into(),
+            palette: Palette::light(),
+        });
+        let file = settings.palette(true);
+        assert_eq!(file.bubbles, BubbleStyle::Messages);
+        assert_eq!(file.chat, Palette::light().chat);
     }
 
     #[test]

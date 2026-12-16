@@ -602,6 +602,18 @@ msgstr "Editando el mensaje"
 msgid "Stop editing (Esc)"
 msgstr "Dejar de editar (Esc)"
 
+#: src/ui/settings/appearance.rs
+msgid "iMessage style"
+msgstr "Estilo iMessage"
+
+#: src/ui/settings/appearance.rs
+msgid "Tailed bubbles, a centred header and threaded replies, in this theme's colours."
+msgstr "Burbujas con cola, encabezado centrado y respuestas enlazadas, con los colores de este tema."
+
+#: src/ui/settings/appearance.rs
+msgid "The Messages theme always uses it."
+msgstr "El tema Messages siempre lo usa."
+
 #: src/ui/conversation.rs:5642 src/ui/conversation.rs:5982
 msgid "Star"
 msgstr "Destacar"

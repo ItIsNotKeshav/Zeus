@@ -89,11 +89,15 @@ pub struct Palette {
     pub link: Color32,
     /// Read-receipt blue.
     pub read: Color32,
-    /// How message bubbles are shaped. Neither palette files nor the copy
-    /// of a palette cached in settings can set it, so custom themes keep
-    /// WhatsApp's: only the built-in Messages palettes choose another.
+    /// How the conversation is laid out: its bubbles, header and replies.
+    /// Neither palette files nor the copy of a palette cached in settings can
+    /// set it; [`Palette::in_imessage_style`] gives any palette Messages'.
     #[serde(skip)]
     pub bubbles: BubbleStyle,
+    /// Whose colours and glass these are, whatever `bubbles` says. The same
+    /// as `bubbles` in a palette as it comes.
+    #[serde(skip)]
+    pub look: BubbleStyle,
     /// The built-in WhatsApp look: [`Palette::dark`] and [`Palette::light`],
     /// including after [`Palette::with_accent`]. A palette file, a cached
     /// copy, Zeus, Messages, and anything that starts from those two as a
@@ -184,6 +188,7 @@ impl From<StoredPalette> for Palette {
             link: stored.link,
             read: stored.read,
             bubbles: stored.bubbles,
+            look: stored.bubbles,
             whatsapp: stored.whatsapp,
         }
     }
@@ -221,6 +226,7 @@ impl Palette {
             link: Color32::from_rgb(0x70, 0xbb, 0xe6),
             read: Color32::from_rgb(0x68, 0xa4, 0xf6),
             bubbles: BubbleStyle::WhatsApp,
+            look: BubbleStyle::WhatsApp,
             whatsapp: true,
         }
     }
@@ -257,6 +263,7 @@ impl Palette {
             link: Color32::from_rgb(0x64, 0xd2, 0xff),
             read: Color32::from_rgb(0x64, 0xd2, 0xff),
             bubbles: BubbleStyle::Messages,
+            look: BubbleStyle::Messages,
             whatsapp: false,
         }
     }
@@ -291,6 +298,7 @@ impl Palette {
             link: Color32::from_rgb(0x00, 0x66, 0xcc),
             read: Color32::from_rgb(0x00, 0x66, 0xcc),
             bubbles: BubbleStyle::Messages,
+            look: BubbleStyle::Messages,
             whatsapp: false,
         }
     }
@@ -318,6 +326,7 @@ impl Palette {
         p.link = Color32::from_rgb(0xd6, 0xd6, 0xd6);
         p.read = Color32::from_rgb(0xd6, 0xd6, 0xd6);
         p.bubbles = BubbleStyle::Nothing;
+        p.look = BubbleStyle::Nothing;
         // Copied from dark(). Drop the WhatsApp look.
         p.whatsapp = false;
         p
@@ -434,7 +443,7 @@ impl Palette {
     /// Whether this is the Messages look in Apple's own iMessage blue, kept
     /// exactly as a Mac draws it (see `own_messages_bubbles_follow_apple`).
     fn apple_blue(&self) -> bool {
-        self.bubbles == BubbleStyle::Messages
+        self.look == BubbleStyle::Messages
             && (self.bubble_out == MESSAGES_BLUE_DARK[0]
                 || self.bubble_out == MESSAGES_BLUE_LIGHT[0])
     }
@@ -497,7 +506,7 @@ impl Palette {
             self.accent_fill = readable_on(self.on_accent, self.accent_fill, behind, 4.5);
             self.accent_hover = readable_on(self.on_accent, self.accent_hover, behind, 4.5);
         }
-        if self.bubbles == BubbleStyle::Messages && !self.apple_blue() {
+        if self.look == BubbleStyle::Messages && !self.apple_blue() {
             // An accent of your own in Messages: white on it where white can
             // read, deepened until it does; otherwise dark text on it.
             let on = self.messages_own_text();
@@ -534,6 +543,7 @@ impl Palette {
         p.link = Color32::from_rgb(0x35, 0x35, 0x35);
         p.read = Color32::from_rgb(0x35, 0x35, 0x35);
         p.bubbles = BubbleStyle::Nothing;
+        p.look = BubbleStyle::Nothing;
         // Copied from light(). Drop the WhatsApp look.
         p.whatsapp = false;
         p
@@ -573,6 +583,7 @@ impl Palette {
             link: Color32::from_rgb(0x02, 0x63, 0xcb),
             read: Color32::from_rgb(0x35, 0x79, 0xf4),
             bubbles: BubbleStyle::WhatsApp,
+            look: BubbleStyle::WhatsApp,
             whatsapp: true,
         }
     }
@@ -581,9 +592,20 @@ impl Palette {
     /// Messages style, top of the view to bottom: ChatKit draws them with a
     /// dynamic gradient (`CKUIBehavior.shouldUseDynamicGradient`, on for the
     /// Mac). [`Palette::bubble_out`] is the top, the lighter end, against
-    /// which the text on the bubble is checked. `None` elsewhere.
+    /// which the text on the bubble is checked. Another theme's shade a
+    /// little of their own colour, away from their text. `None` elsewhere.
     pub fn bubble_out_gradient(&self) -> Option<(Color32, Color32)> {
         (self.bubbles == BubbleStyle::Messages).then(|| {
+            if self.look != BubbleStyle::Messages {
+                let text = self.on_bubble(true).text;
+                return if contrast(text, Color32::BLACK) > contrast(text, Color32::WHITE) {
+                    let deeper = blend(self.bubble_out, Color32::BLACK, 0.12);
+                    (self.bubble_out, deeper)
+                } else {
+                    let lighter = blend(self.bubble_out, Color32::WHITE, 0.2);
+                    (lighter, self.bubble_out)
+                };
+            }
             let blue = if self.dark {
                 MESSAGES_BLUE_DARK
             } else {
@@ -612,7 +634,7 @@ impl Palette {
     /// solid header, composer and menus exactly as they were. Whether the
     /// desktop also shows through the window is [`Palette::shows_desktop`].
     pub fn vibrant(&self) -> bool {
-        match self.bubbles {
+        match self.look {
             BubbleStyle::Messages | BubbleStyle::Nothing => true,
             BubbleStyle::WhatsApp => crate::backdrop::glass() < 1.0,
         }
@@ -622,13 +644,46 @@ impl Palette {
     /// Zeus and Messages, whose windows have a material to take. WhatsApp's
     /// window stays opaque at every Glass, as it always was.
     pub fn shows_desktop(&self) -> bool {
-        matches!(self.bubbles, BubbleStyle::Messages | BubbleStyle::Nothing)
+        matches!(self.look, BubbleStyle::Messages | BubbleStyle::Nothing)
+    }
+
+    /// This palette with its conversation laid out as Messages lays it out:
+    /// balloons with tails, the title in the middle, replies in threads. The
+    /// colours, the glass and the lists stay the theme's own. Balloons lie
+    /// flat, without the outline or shadow a theme may part them from the
+    /// chat by, so others' take a grey where theirs is the chat's own colour,
+    /// and yours the accent where they would then look like others'.
+    pub fn in_imessage_style(mut self) -> Self {
+        if self.bubbles == BubbleStyle::Messages {
+            return self;
+        }
+        self.bubbles = BubbleStyle::Messages;
+        if contrast(self.bubble_in, self.chat) < 1.1 {
+            self.bubble_in = blend(self.chat, self.text, 0.09);
+        }
+        let apart = |a: u8, b: u8| a.abs_diff(b) > 12;
+        let (own, theirs) = (self.bubble_out, self.bubble_in);
+        if !(apart(own.r(), theirs.r()) || apart(own.g(), theirs.g()) || apart(own.b(), theirs.b()))
+        {
+            // Text reads on it as it is, or turns white where it is dark on
+            // a light palette (see `own_bubble_inverted`).
+            self.bubble_out = self.accent_fill;
+            if !self.own_bubble_inverted() {
+                let behind = if self.dark {
+                    Color32::BLACK
+                } else {
+                    Color32::WHITE
+                };
+                self.bubble_out = readable_on(self.text, self.bubble_out, behind, 4.5);
+            }
+        }
+        self
     }
 
     /// The chat list's background. Over a window's material it only darkens
     /// it a little; without one, it is the panel's own colour.
     pub fn sidebar(&self) -> Color32 {
-        if self.bubbles == BubbleStyle::Nothing && crate::backdrop::active() {
+        if self.look == BubbleStyle::Nothing && crate::backdrop::active() {
             window_fill(self.panel, if self.dark { 210 } else { 230 })
         } else if self.shows_desktop() && crate::backdrop::active() {
             window_multiply(self.panel, SIDEBAR_TINT)
@@ -697,7 +752,7 @@ impl Palette {
         if !crate::backdrop::blur() {
             return color;
         }
-        if self.bubbles == BubbleStyle::Nothing {
+        if self.look == BubbleStyle::Nothing {
             window_fill(color, if self.dark { 218 } else { 232 })
         } else {
             window_multiply(color, CHAT_TINT)
@@ -712,7 +767,7 @@ impl Palette {
         if !crate::backdrop::blur() {
             return color;
         }
-        if self.bubbles == BubbleStyle::Nothing {
+        if self.look == BubbleStyle::Nothing {
             return glass_fill(color, if self.dark { 184 } else { 210 });
         }
         // A light veil over dark content reads as fog where a dark one
@@ -733,7 +788,7 @@ impl Palette {
         if !crate::backdrop::blur() {
             return color;
         }
-        if self.bubbles == BubbleStyle::Nothing {
+        if self.look == BubbleStyle::Nothing {
             return glass_fill(color, if self.dark { 224 } else { 238 });
         }
         // White glass reads as an opaque box well before dark glass does.
@@ -789,7 +844,7 @@ impl Palette {
     /// its words, badges and ticks turn to what reads on it. Elsewhere the
     /// row keeps the list's colours.
     pub fn selected_row(&self) -> Self {
-        if self.bubbles != BubbleStyle::Messages {
+        if self.look != BubbleStyle::Messages {
             return *self;
         }
         let (fill, on) = (self.accent_fill, self.on_accent);
@@ -814,7 +869,7 @@ impl Palette {
     /// The scroll bars' handles in the lists: the accent, or the system's
     /// grey in the Messages style.
     pub fn scroll_handle(&self) -> Color32 {
-        if self.bubbles == BubbleStyle::Messages {
+        if self.look == BubbleStyle::Messages {
             blend(self.chat, self.text, 0.45)
         } else {
             self.accent
@@ -829,7 +884,7 @@ impl Palette {
         let fill = if own { self.bubble_out } else { self.bubble_in };
         // Buttons and icons inside a bubble tint it with the accent, which in
         // Messages is the bubble's own blue: draw them white on your own.
-        let own_messages = own && self.bubbles == BubbleStyle::Messages;
+        let own_messages = own && self.look == BubbleStyle::Messages;
         // Light Messages draws your own bubble saturated, with white on it,
         // and so does the Black accent its ink bubbles.
         let ink = own && self.own_bubble_inverted();
@@ -3372,6 +3427,54 @@ mod tests {
             assert!(white(inside.text), "dark {}: text", palette.dark);
             assert!(white(inside.link), "dark {}: link", palette.dark);
             assert_eq!(inside.accent, Color32::WHITE);
+        }
+    }
+
+    /// Any theme in the iMessage style keeps its colours and reads as well
+    /// as before: text at 4.5:1 on both ends of your own bubbles' shade and
+    /// on others', which stand off the chat and from each other unaided.
+    #[test]
+    fn every_theme_reads_in_the_imessage_style() {
+        use crate::chat_themes::{Accent, ChatTheme};
+        for theme in ChatTheme::ALL {
+            for dark in [true, false] {
+                for accent in Accent::ALL {
+                    let own = theme.palette(dark, accent);
+                    let styled = own.in_imessage_style();
+                    let name = format!("{} dark={dark} {accent:?}", theme.label());
+                    assert_eq!(styled.bubbles, BubbleStyle::Messages, "{name}");
+                    assert_eq!(styled.in_imessage_style(), styled, "{name}: once is enough");
+                    if theme == ChatTheme::Messages {
+                        assert_eq!(styled, own, "{name}: already Apple's");
+                        continue;
+                    }
+                    assert_eq!(
+                        (styled.look, styled.panel, styled.chat, styled.accent),
+                        (own.look, own.panel, own.chat, own.accent),
+                        "{name}"
+                    );
+                    assert_eq!(
+                        styled.selected_row(),
+                        styled,
+                        "{name}: the list keeps its row"
+                    );
+                    assert_ne!(styled.bubble_in, styled.chat, "{name}");
+                    assert_ne!(styled.bubble_out, styled.bubble_in, "{name}");
+                    let (top, bottom) = styled.bubble_out_gradient().expect("a shade");
+                    let (mine, theirs) = (styled.on_bubble(true), styled.on_bubble(false));
+                    assert_readable(
+                        &name,
+                        &[
+                            ("own text at the top", mine.text, top),
+                            ("own text at the bottom", mine.text, bottom),
+                            ("own small text", mine.secondary, styled.bubble_out),
+                            ("their text", theirs.text, styled.bubble_in),
+                            ("their small text", theirs.secondary, styled.bubble_in),
+                        ],
+                        4.5,
+                    );
+                }
+            }
         }
     }
 

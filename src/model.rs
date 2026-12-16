@@ -3961,6 +3961,7 @@ pub enum Action {
     /// A colour from the wheel, or `None` for the accent chosen before.
     SetCustomAccent(Option<crate::chat_themes::CustomAccent>),
     SetTintWallpaper(bool),
+    SetImessageStyle(bool),
     SetMotion(crate::motion::MotionPreference),
     /// Hides the window buttons until the pointer comes
     /// near them (Settings > General > Experimental).
