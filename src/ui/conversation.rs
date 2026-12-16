@@ -6553,7 +6553,14 @@ fn bubble_frame(
             }
         });
     if let Some(quoted) = quoted_above {
-        thread_line(ui, &view.chat_palette, quoted, inner.response.rect, right);
+        thread_line(
+            ui,
+            &view.chat_palette,
+            quoted,
+            inner.response.rect,
+            tail_drop(&palette, message),
+            right,
+        );
     }
     // While its menu is open the bubble darkens a little, so it is plain
     // which message the menu acts on. Read from the popup's state as the last
@@ -6575,7 +6582,7 @@ fn bubble_frame(
     let drawn = inner
         .response
         .rect
-        .with_max_y(inner.response.rect.bottom() + tail_drop(&palette));
+        .with_max_y(inner.response.rect.bottom() + tail_drop(&palette, message));
     if fill != Color32::TRANSPARENT && ui.is_rect_visible(drawn) {
         let mut shape = if palette.bubbles == theme::BubbleStyle::Nothing {
             widgets::grouped_bubble_shape(
@@ -15993,6 +16000,11 @@ mod reaction_tests {
         let run = [text.clone(), photo.clone(), mine, text.clone()];
         assert!(!last_of_run(&messages, &run, 0));
         assert!(last_of_run(&messages, &run, 1));
+        // Its sender's picture stands level with the photo, which has no
+        // tail, and with the tip of a bubble's.
+        assert_eq!(tail_drop(&messages, &photo), 0.0);
+        assert_eq!(tail_drop(&messages, &text), widgets::MESSAGES_TAIL_DROP);
+        assert_eq!(tail_drop(&Palette::dark(), &text), 0.0);
     }
 
     /// Up to three emoji stand large on the chat without a balloon in the

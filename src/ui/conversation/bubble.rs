@@ -506,8 +506,9 @@ pub(super) fn bubble_row(
                             Rect::from_min_size(
                                 pos2(
                                     space.left(),
-                                    // Level with a Messages tail's tip.
-                                    (bubble.rect.bottom() + tail_drop(&view.palette)
+                                    // Level with a Messages tail's tip, or
+                                    // with the message where it has none.
+                                    (bubble.rect.bottom() + tail_drop(&view.palette, message)
                                         - SENDER_AVATAR)
                                         .max(space.top()),
                                 ),
@@ -713,9 +714,10 @@ pub(super) fn bubble_row(
     response
 }
 
-/// How far a bubble's tail hangs below it in `palette`'s style.
-pub(super) fn tail_drop(palette: &Palette) -> f32 {
-    if palette.bubbles == theme::BubbleStyle::Messages {
+/// How far the tail of `message`'s bubble hangs below it, where it has one, in
+/// `palette`'s style. A photo or emoji alone has no bubble to hang one from.
+pub(super) fn tail_drop(palette: &Palette, message: &Message) -> f32 {
+    if palette.bubbles == theme::BubbleStyle::Messages && !bubbleless(palette, message) {
         widgets::MESSAGES_TAIL_DROP
     } else {
         0.0

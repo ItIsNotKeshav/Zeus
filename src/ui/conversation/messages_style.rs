@@ -389,15 +389,17 @@ fn thread_colour(palette: &Palette) -> Color32 {
     )
 }
 
-/// Draws the line from a quoted message to the reply under it.
+/// Draws the line from a quoted message to the reply under it, whose tail
+/// hangs `drop` below it.
 pub(super) fn thread_line(
     ui: &egui::Ui,
     palette: &Palette,
     quoted: QuotedBalloon,
     reply: Rect,
+    drop: f32,
     right: bool,
 ) {
-    let points = thread_points(quoted, reply, right);
+    let points = thread_points(quoted, reply, drop, right);
     if points.is_empty() || !ui.is_rect_visible(Rect::from_points(&points).expand(THREAD_WIDTH)) {
         return;
     }
@@ -412,7 +414,7 @@ pub(super) fn thread_line(
 /// Where the line from a quoted message to the reply under it runs: beside
 /// the balloons when both stand on one side, else across from the quoted one
 /// and down to the reply's end of the chat. Empty when there is no room.
-fn thread_points(quoted: QuotedBalloon, reply: Rect, right: bool) -> Vec<egui::Pos2> {
+fn thread_points(quoted: QuotedBalloon, reply: Rect, drop: f32, right: bool) -> Vec<egui::Pos2> {
     let from = quoted.rect;
     if quoted.right == right {
         let (x, top, bottom) = if quoted.pictured {
@@ -420,7 +422,7 @@ fn thread_points(quoted: QuotedBalloon, reply: Rect, right: bool) -> Vec<egui::P
             (
                 from.left() - theme::SPACE_S - SENDER_AVATAR / 2.0,
                 from.bottom() + theme::SPACE_XS,
-                reply.bottom() + widgets::MESSAGES_TAIL_DROP - SENDER_AVATAR - theme::SPACE_XS,
+                reply.bottom() + drop - SENDER_AVATAR - theme::SPACE_XS,
             )
         } else if right {
             (
@@ -658,14 +660,14 @@ mod tests {
                 pictured: false,
                 name: None,
             };
-            let end = *thread_points(quoted, reply, right).last().unwrap();
+            let end = *thread_points(quoted, reply, 0.0, right).last().unwrap();
             assert!((end.y - reply.top()).abs() < 2.0, "{end:?} {reply:?}");
             assert!(reply.x_range().contains(end.x));
             let named = QuotedBalloon {
                 name: Some(reply.top() - 20.0),
                 ..quoted
             };
-            let end = *thread_points(named, reply, right).last().unwrap();
+            let end = *thread_points(named, reply, 0.0, right).last().unwrap();
             assert!((end.y - (reply.top() - 20.0)).abs() < 2.0);
         }
     }
