@@ -2048,6 +2048,106 @@ fn media_replies_sample(app: &mut App) {
     app.open_chat = Some(id.into());
 }
 
+/// Replaces the first chat with replies that carry something other than
+/// text, each quoting a document: photos and a clip of every shape, or,
+/// `files`, what goes on a card or stands alone.
+fn reply_shapes_sample(app: &mut App, files: bool) {
+    let id = SAMPLES[0].id;
+    let dir = app.dirs.media_cache_dir();
+    let photo = |photo: stock::Photo, caption: Option<&str>| {
+        let mut media = media(
+            "image/jpeg",
+            photo.bytes.len() as u64,
+            Some(photo.width),
+            Some(photo.height),
+        );
+        media.path = Some(stock::save_photo(&dir, photo));
+        Content::Image {
+            caption: caption.map(str::to_owned),
+            media,
+            motion: None,
+        }
+    };
+    let clip = |note: bool, side: (u32, u32)| Content::Video {
+        caption: None,
+        media: media("video/mp4", 820_000, Some(side.0), Some(side.1)),
+        seconds: Some(stock::CLIP_SECONDS),
+        gif: false,
+        note,
+    };
+    let document = |caption: Option<&str>| Content::Document {
+        media: media("application/pdf", 240_000, None, None),
+        file_name: "Mission timeline.pdf".into(),
+        caption: caption.map(str::to_owned),
+        pages: Some(3),
+    };
+    let contents: Vec<(bool, Content)> = if files {
+        let mut sticker = media("image/webp", 21_004, Some(512), Some(512));
+        sticker.path = stock::sticker('🐸').map(|bytes| stock::save(&dir, "demo-frog.webp", bytes));
+        vec![
+            (false, document(None)),
+            (true, document(Some("Updated after the call"))),
+            (
+                true,
+                Content::Audio {
+                    media: media("audio/ogg; codecs=opus", 18_000, None, None),
+                    seconds: Some(9),
+                    voice_note: true,
+                    waveform: demo_waveform(),
+                },
+            ),
+            (true, clip(true, (360, 360))),
+            (
+                true,
+                Content::Sticker {
+                    media: sticker,
+                    animated: false,
+                    audio: None,
+                },
+            ),
+        ]
+    } else {
+        vec![
+            (
+                false,
+                photo(stock::SPACEWALK, Some("This is the page I meant")),
+            ),
+            (true, photo(stock::LAUNCH, None)),
+            (true, clip(false, (720, 1280))),
+            (true, photo(stock::ENGINE, None)),
+        ]
+    };
+    let now = crate::util::now();
+    let rows = contents
+        .into_iter()
+        .enumerate()
+        .map(|(index, (from_me, content))| {
+            let poster = matches!(content, Content::Video { .. });
+            let mut row = message(
+                id,
+                &format!("reply-shape-{index}"),
+                from_me,
+                now - 600 + index as i64 * 100,
+                content,
+            );
+            row.thumbnail = poster.then(|| stock::thumbnail(stock::DUSK));
+            row.quoted = Some(Quoted {
+                labelled: None,
+                chat: None,
+                id: "ada-document".into(),
+                sender: ME.into(),
+                sender_name: None,
+                summary: "Document: Flight plan, second revision (1).pdf".into(),
+                mentions: Vec::new(),
+            });
+            row
+        })
+        .collect();
+    app.conversations.entry(id.into()).or_default().messages = rows;
+    app.open_chat = Some(id.into());
+    app.scroll_to_bottom = true;
+}
+
 fn video_sample(app: &mut App, play: Option<&str>) {
     let id = SAMPLES[0].id;
     let now = crate::util::now();
@@ -2408,6 +2508,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "video" => video_sample(app, None),
             // A video alone, and a photo and a video replying to a message.
             "media-replies" => media_replies_sample(app),
+            "reply-photos" => reply_shapes_sample(app, false),
+            "reply-files" => reply_shapes_sample(app, true),
             "video-playing" => video_sample(app, Some("demo-video")),
             "video-expanded" => {
                 video_sample(app, None);
@@ -7233,6 +7335,10 @@ mod tests {
             "emoji-complete",
             "spelling",
             "reply",
+            "reply-photos",
+            "reply-photos,messages-light",
+            "reply-files",
+            "reply-files,messages-light",
             "private-reply",
             "private-reply,light",
             "private-reply-menu",
@@ -20888,6 +20994,62 @@ mod bubble_detail_tests {
             footer.top() >= picture.bottom(),
             "with a caption the time stays below the picture ({footer:?}, {picture:?})"
         );
+    }
+
+    /// A photo or clip sent as a reply makes its bubble, quote and all, as
+    /// wide as itself: a portrait once stood beside an empty stretch as wide
+    /// as a file card.
+    #[test]
+    fn a_reply_with_a_picture_is_as_wide_as_the_picture() {
+        for theme in ["", ",light"] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(&format!("reply-photos{theme}")));
+            frames(&mut app, &ctx, egui::vec2(1180.0, 2400.0));
+            for index in 0..4 {
+                let bubble = crate::ui::conversation::bubble_id(
+                    SAMPLES[0].id,
+                    &format!("reply-shape-{index}"),
+                );
+                let frame = rect(&ctx, bubble.with("rect")).expect("the bubble was drawn");
+                let picture = rect(&ctx, bubble.with("picture")).expect("the picture was drawn");
+                let quote = rect(&ctx, bubble.with("quote")).expect("the quote was drawn");
+                assert!(
+                    frame.width() - picture.width() <= 13.0,
+                    "{theme} {index}: only the ring stands beside it ({picture:?} in {frame:?})"
+                );
+                assert!(
+                    frame.contains_rect(quote),
+                    "{theme} {index}: the quote keeps inside ({quote:?} in {frame:?})"
+                );
+            }
+        }
+    }
+
+    /// The quote over a document stays inside the bubble, whose rim is
+    /// thinner than a text's margin: its bar once stood out of the side.
+    #[test]
+    fn a_quote_over_a_document_stays_in_its_bubble() {
+        for theme in ["", ",light"] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(&format!("reply-files{theme}")));
+            frames(&mut app, &ctx, egui::vec2(1180.0, 2400.0));
+            for index in 0..3 {
+                let bubble = crate::ui::conversation::bubble_id(
+                    SAMPLES[0].id,
+                    &format!("reply-shape-{index}"),
+                );
+                let frame = rect(&ctx, bubble.with("rect")).expect("the bubble was drawn");
+                let quote = rect(&ctx, bubble.with("quote")).expect("the quote was drawn");
+                assert!(
+                    quote.left() - frame.left() >= 4.0 && frame.right() - quote.right() >= 4.0,
+                    "{theme} {index}: {quote:?} in {frame:?}"
+                );
+            }
+        }
     }
 
     /// A voice message carries its time and ticks on the duration's line,

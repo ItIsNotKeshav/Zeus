@@ -6519,6 +6519,13 @@ fn bubble_frame(
                         {
                             quote_block(ui, view, message, quoted, width, actions);
                         }
+                        // The quote keeps to the picture's width; the picture
+                        // has the room it has without one.
+                        let width = if pictured_reply(&palette, message) {
+                            cap
+                        } else {
+                            width
+                        };
                         content(ui, view, message, width, reserve, actions)
                     }
                     None => content(ui, view, message, cap, reserve, actions),
@@ -6860,6 +6867,11 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
     {
         return Some(CARD_WIDTH.min(cap));
     }
+    if pictured_reply(&view.palette, message)
+        && let Some(width) = pictured_width(ui, &view.palette, message, cap)
+    {
+        return Some(width.clamp(QUOTE_MIN_WIDTH.min(cap), cap));
+    }
     let quoting = quote_inside(&view.palette, message);
     let card = quoting
         || match &message.content {
@@ -6890,6 +6902,38 @@ fn settled_width(ui: &egui::Ui, view: &View<'_>, message: &Message, cap: f32) ->
 
 /// Narrowest a reply bubble gets.
 const QUOTE_MIN_WIDTH: f32 = 120.0;
+
+/// Whether a message with its quote inside the bubble is a photo, a clip or a
+/// sticker, which is as wide as its own shape makes it. The quote keeps to
+/// that width: on a card's, a portrait photo stood beside an empty stretch.
+fn pictured_reply(palette: &Palette, message: &Message) -> bool {
+    quote_inside(palette, message)
+        && match &message.content {
+            Content::Image { .. } | Content::Sticker { .. } => true,
+            Content::Video { .. } => !compact_attachment_message(message),
+            _ => false,
+        }
+}
+
+/// How wide the photo, clip or sticker of a message is drawn in a bubble with
+/// `cap` points of room, less what it reaches past the text padding.
+fn pictured_width(ui: &egui::Ui, palette: &Palette, message: &Message, cap: f32) -> Option<f32> {
+    let bleed = |captioned| picture_bleed(ui, palette, message, captioned).sum().x;
+    match &message.content {
+        Content::Image { caption, media, .. } => {
+            let bleed = bleed(caption.is_some());
+            let bounds = photo_bounds(palette, message, cap - bleed);
+            Some(photo_size(ui.ctx(), media, bounds).x + bleed)
+        }
+        Content::Video { note: true, .. } => Some(NOTE_SIDE),
+        Content::Video { caption, media, .. } => {
+            let bleed = bleed(caption.is_some());
+            Some(clip_size(palette, message, media, cap - bleed).x + bleed)
+        }
+        Content::Sticker { .. } => Some(STICKER_SIDE),
+        _ => None,
+    }
+}
 
 /// Width a quote card wants: its name or summary on one line, whichever is
 /// wider, plus the bar, padding, glyph, thumbnail and bleed `quote_block` adds.
@@ -7212,6 +7256,13 @@ fn quote_block(
         )
     });
     let (bleed, radius) = edge_card(ui, &palette, QUOTE_RADIUS);
+    // A file card's bubble has only the thin rim around it, which the quote
+    // keeps too: reaching past it, its bar stood out of the bubble.
+    let bleed = if compact_attachment_message(message) {
+        Margin::ZERO
+    } else {
+        bleed
+    };
     let picture = quoted_picture(view, quoted);
     let glyph = quoted_icon(quoted);
     // The same room on both sides of the text: after the bar and before the
@@ -9411,25 +9462,17 @@ fn content(
                 return Some(drawn);
             };
             // The caption keeps the bubble's text padding inside the ring.
-            let drawn = drawn.width() + bleed.sum().x;
-            {
-                // Wrap the caption to the settled image or quote width.
-                let wrap = if quote_inside(&view.palette, message) {
-                    width.max(drawn)
-                } else {
-                    drawn
-                };
-                rich_body(
-                    ui,
-                    view,
-                    message,
-                    caption,
-                    wrap,
-                    footer_reserve,
-                    Some(wrap),
-                    actions,
-                )
-            }
+            let wrap = drawn.width() + bleed.sum().x;
+            rich_body(
+                ui,
+                view,
+                message,
+                caption,
+                wrap,
+                footer_reserve,
+                Some(wrap),
+                actions,
+            )
         }
         Content::Sticker {
             media,
@@ -9491,13 +9534,8 @@ fn content(
                 return Some(shown.response.rect);
             }
             // The caption keeps to the text padding the video reaches past.
-            let drawn = shown.inner + bleed.sum().x;
+            let wrap = shown.inner + bleed.sum().x;
             caption.as_ref().and_then(|caption| {
-                let wrap = if quote_inside(&view.palette, message) {
-                    width.max(drawn)
-                } else {
-                    drawn
-                };
                 rich_body(
                     ui,
                     view,
@@ -11259,6 +11297,42 @@ fn frame_size(
     fit_picture(w, h, max_width, max_height)
 }
 
+/// The room a photo has in a column `width` wide.
+fn photo_bounds(palette: &Palette, message: &Message, width: f32) -> Vec2 {
+    vec2(width.min(picture_limit(palette, message)), PICTURE_HEIGHT)
+}
+
+/// The size a photo was last drawn at within `bounds`, when known, else the
+/// one its message gives it.
+fn photo_size(ctx: &egui::Context, media: &Media, bounds: Vec2) -> Vec2 {
+    let drawn = media
+        .path
+        .as_ref()
+        .and_then(|path| ctx.data(|data| data.get_temp::<Vec2>(picture_pixels_id(path))));
+    match drawn {
+        Some(pixels) => fit_picture(pixels.x, pixels.y, bounds.x, bounds.y),
+        None => frame_size(media, None, bounds.x, bounds.y),
+    }
+}
+
+/// Where the pixel size of the picture at `path` is kept once it has been drawn.
+fn picture_pixels_id(path: &Path) -> egui::Id {
+    egui::Id::new(("picture-pixels", path))
+}
+
+/// The size a clip's frame takes in a column `width` wide. Without its size it
+/// is a widescreen frame that fills the bubble: the hint is in pixels, so a
+/// bare 16 by 9 would shrink it to the narrowest picture.
+fn clip_size(palette: &Palette, message: &Message, media: &Media, width: f32) -> Vec2 {
+    let limit = width.min(picture_limit(palette, message));
+    frame_size(
+        media,
+        Some((1280, 720)),
+        limit,
+        PICTURE_HEIGHT.min(limit * 1.3),
+    )
+}
+
 /// Draws an image or sticker, using its preview until downloaded. Returns its width.
 fn picture(
     ui: &mut egui::Ui,
@@ -11271,9 +11345,12 @@ fn picture(
 ) -> Rect {
     let palette = view.palette;
     let radius = picture_radius(&palette, message);
-    let (max_width, max_height) = match sticker {
-        Some(_) => (STICKER_SIDE, STICKER_SIDE),
-        None => (width.min(picture_limit(&palette, message)), PICTURE_HEIGHT),
+    let Vec2 {
+        x: max_width,
+        y: max_height,
+    } = match sticker {
+        Some(_) => Vec2::splat(STICKER_SIDE),
+        None => photo_bounds(&palette, message, width),
     };
     if let Some(path) = &media.path {
         // Phones often leave a sticker's animated flag out, so a downloaded
@@ -11326,7 +11403,7 @@ fn picture(
                 fit_picture(pixels.x, pixels.y, max_width, max_height)
             }
         };
-        let pixels_id = egui::Id::new(("picture-pixels", path));
+        let pixels_id = picture_pixels_id(path);
         let drawn = ui.ctx().data(|data| data.get_temp::<Vec2>(pixels_id));
         let reserved = drawn.map_or_else(|| frame_size(media, None, max_width, max_height), fit);
         // Shown whole, so decoded only as large as it fits the bounds. A
@@ -11808,15 +11885,7 @@ fn video(
         );
         return width;
     }
-    let limit = width.min(picture_limit(&palette, message));
-    // Without its size, a widescreen frame that fills the bubble: the hint is
-    // in pixels, so a bare 16 by 9 would shrink it to the narrowest picture.
-    let size = frame_size(
-        media,
-        Some((1280, 720)),
-        limit,
-        PICTURE_HEIGHT.min(limit * 1.3),
-    );
+    let size = clip_size(&palette, message, media, width);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     ui.ctx()
         .data_mut(|data| data.insert_temp(video_flight_id(&message.chat, &message.id), rect));
