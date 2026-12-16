@@ -184,6 +184,14 @@ fn card_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, egui::Id::new("chat-info-card"))
 }
 
+/// The layers the panel draws on: the card, and the page of a narrow window.
+pub(super) fn layers() -> [egui::LayerId; 2] {
+    [
+        card_layer(),
+        egui::LayerId::new(egui::Order::Foreground, egui::Id::new(OVERLAY)),
+    ]
+}
+
 /// The chat whose whole member list is open.
 fn members_open_id() -> egui::Id {
     egui::Id::new("chat-info-members-open")

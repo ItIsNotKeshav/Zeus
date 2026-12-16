@@ -1897,7 +1897,8 @@ pub(super) fn inline_editor_width(
 
 /// A small label over the bubble being edited, so it is clear that typing
 /// goes into it and not into the composer. It floats over the transcript,
-/// so the bubble keeps its place and size.
+/// so the bubble keeps its place and size, on the layers of the edit: a
+/// panel or a menu opened over the chat covers it.
 pub(super) fn editing_label(
     ui: &egui::Ui,
     view: &View<'_>,
@@ -1923,8 +1924,10 @@ pub(super) fn editing_label(
     let label = crate::i18n::gettext(view.locale, "Editing message");
     // It floats over the chat, above the bubble, so in the chat's colours.
     let palette = view.chat_palette;
+    let (scrim, _) = edit_focus_layers(&view.chat.id);
+    ctx.set_sublayer(scrim, egui::LayerId::new(scrim.order, id));
     egui::Area::new(id)
-        .order(egui::Order::Tooltip)
+        .order(scrim.order)
         .interactable(false)
         .fixed_pos(anchor + vec2(0.0, -6.0 + 4.0 * (1.0 - shown)))
         .pivot(pivot)
@@ -2048,9 +2051,17 @@ pub(super) fn paint_edit_focus(
         }
         return;
     };
-    ctx.data_mut(|data| data.insert_temp(veiled, true));
+    let begun = ctx.data_mut(|data| {
+        let begun = data.get_temp::<bool>(veiled).is_none();
+        data.insert_temp(veiled, true);
+        begun
+    });
     let (scrim, row) = edit_focus_layers(chat);
     ctx.set_sublayer(scrim, row);
+    // A panel already open over the chat stays over it, the scrim included.
+    if begun {
+        super::super::pane::raise_open(ctx);
+    }
     let painter = ctx.layer_painter(scrim).with_clip_rect(card);
     painter.add(crate::ui::glass::veil(
         card,

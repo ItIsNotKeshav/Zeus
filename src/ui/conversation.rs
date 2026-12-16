@@ -132,6 +132,36 @@ pub(super) fn show_scoped(app: &mut App, ui: &mut egui::Ui, rect: Rect, chat: Ch
     });
 }
 
+/// Demo/test: our newest text is being edited in its bubble, once drawn.
+#[cfg(any(test, feature = "demo"))]
+fn demo_edit(app: &mut App, ctx: &egui::Context, chat: &str) {
+    if app.demo_popup != Some("edit-message") {
+        return;
+    }
+    let own = app.conversations.get(chat).and_then(|conversation| {
+        let mut rows = conversation.messages.iter().rev();
+        rows.find_map(|message| match &message.content {
+            Content::Text { text, .. } if message.from_me => {
+                Some((message.id.clone(), text.clone()))
+            }
+            _ => None,
+        })
+    });
+    let Some((id, text)) = own else {
+        return;
+    };
+    let body = ctx.data(|data| data.get_temp::<Rect>(bubble_id(chat, &id).with("body")));
+    let slot = inline_edit_slot(chat);
+    // Kept open when another field takes the keyboard.
+    let open = ctx.data(|data| data.get_temp::<(String, String)>(slot).is_some());
+    if let Some(body) = body.filter(|_| !open) {
+        ctx.data_mut(|data| {
+            data.insert_temp(slot, (id, text));
+            data.insert_temp(slot.with("size"), body.size());
+        });
+    }
+}
+
 fn show_pane(app: &mut App, ui: &mut egui::Ui, chat: Chat, pane: Pane) {
     let radius = if super::narrow(ui.ctx()) {
         egui::CornerRadius::ZERO
@@ -140,6 +170,8 @@ fn show_pane(app: &mut App, ui: &mut egui::Ui, chat: Chat, pane: Pane) {
     };
     wallpaper::paint(ui, &app.wallpaper(), radius);
     let card = ui.max_rect();
+    #[cfg(any(test, feature = "demo"))]
+    demo_edit(app, ui.ctx(), &chat.id);
     // While a message is edited in its bubble, the rest of the chat recedes
     // under a scrim on a layer of its own. Asked before the messages, so the
     // row they lift and the scrim agree on the frame.
@@ -15319,6 +15351,18 @@ END:VCARD"
         );
         frame(&mut app, Vec::new());
         assert!(ctx.memory(|memory| memory.has_focus(editor)));
+        // The label and the row stand together on the scrim, with nothing
+        // between, so a panel opened over the chat covers them all.
+        let (scrim, _) = edit_focus_layers(&chat.id);
+        let label = egui::LayerId::new(scrim.order, editor.with("label"));
+        let layers: Vec<_> = ctx.memory(|memory| memory.layer_ids().collect());
+        let place = |layer| {
+            let found = layers.iter().position(|found| *found == layer);
+            found.expect("the edit's layers are drawn")
+        };
+        let mut above = [place(lifted) - place(scrim), place(label) - place(scrim)];
+        above.sort_unstable();
+        assert_eq!(above, [1, 2]);
         frame(
             &mut app,
             vec![egui::Event::Key {
