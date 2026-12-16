@@ -797,7 +797,12 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                 } else {
                     0.0
                 };
-                let buttons = if narrow { 3.0 } else { 2.0 }
+                // Messages has the way back at the far left, across from the
+                // other buttons, where its title leaves the room.
+                let centred = palette.bubbles == theme::BubbleStyle::Messages;
+                let back_left = narrow && centred;
+                let start = ui.available_rect_before_wrap().left();
+                let buttons = if narrow && !back_left { 3.0 } else { 2.0 }
                     + call_buttons
                     + if pane == Pane::Solo { 0.0 } else { 1.0 };
                 let right_controls = if palette.vibrant() {
@@ -808,7 +813,6 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                 } else {
                     buttons * 36.0
                 };
-                let centred = palette.bubbles == theme::BubbleStyle::Messages;
                 if centred {
                     // The people in a group are on its info panel; here only
                     // who is typing is news.
@@ -821,8 +825,14 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                         &title,
                         (!quiet && !subtitle.is_empty()).then_some((subtitle.as_str(), color)),
                         picture.as_deref(),
-                        room.with_max_x(
-                            (room.right() - right_controls - theme::SPACE_M).max(room.left()),
+                        if back_left {
+                            room.with_min_x(start + BUTTON_GLASS + theme::SPACE_M)
+                        } else {
+                            room
+                        }
+                        .with_max_x(
+                            (room.right() - right_controls - theme::SPACE_M)
+                                .max(room.left() + BUTTON_GLASS + theme::SPACE_M),
                         ),
                         f32::from(drop),
                     );
@@ -1359,9 +1369,24 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                     // A narrow window shows the list or the chat, not both;
                     // this is the way back to the list.
                     if narrow {
-                        if palette.vibrant() {
-                            ui.add_space(BUTTON_GAP);
-                        }
+                        let mut left;
+                        let ui = if back_left {
+                            let place = Rect::from_min_size(
+                                pos2(start, ui.max_rect().top()),
+                                vec2(BUTTON_GLASS, HEADER_ROW),
+                            );
+                            left = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(place)
+                                    .layout(Layout::left_to_right(Align::Center)),
+                            );
+                            &mut left
+                        } else {
+                            if palette.vibrant() {
+                                ui.add_space(BUTTON_GAP);
+                            }
+                            &mut *ui
+                        };
                         let back_glass = ui.painter().add(egui::Shape::Noop);
                         // On the Calls tab the list underneath is the call
                         // history.
@@ -1372,7 +1397,11 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                         };
                         let back = theme::icon_button(
                             ui,
-                            Icon::ArrowLeft,
+                            if back_left {
+                                Icon::ChevronLeft
+                            } else {
+                                Icon::ArrowLeft
+                            },
                             18.0,
                             palette.secondary,
                             palette.text,
