@@ -10134,6 +10134,43 @@ mod tests {
         }
     }
 
+    /// The X in an attachment's progress ring asks for that one to be stopped.
+    #[test]
+    fn an_attachment_on_its_way_is_stopped_from_its_ring() {
+        use egui::accesskit::Role;
+        let mut app = app();
+        apply_flags(&mut app, Some("uploads"));
+        app.backend.record_demo_commands();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        app.scroll_to_bottom = true;
+        for _ in 0..3 {
+            render(&mut app, &ctx);
+        }
+        let mut rings: Vec<_> = accessible_nodes(&mut app, &ctx, Vec::new())
+            .into_iter()
+            .filter(|(label, role, _)| label == "Cancel sending" && *role == Role::Button)
+            .map(|(_, _, pos)| pos)
+            .collect();
+        assert_eq!(rings.len(), app.uploads.len(), "each can be stopped");
+        // Nodes come in no order.
+        rings.sort_by(|one, other| one.y.total_cmp(&other.y));
+        app.backend.take_demo_commands();
+        // The newest, at the foot of the chat.
+        press_at(&mut app, &ctx, *rings.last().unwrap());
+        let last = app.uploads.last().unwrap().id;
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    crate::backend::Command::CancelUpload { upload, .. } if *upload == last
+                ))
+        );
+    }
+
     #[test]
     fn view_once_photo_toggle_supports_click_keyboard_and_send() {
         use crate::ui::focus::{Stop, control};

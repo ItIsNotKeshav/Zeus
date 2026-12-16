@@ -594,6 +594,15 @@ msgstr "正在编辑消息"
 msgid "Stop editing (Esc)"
 msgstr "停止编辑 (Esc)"
 
+#: src/ui/conversation/uploads.rs
+msgid "Cancel sending"
+msgstr "取消发送"
+
+#: src/ui/image_preview.rs
+#, rust-format
+msgid "{current} of {count}"
+msgstr "第 {current} 个，共 {count} 个"
+
 #: src/ui/settings/appearance.rs
 msgid "iMessage style"
 msgstr "iMessage 样式"

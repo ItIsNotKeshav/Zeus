@@ -260,9 +260,12 @@ gone beside it. An album stays one grid until every picture in it has
 arrived. The caption shows under the attachment it goes with, as it will in
 its message. Attachments sent from a chat bubble move the same way into the
 bubble's card. With reduced motion on, or while the window is in the
-background, it appears in place instead. The ring turns while the file is read and encrypted, then fills as
-the upload goes, and the attachment's message takes its place once WhatsApp
-has the file.
+background, it appears in place instead. The ring turns while the file is
+read and encrypted, then fills as the upload goes, and the attachment's
+message takes its place once WhatsApp has the file. Click the **X** in the ring
+to stop it before that: nothing is sent, and its caption returns to an empty
+message box. Text goes out at once, so there is nothing to stop; delete the
+message for everyone instead.
 
 With exactly one supported photo (JPEG, PNG, or WebP) staged, select
 the **View once** icon (a 1 inside a dashed circle) beside Send. It lights up

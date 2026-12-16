@@ -606,6 +606,15 @@ msgstr "Modifica del messaggio"
 msgid "Stop editing (Esc)"
 msgstr "Interrompi la modifica (Esc)"
 
+#: src/ui/conversation/uploads.rs
+msgid "Cancel sending"
+msgstr "Annulla invio"
+
+#: src/ui/image_preview.rs
+#, rust-format
+msgid "{current} of {count}"
+msgstr "{current} di {count}"
+
 #: src/ui/settings/appearance.rs
 msgid "iMessage style"
 msgstr "Stile iMessage"

@@ -22748,6 +22748,47 @@ mod tests {
         assert!(app.uploads.is_empty());
     }
 
+    /// Stopping an attachment takes it out of the chat and gives back the
+    /// caption that went with it, unless something new is typed by then.
+    #[test]
+    fn a_stopped_attachment_gives_its_caption_back() {
+        for typed in ["", "Something new"] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut app, _) = App::headless(AppDirs::under(root.path()), Settings::default());
+            let (backend, _commands, events) = Backend::recording_with_events();
+            app.backend = backend;
+            let ctx = egui::Context::default();
+            let chat = "fixture@s.whatsapp.net";
+            app.open_chat = Some(chat.into());
+            app.stage(Pending::File("/fixture/a.pdf".into()));
+            app.apply(
+                Action::SendPending {
+                    account: app.account().id.clone(),
+                    mentions: Vec::new(),
+                    chat: chat.into(),
+                    caption: "Caption fixture".into(),
+                },
+                &ctx,
+            );
+            let upload = app.uploads[0].id;
+            app.composer = typed.to_owned();
+            events
+                .send(Event::UploadCancelled {
+                    chat: chat.into(),
+                    upload,
+                })
+                .unwrap();
+            app.handle_events();
+            assert!(app.uploads.is_empty());
+            let expected = if typed.is_empty() {
+                "Caption fixture"
+            } else {
+                typed
+            };
+            assert_eq!(app.composer, expected);
+        }
+    }
+
     /// A failed member of an album goes at once; the rest still wait.
     #[test]
     fn a_failed_album_member_leaves_the_grid_at_once() {

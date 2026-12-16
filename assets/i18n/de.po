@@ -606,6 +606,15 @@ msgstr "Nachricht wird bearbeitet"
 msgid "Stop editing (Esc)"
 msgstr "Bearbeitung beenden (Esc)"
 
+#: src/ui/conversation/uploads.rs
+msgid "Cancel sending"
+msgstr "Senden abbrechen"
+
+#: src/ui/image_preview.rs
+#, rust-format
+msgid "{current} of {count}"
+msgstr "{current} von {count}"
+
 #: src/ui/settings/appearance.rs
 msgid "iMessage style"
 msgstr "iMessage-Stil"

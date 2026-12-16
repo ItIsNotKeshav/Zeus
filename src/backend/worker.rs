@@ -14511,10 +14511,13 @@ async fn follow_upload<T>(
     }
 }
 
-/// Lets go of the copy kept for a message that was stopped before it went.
+/// Lets go of the copies made for a message that was stopped before it went:
+/// its file, and a sticker's sound. They are never what the person picked.
 fn discard_unsent(row: &Message) {
-    if let Some(path) = row.content.media().and_then(|media| media.path.as_ref()) {
-        let _ = std::fs::remove_file(path);
+    for media in [row.content.media(), row.content.sticker_sound()] {
+        if let Some(path) = media.and_then(|media| media.path.as_ref()) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -18412,6 +18415,89 @@ mod tests {
         worker.hd_upgrades.clear();
         worker.file_hd_copy(chat, &parent, chat, b"newer");
         assert!(worker.hd_upgrades.is_empty());
+    }
+
+    /// One stopped before it went ends its work, and is dropped if it was
+    /// already on its way to the archive, with the copy made of its file.
+    #[tokio::test]
+    async fn an_attachment_stopped_before_it_goes_is_never_sent() {
+        const PEER: &str = super::receipt_tests::PEER;
+        let (mut worker, events, _inbox, _) = receipt_tests::worker();
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("copy.jpg");
+        std::fs::write(&copy, b"fixture").unwrap();
+        let reporter = worker.follow(PEER, Some(7));
+        let stop = || Command::CancelUpload {
+            chat: PEER.into(),
+            upload: 7,
+        };
+        worker.handle_command(stop()).await;
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::UploadCancelled { upload: 7, .. })
+        ));
+        assert!(follow_upload(reporter, async {}).await.is_none());
+
+        let mut row = receipt_tests::own_message("stopped", 1);
+        row.content = Content::Image {
+            caption: None,
+            media: Media {
+                mime: "image/jpeg".into(),
+                size: 7,
+                width: None,
+                height: None,
+                album: None,
+                path: Some(copy.clone()),
+                state: crate::model::MediaState::Idle,
+            },
+            motion: None,
+        };
+        worker
+            .handle_command(Command::Outbound {
+                chat: PEER.into(),
+                row: Box::new(row),
+                raw: Vec::new(),
+                upload: Some(7),
+            })
+            .await;
+        worker.handle_command(stop()).await;
+        assert!(events.try_recv().is_err(), "nothing more is said of it");
+        assert!(worker.archive.message(PEER, "stopped").unwrap().is_none());
+        assert!(!copy.exists());
+    }
+
+    /// An album is told of once, with those still coming then, and one left
+    /// alone goes as itself.
+    #[test]
+    fn an_album_counts_only_those_still_coming() {
+        const PEER: &str = super::receipt_tests::PEER;
+        let (commands, mut inbox) = tokio::sync::mpsc::unbounded_channel();
+        let album = |names: &[&str]| {
+            let paths: Vec<_> = names.iter().map(PathBuf::from).collect();
+            AlbumGoing::of(&paths, || "parent".to_owned())
+        };
+        let three = album(&["a.jpg", "b.jpg", "c.mp4"]).unwrap();
+        three.leave(false);
+        assert_eq!(three.join(&commands, PEER).as_deref(), Some("parent"));
+        let Ok(Command::AnnounceAlbum {
+            parent,
+            images,
+            videos,
+            ..
+        }) = inbox.try_recv()
+        else {
+            panic!("the album is told of before its first member goes");
+        };
+        assert_eq!((parent.as_str(), images, videos), ("parent", 1, 1));
+        assert_eq!(three.join(&commands, PEER).as_deref(), Some("parent"));
+
+        let pair = album(&["a.jpg", "b.jpg"]).unwrap();
+        pair.leave(false);
+        assert_eq!(pair.join(&commands, PEER), None);
+        assert!(inbox.try_recv().is_err());
+
+        assert!(album(&["a.jpg"]).is_none());
+        assert!(album(&["a.jpg", "notes.pdf"]).is_none());
     }
 
     #[tokio::test]
