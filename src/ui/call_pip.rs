@@ -48,7 +48,9 @@ const BUTTON: f32 = 36.0;
 const BUTTON_GAP: f32 = 12.0;
 /// Between the card's edges and what sits along them.
 const EDGE: f32 = 8.0;
-/// The band along the top the name and the top buttons sit in.
+/// The band along the top the name and the top buttons sit in, which the
+/// tests check the controls against.
+#[cfg(test)]
 const BAR: f32 = 40.0;
 /// How long the controls stay after the pointer leaves, in seconds.
 const LINGER: f64 = 1.5;
