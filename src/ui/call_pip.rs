@@ -772,7 +772,6 @@ fn controls(
                 shadow,
             );
             status.paint(ui, status_pos, Color32::from_white_alpha(220));
-            );
         }
     }
 

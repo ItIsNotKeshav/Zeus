@@ -319,11 +319,17 @@ fn live(
             top + name.size().y + gap,
         );
         let bottom = line_pos.y + line.size().y;
-        ui.painter()
-            .galley_with_override_text_color(name_pos + vec2(0.0, 1.0), name.clone(), shadow);
+        ui.painter().galley_with_override_text_color(
+            name_pos + vec2(0.0, 1.0),
+            name.clone(),
+            shadow,
+        );
         ui.painter().galley(name_pos, name, Color32::WHITE);
-        ui.painter()
-            .galley_with_override_text_color(line_pos + vec2(0.0, 1.0), line.clone(), shadow);
+        ui.painter().galley_with_override_text_color(
+            line_pos + vec2(0.0, 1.0),
+            line.clone(),
+            shadow,
+        );
         ui.painter().galley(line_pos, line, Color32::WHITE);
         let below = Rect::from_min_max(
             egui::pos2(area.left(), bottom + 6.0),
