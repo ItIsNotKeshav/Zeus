@@ -28,6 +28,8 @@ On Linux:
 Back up the archive if you need its history. WhatsApp sends only recent
 history to a new device, although Zeus can request some older messages from
 the phone. Clearing the media cache makes Zeus download attachments again.
+A sticker sent or received many times takes its space in the cache only once,
+and stays until the last message that uses it is deleted.
 A message deleted for everyone, or deleted for you, takes its downloaded file
 out of the media cache, unless another message uses the same file; a deleted
 for everyone message also keeps no copy of its original in the archive. Files

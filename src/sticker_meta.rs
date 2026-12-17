@@ -87,6 +87,23 @@ fn json_object(bytes: &[u8]) -> Option<StickerInfo> {
     serde_json::from_slice(bytes.get(start..=end)?).ok()
 }
 
+/// What a sticker shows, as a hash of its picture without the metadata: the
+/// same picture tagged by two packs is two files to WhatsApp, but one sticker
+/// to a person. `None` for a file that is not a WebP.
+pub fn picture(bytes: &[u8]) -> Option<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    for chunk in chunks(bytes)? {
+        // VP8X only says which other chunks the file has, and its size.
+        if !matches!(&chunk.id, b"EXIF" | b"XMP " | b"VP8X") {
+            hash.update(chunk.id);
+            hash.update((chunk.data.len() as u64).to_le_bytes());
+            hash.update(chunk.data);
+        }
+    }
+    Some(hash.finalize().into())
+}
+
 /// The emojis a sticker file is associated with.
 pub fn emojis(bytes: &[u8]) -> Vec<String> {
     read(bytes)
@@ -261,6 +278,30 @@ mod tests {
             publisher: String::new(),
             emojis: vec!["🦆".into(), "😂".into()],
         }
+    }
+
+    #[test]
+    fn a_picture_is_the_same_under_other_tags() {
+        let webp = |chunks: &[(&[u8; 4], &[u8])]| {
+            let mut body = b"WEBP".to_vec();
+            for (id, data) in chunks {
+                body.extend_from_slice(*id);
+                body.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                body.extend_from_slice(data);
+                if data.len() % 2 == 1 {
+                    body.push(0);
+                }
+            }
+            let mut file = b"RIFF".to_vec();
+            file.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            file.extend_from_slice(&body);
+            file
+        };
+        let plain = picture(&webp(&[(b"VP8 ", b"duck")])).expect("a WebP");
+        let tagged = webp(&[(b"VP8X", b"flags"), (b"VP8 ", b"duck"), (b"EXIF", b"pack")]);
+        assert_eq!(picture(&tagged), Some(plain));
+        assert_ne!(picture(&webp(&[(b"VP8 ", b"frog")])), Some(plain));
+        assert_eq!(picture(b"not a sticker"), None);
     }
 
     #[test]

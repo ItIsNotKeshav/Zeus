@@ -188,7 +188,8 @@ you click it in its chat, which asks your phone for it again.
 
 **Received** holds the stickers people sent you that are already
 downloaded, newest first, each once. Stickers already in Recent or
-Favorites, and stickers from locked chats, stay out of it.
+Favorites, and stickers from locked chats, stay out of it. The same picture
+saved under two pack names shows once in Recent and Received.
 
 Right-click a sticker in a chat or the picker to add it to your
 **Favorites**. Favorites stay in sync with your phone: a sticker you favorite

@@ -343,6 +343,17 @@ async fn fetch_attachment_checked(
     }
 }
 
+/// Lets a sticker just written to the media cache `dir` share its bytes with
+/// the copies other messages hold. One that cannot stays a copy.
+async fn share_sticker(dir: &Path, path: &Path) {
+    let (dir, path) = (dir.to_path_buf(), path.to_path_buf());
+    let shared =
+        tokio::task::spawn_blocking(move || super::sticker_store::share_copy(&dir, &path)).await;
+    if let Ok(Err(error)) = shared {
+        log::debug!("a sticker keeps a copy of its own: {:?}", error.kind());
+    }
+}
+
 /// Publishes a complete attachment only after its download has been verified.
 async fn publish_attachment(temporary: &Path, path: &Path) -> Result<(), String> {
     // Windows does not replace an existing destination during rename. A stale
@@ -466,7 +477,7 @@ impl Drop for Staged {
 pub(crate) fn measure_media(dir: &Path) -> io::Result<crate::model::StorageStats> {
     let mut stats = crate::model::StorageStats::default();
     walk_media(dir, &mut |path, metadata| {
-        stats.add(path, metadata.len());
+        stats.add(path, super::sticker_store::disk_share(path, metadata.len()));
         Ok(())
     })?;
     Ok(stats)
@@ -505,7 +516,8 @@ pub(crate) fn prune_media(
         let used = metadata
             .accessed()
             .map_or(modified, |accessed| accessed.max(modified));
-        files.push((used, metadata.len(), path.to_path_buf()));
+        let len = super::sticker_store::disk_share(path, metadata.len());
+        files.push((used, len, path.to_path_buf()));
         Ok(())
     })?;
     // Oldest first.
@@ -704,8 +716,16 @@ async fn receipts_allowed(
     }
 }
 
-/// A sticker file's size and modification time, with the emojis read from it.
-type EmojiStamp = ((u64, Option<std::time::SystemTime>), Vec<String>);
+/// A sticker file's size and modification time, with what was read from it.
+type StickerStamp = ((u64, Option<std::time::SystemTime>), StickerTags);
+
+/// What the picker reads from a sticker's file.
+#[derive(Clone, Default)]
+struct StickerTags {
+    emojis: Vec<String>,
+    /// The picture alone, which two files tagged differently can share.
+    picture: Option<[u8; 32]>,
+}
 
 /// Downloadable recent sticker from the phone.
 struct PhoneSticker(wa::StickerMetadata);
@@ -984,10 +1004,11 @@ pub async fn run(
         sticker_fetches: HashSet::new(),
         sticker_downloads: HashSet::new(),
         recent_hashes: HashMap::new(),
-        emoji_cache: HashMap::new(),
+        sticker_tags: HashMap::new(),
         unfetched_sounds: HashMap::new(),
         favorite_fetches: HashSet::new(),
         sticker_pace: Default::default(),
+        favorites_unsearched: false,
         sticker_failed: HashSet::new(),
         sticker_download_failed: HashSet::new(),
         sticker_resume: false,
@@ -1065,6 +1086,17 @@ pub async fn run(
     // file never is: a favourite fetched when the process died would
     // otherwise stay there forever, this folder having no other sweep.
     discard_attachment_staging(&worker.dirs.saved_sticker_dir());
+    // Every message used to keep a copy of its own of the same sticker.
+    let media = worker.dirs.media_cache_dir();
+    std::thread::spawn(move || {
+        let (copies, freed) = super::sticker_store::share_copies(&media);
+        if copies > 0 {
+            log::info!(
+                "{copies} copies of stickers now share one file each, freeing {} MB",
+                freed / 1_000_000
+            );
+        }
+    });
     // The backfills and the media walk above read the archive end to end.
     worker.archive.release_memory();
     worker.start_bot().await;
@@ -1727,10 +1759,12 @@ struct Worker {
     sticker_fetches: HashSet<String>,
     /// Active chat-sticker downloads by chat and message id.
     sticker_downloads: HashSet<(ChatId, String)>,
-    /// Content hashes of the stickers last listed in Recent, by file.
-    recent_hashes: HashMap<PathBuf, String>,
-    /// Sticker emojis by file, with the size and time they were read at.
-    emoji_cache: HashMap<PathBuf, EmojiStamp>,
+    /// Content hashes of the stickers last listed in Recent, by file: its own
+    /// and those of the same picture left out beside it.
+    recent_hashes: HashMap<PathBuf, Vec<String>>,
+    /// Sticker emojis and pictures by file, with the size and time they were
+    /// read at.
+    sticker_tags: HashMap<PathBuf, StickerStamp>,
     /// Listed stickers whose message carries a sound not downloaded yet, by
     /// file: fetched once the sticker is sent, saved or filed in a pack.
     unfetched_sounds: HashMap<PathBuf, UnfetchedSound>,
@@ -1738,6 +1772,8 @@ struct Worker {
     favorite_fetches: HashSet<String>,
     /// Favorites waiting for their turn, and the pause the server asked for.
     sticker_pace: sticker_pace::Pace,
+    /// The phone replayed its favorites; the next tick looks for their files.
+    favorites_unsearched: bool,
     /// Recent stickers whose download failed this session, not asked again.
     sticker_failed: HashSet<String>,
     /// Chat stickers whose picker download failed this session, not asked
@@ -2335,6 +2371,7 @@ impl Worker {
             if !path.starts_with(&cache) {
                 continue;
             }
+            super::sticker_store::release_share(&cache, &path);
             if let Err(error) = std::fs::remove_file(path)
                 && error.kind() != std::io::ErrorKind::NotFound
             {
@@ -11178,6 +11215,12 @@ impl Worker {
                 }
             })
             .await;
+            // The reader's own folder is theirs: its files stay apart.
+            if let Ok(path) = &result
+                && !own_folder
+            {
+                share_sticker(&dir, path).await;
+            }
             let _ = commands.send(Command::Downloaded {
                 card,
                 chat,
@@ -11305,6 +11348,9 @@ impl Worker {
                 download_attachment(&client, &audio, &dir, &path, ATTACHMENT_DOWNLOAD_LIMIT),
             )
             .await;
+            if let Ok(path) = &result {
+                share_sticker(&dir, path).await;
+            }
             let _ = commands.send(Command::StickerSoundDownloaded { chat, id, result });
         });
     }
@@ -12718,6 +12764,9 @@ impl Worker {
                 let (mut row, raw) =
                     quoted_outbound(&client, &chat, &me, &dir, prepared, None, Vec::new(), quote)
                         .await?;
+                if let Some(path) = row.content.media().and_then(|media| media.path.as_ref()) {
+                    share_sticker(&dir, path).await;
+                }
                 // Kept beside the sent sticker, so it plays at once and goes
                 // with the message.
                 if let Some(sound) = sound
@@ -21772,10 +21821,11 @@ mod receipt_tests {
             sticker_fetches: HashSet::new(),
             sticker_downloads: HashSet::new(),
             recent_hashes: HashMap::new(),
-            emoji_cache: HashMap::new(),
+            sticker_tags: HashMap::new(),
             unfetched_sounds: HashMap::new(),
             favorite_fetches: HashSet::new(),
             sticker_pace: Default::default(),
+            favorites_unsearched: false,
             sticker_failed: HashSet::new(),
             sticker_download_failed: HashSet::new(),
             sticker_resume: false,
