@@ -9590,17 +9590,17 @@ fn content(
                 }
             });
             show_source(ui, opacity);
+            // The frame answers with the room it took, which leaves out what
+            // the clip reaches past the text padding.
+            let drawn = shown.response.rect - bleed;
             // Its click plays it; the bubble's own click must not count it.
             ui.ctx().data_mut(|data| {
-                data.insert_temp(
-                    bubble_id(&view.chat.id, &message.id).with("picture"),
-                    shown.response.rect,
-                );
+                data.insert_temp(bubble_id(&view.chat.id, &message.id).with("picture"), drawn);
             });
             // A clip standing without a bubble carries its time over its
             // corner, as a photo does.
             if caption.is_none() && !*note && bare_picture(&palette, message) {
-                return Some(shown.response.rect);
+                return Some(drawn);
             }
             // The caption keeps to the text padding the video reaches past.
             let wrap = shown.inner + bleed.sum().x;
