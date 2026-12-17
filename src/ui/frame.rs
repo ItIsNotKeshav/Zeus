@@ -664,7 +664,7 @@ fn draw_row(app: &App, ui: &mut egui::Ui, rect: Rect, buttons: &[Button], labels
                 ui.painter().rect_filled(at, 0.0, fill);
             }
             let ink = if lit && close { Color32::WHITE } else { ink };
-            theme::paint_icon(ui, icon, at, 14.0, ink);
+            caption_glyph(ui.painter(), button, maximized, at.center(), ink);
             if response.on_hover_text(&**label).clicked() {
                 ui.ctx().send_viewport_cmd(command);
             }
@@ -683,6 +683,68 @@ fn draw_row(app: &App, ui: &mut egui::Ui, rect: Rect, buttons: &[Button], labels
         theme::paint_icon(ui, icon, at, size.y / 2.0, palette.text);
         if response.on_hover_text(&**label).clicked() {
             ui.ctx().send_viewport_cmd(command);
+        }
+    }
+}
+
+/// A Windows caption button's glyph. The icon set's line, square and cross
+/// fill their boxes to different extents, so beside each other the square
+/// looked the largest: these share one stroke on whole pixels, and the
+/// square and the cross are a little smaller than the line, so all three look
+/// alike.
+fn caption_glyph(
+    painter: &egui::Painter,
+    button: Button,
+    maximized: bool,
+    centre: egui::Pos2,
+    ink: Color32,
+) {
+    const LINE: f32 = 10.0;
+    const SHAPE: f32 = 9.0;
+    let ppp = painter.pixels_per_point();
+    let width = ppp.round().max(1.0) / ppp;
+    let stroke = Stroke::new(width, ink);
+    // A box of whole pixels round the centre.
+    let boxed = |size: f32| {
+        let side = (size * ppp).round() / ppp;
+        let min = centre - vec2(side, side) / 2.0;
+        let snap = |value: f32| (value * ppp).round() / ppp;
+        Rect::from_min_size(pos2(snap(min.x), snap(min.y)), vec2(side, side))
+    };
+    match button {
+        Button::Minimize => {
+            let line = boxed(LINE);
+            let top = ((centre.y - width / 2.0) * ppp).round() / ppp;
+            painter.rect_filled(
+                Rect::from_min_size(pos2(line.left(), top), vec2(line.width(), width)),
+                0.0,
+                ink,
+            );
+        }
+        Button::Maximize if maximized => {
+            // Two windows, the one behind showing at the top right.
+            let all = boxed(LINE);
+            let step = (2.0 * ppp).round() / ppp;
+            let front = Rect::from_min_max(all.min + vec2(0.0, step), all.max - vec2(step, 0.0));
+            painter.rect_stroke(front, 1.5, stroke, StrokeKind::Inside);
+            let half = width / 2.0;
+            painter.line(
+                vec![
+                    pos2(all.left() + step + half, all.top() + half),
+                    pos2(all.right() - half, all.top() + half),
+                    pos2(all.right() - half, all.bottom() - step - half),
+                ],
+                stroke,
+            );
+        }
+        Button::Maximize => {
+            painter.rect_stroke(boxed(SHAPE), 1.5, stroke, StrokeKind::Inside);
+        }
+        Button::Close => {
+            // The diagonals' ends reach past the box by part of the stroke.
+            let cross = boxed(SHAPE).shrink(width * 0.35);
+            painter.line_segment([cross.left_top(), cross.right_bottom()], stroke);
+            painter.line_segment([cross.right_top(), cross.left_bottom()], stroke);
         }
     }
 }
