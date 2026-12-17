@@ -52,7 +52,9 @@ pub(crate) fn zoom_key(
 ) -> Option<ZoomKey> {
     use egui::Key;
     let command = modifiers.command || modifiers.ctrl;
-    if !command && (typing || modifiers.any()) {
+    // Many layouts need Shift to type +, so it may come with Shift alone.
+    let plain = !modifiers.any() || (key == Key::Plus && modifiers == egui::Modifiers::SHIFT);
+    if !command && (typing || !plain) {
         return None;
     }
     match key {
@@ -403,7 +405,8 @@ mod tests {
     }
 
     /// Ctrl or Cmd zooms whatever has the keyboard; the keys alone zoom only
-    /// while nothing typed takes them, and never with Shift or Alt.
+    /// while nothing typed takes them, and never with Alt, or with Shift except
+    /// on the + that many layouts type with it.
     #[test]
     fn zoom_keys_match_the_media_viewers() {
         use egui::{Key, Modifiers};
@@ -427,6 +430,11 @@ mod tests {
             zoom_key(Key::Num0, Modifiers::NONE, false),
             Some(ZoomKey::Reset)
         );
+        assert_eq!(
+            zoom_key(Key::Plus, Modifiers::SHIFT, false),
+            Some(ZoomKey::In)
+        );
+        assert_eq!(zoom_key(Key::Minus, Modifiers::SHIFT, false), None);
         assert_eq!(zoom_key(Key::Minus, Modifiers::NONE, true), None);
         assert_eq!(zoom_key(Key::Minus, Modifiers::ALT, false), None);
         assert_eq!(zoom_key(Key::A, Modifiers::COMMAND, false), None);

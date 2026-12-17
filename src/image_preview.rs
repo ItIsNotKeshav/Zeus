@@ -51,7 +51,9 @@ pub fn preview_action(key: Key, modifiers: Modifiers) -> Option<crate::model::Ac
         (true, Key::Plus) | (true, Key::Equals) => Some(crate::model::Action::ZoomImageIn),
         (true, Key::Minus) => Some(crate::model::Action::ZoomImageOut),
         (true, Key::Num0) => Some(crate::model::Action::FitImage),
-        (false, Key::Plus) | (false, Key::Equals) if !modifiers.any() => {
+        (false, Key::Plus) | (false, Key::Equals)
+            if !modifiers.any() || (key == Key::Plus && modifiers == Modifiers::SHIFT) =>
+        {
             Some(crate::model::Action::ZoomImageIn)
         }
         (false, Key::Minus) if !modifiers.any() => Some(crate::model::Action::ZoomImageOut),
