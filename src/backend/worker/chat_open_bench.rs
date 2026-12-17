@@ -174,3 +174,34 @@ fn chat_open_catch_up_bench() {
         }
     }
 }
+
+/// A chat clicked while a history chunk is still being parsed is answered at
+/// once, not when the parse ends.
+#[tokio::test]
+async fn a_chat_opens_while_a_history_chunk_is_parsed() {
+    let (mut worker, events, _inbox, _wa) = super::receipt_tests::worker();
+    let chat = "fixture@s.whatsapp.net";
+    worker.archive.ensure_chat(chat, "Fixture").unwrap();
+    worker.opens.push(Command::LoadChat {
+        chat: chat.to_owned(),
+        before: None,
+    });
+    let (parsed, parsing) = tokio::sync::oneshot::channel::<()>();
+    let answered = async move {
+        loop {
+            while let Ok(event) = events.try_recv() {
+                if matches!(&event, Event::Messages { chat: id, older: false, .. } if id == chat) {
+                    // Only now does the parse end.
+                    parsed.send(()).unwrap();
+                    return;
+                }
+            }
+            tokio::task::yield_now().await;
+        }
+    };
+    let both = async { tokio::join!(worker.serving_chat_opens(parsing), answered).0 };
+    tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("the chat waited for the parse")
+        .unwrap();
+}

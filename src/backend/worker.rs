@@ -1038,17 +1038,25 @@ pub async fn run(
         opens,
     };
     worker.load_state();
-    worker.backfill();
-    worker.backfill_lottie_stickers();
-    worker.backfill_sound_stickers();
-    worker.backfill_extended_polls();
-    worker.backfill_media_albums();
-    worker.backfill_video_notes();
-    worker.backfill_view_once();
-    worker.backfill_motion_photos();
-    worker.backfill_hd_copies();
-    worker.backfill_group_status_mentions();
-    worker.backfill_interactive();
+    // The chat list is on screen from here, so a chat clicked while the rest
+    // of the launch runs is answered between its steps.
+    for backfill in [
+        Worker::backfill,
+        Worker::backfill_lottie_stickers,
+        Worker::backfill_sound_stickers,
+        Worker::backfill_extended_polls,
+        Worker::backfill_media_albums,
+        Worker::backfill_video_notes,
+        Worker::backfill_view_once,
+        Worker::backfill_motion_photos,
+        Worker::backfill_hd_copies,
+        Worker::backfill_group_status_mentions,
+        Worker::backfill_interactive,
+    ] {
+        worker.serve_chat_opens();
+        backfill(&mut worker);
+    }
+    worker.serve_chat_opens();
     // Checked a page at a time once the loop runs, so a chat opens at once.
     worker.start_media_sweep();
     discard_attachment_staging(&worker.dirs.media_cache_dir());
@@ -1060,8 +1068,8 @@ pub async fn run(
     // The backfills and the media walk above read the archive end to end.
     worker.archive.release_memory();
     worker.start_bot().await;
-    // Nothing the interface asks for, opening a chat included, is answered
-    // before this point.
+    // Nothing the interface asks for but opening a chat is answered before
+    // this point.
     log::info!("worker ready in {:.1?} after launch", launched.elapsed());
     serve(worker, inbox, wa_events).await;
 }
@@ -1186,6 +1194,20 @@ async fn serve(
 const SLOW_CHAT_OPEN: Duration = Duration::from_millis(250);
 
 impl Worker {
+    /// Waits for `work`, which runs off this thread, answering the chats the
+    /// reader opens meanwhile. A large history chunk takes seconds to parse,
+    /// and nothing about that keeps the archive from being read.
+    async fn serving_chat_opens<T>(&mut self, work: impl Future<Output = T>) -> T {
+        let opens = self.opens.clone();
+        let mut work = std::pin::pin!(work);
+        loop {
+            tokio::select! {
+                done = &mut work => return done,
+                () = opens.ready.notified() => self.serve_chat_opens(),
+            }
+        }
+    }
+
     /// Answers the chats the reader is opening, oldest first. Called at the
     /// top of every turn of the loop and between the items of long work
     /// (a batch of events, a history chunk's chats), so a click is answered
@@ -6556,7 +6578,8 @@ impl Worker {
                 self.answer_older(filed, session.as_deref());
             }
         } else {
-            let parsed = tokio::task::spawn_blocking(move || parse_history(&compressed)).await;
+            let parsing = tokio::task::spawn_blocking(move || parse_history(&compressed));
+            let parsed = self.serving_chat_opens(parsing).await;
             match parsed {
                 Ok(Ok(mut parsed)) => {
                     if !on_demand {
@@ -6625,8 +6648,8 @@ impl Worker {
         C: AsRef<[u8]> + Clone + Send + 'static,
     {
         let first = compressed.clone();
-        let prelude =
-            tokio::task::spawn_blocking(move || parse_history_prelude(first.as_ref())).await;
+        let parsing = tokio::task::spawn_blocking(move || parse_history_prelude(first.as_ref()));
+        let prelude = self.serving_chat_opens(parsing).await;
         let (prelude, pairs) = match prelude {
             Ok(Ok(prelude)) => prelude,
             Ok(Err(error)) => {
@@ -6649,7 +6672,7 @@ impl Worker {
         let mut filed = Vec::new();
         let (mut received, mut messages, mut votes) = (0, 0, 0);
         let mut deferred = 0;
-        while let Some(chat) = chats.recv().await {
+        while let Some(chat) = self.serving_chat_opens(chats.recv()).await {
             // An archived chat waits until the main chats are filed (see
             // `archived_sync`); the prelude already learned its ids.
             let chat = if on_demand {
@@ -10829,8 +10852,8 @@ impl Worker {
         if before.is_none()
             && ChatKind::from_id(&chat) == ChatKind::Direct
             && chat != self.me()
-            && self.presence_subscribed.insert(chat.clone())
             && let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(&chat))
+            && self.presence_subscribed.insert(chat.clone())
         {
             tokio::spawn(async move {
                 if let Err(error) = client.presence().subscribe(jid).await {
