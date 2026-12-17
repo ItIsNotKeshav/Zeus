@@ -570,8 +570,9 @@ fn preview_keys(app: &mut App, ctx: &egui::Context) {
 }
 
 /// Handles keys while a PDF is open. No chat shortcut runs. Escape closes
-/// the search, then the viewer; Ctrl+F searches; Ctrl with +, - and 0
-/// zooms, as in the media viewer; Ctrl+A selects the pages' text and
+/// the search, then the viewer; Ctrl+F searches; +, - and 0 zoom, with Ctrl
+/// or alone while the search field does not have the keyboard, as in the
+/// media viewer; Ctrl+A selects the pages' text and
 /// Ctrl+C copies what is selected. Typing reaches the search field when it
 /// has the keyboard and nothing else; the arrows, Page Up and Down, Space,
 /// Home and End are left for the pages to scroll by.
@@ -607,25 +608,11 @@ fn pdf_keys(app: &mut App, ctx: &egui::Context) {
                 actions.push(Action::SelectAllPdfText);
             }
         }
-        let mut zooms = Vec::new();
-        for event in &input.events {
-            if let egui::Event::Key {
-                key,
-                modifiers,
-                pressed: true,
-                ..
-            } = event
-                && (modifiers.command || modifiers.ctrl)
-            {
-                match key {
-                    Key::Plus | Key::Equals => zooms.push(Action::ZoomPdf(crate::pdf::ZOOM_STEP)),
-                    Key::Minus => zooms.push(Action::ZoomPdf(1.0 / crate::pdf::ZOOM_STEP)),
-                    Key::Num0 => zooms.push(Action::ZoomPdf(0.0)),
-                    _ => {}
-                }
-            }
-        }
-        actions.extend(zooms);
+        actions.extend(
+            super::viewer_bar::zoom_keys(input, typing)
+                .into_iter()
+                .map(super::viewer_bar::pdf_zoom),
+        );
         if !typing {
             input
                 .events
@@ -636,7 +623,8 @@ fn pdf_keys(app: &mut App, ctx: &egui::Context) {
 }
 
 /// Handles keys while a Markdown document is open: no chat shortcut runs.
-/// Escape closes it and Ctrl+U switches to its source and back; the arrows,
+/// Escape closes it, Ctrl+U switches to its source and back, and +, - and 0
+/// zoom its text as the media viewer zooms a picture; the arrows,
 /// Page Up and Down, Space, Home and End are left for it to scroll by, and
 /// Ctrl+C for the text swept in it.
 fn markdown_keys(app: &mut App, ctx: &egui::Context) {
@@ -649,6 +637,11 @@ fn markdown_keys(app: &mut App, ctx: &egui::Context) {
         if input.consume_key(Modifiers::COMMAND, Key::U) {
             actions.push(Action::ToggleMarkdownSource);
         }
+        actions.extend(
+            super::viewer_bar::zoom_keys(input, typing)
+                .into_iter()
+                .map(super::viewer_bar::markdown_zoom),
+        );
         if !typing {
             // Copy stays, for the text swept in the document.
             input.events.retain(|event| {

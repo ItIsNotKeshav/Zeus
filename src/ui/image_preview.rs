@@ -8,6 +8,7 @@ use egui::{
 
 use std::path::Path;
 
+use super::viewer_bar::{self, Back, Bar, EDGE, Tool, Zoom};
 use super::widgets::FrostedPopup;
 use crate::app::App;
 use crate::image_preview::PreviewState;
@@ -17,26 +18,8 @@ use crate::theme::{self, Icon};
 
 use super::conversation::{album_tile_id, bubble_id, thumbnail_uri, video_flight_id};
 
-/// Height of the header across the top.
-const HEADER: f32 = 56.0;
-/// Under this width the header's tools stand in a row of their own, this
-/// tall, under the title.
-const ONE_ROW: f32 = 700.0;
-const TOOLS_ROW: f32 = 48.0;
-/// Room between the window's edges and the header's first and last button.
-const EDGE: f32 = 14.0;
-/// Height of the header's round button and of its capsules.
-const CAPSULE: f32 = 36.0;
-const CAPSULE_PAD: f32 = 4.0;
-/// A button inside a capsule, its icon, and the gap to the next.
+/// The size of an icon standing in for a thumbnail the strip cannot draw.
 const TOOL_ICON: f32 = 18.0;
-const TOOL: f32 = TOOL_ICON + theme::ICON_BUTTON_PAD;
-const TOOL_GAP: f32 = 2.0;
-/// Width of the zoom level, which holds "400%".
-const LEVEL: f32 = 52.0;
-/// The least the title is centred in the window with; under it, it takes what
-/// the controls leave.
-const TITLE_ROOM: f32 = 220.0;
 /// Height of the album strip along the bottom.
 const STRIP: f32 = 68.0;
 /// A picture of the strip, and the one on screen, wider and set apart from
@@ -533,11 +516,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 /// Header, stage and album strip across the window, top to bottom. Without an
 /// album the strip is empty and the stage runs to the bottom edge.
 fn panes(window: Rect, strip: bool) -> (Rect, Rect, Rect) {
-    let height = if window.width() < ONE_ROW {
-        HEADER + TOOLS_ROW
-    } else {
-        HEADER
-    };
+    let height = viewer_bar::height(window.width());
     let header = Rect::from_min_size(window.min, vec2(window.width(), height));
     let strip_rect = if strip {
         Rect::from_min_max(pos2(window.min.x, window.max.y - STRIP), window.max)
@@ -551,152 +530,16 @@ fn panes(window: Rect, strip: bool) -> (Rect, Rect, Rect) {
     (header, stage, strip_rect)
 }
 
-/// Where the title stands between the controls at the left, which end at
-/// `left`, and those at the right, which begin at `right`: in the middle of
-/// the window while it has room there, else in the middle of what is free.
-fn title_span(window: egui::Rangef, left: f32, right: f32) -> egui::Rangef {
-    let left = left + theme::SPACE_L;
-    let right = (right - theme::SPACE_L).max(left + 1.0);
-    let middle = window.center();
-    let half = (middle - left).min(right - middle);
-    if 2.0 * half >= TITLE_ROOM {
-        egui::Rangef::new(middle - half, middle + half)
-    } else {
-        egui::Rangef::new(left, right)
-    }
-}
-
-/// One button of the header's capsules. A `busy` one shows that it is at
-/// work instead.
-struct Tool {
-    icon: Icon,
-    hint: String,
-    busy: bool,
-    actions: Vec<Action>,
-}
-
-/// How wide a capsule of `count` tools is.
-fn capsule_width(count: usize) -> f32 {
-    count as f32 * TOOL + count.saturating_sub(1) as f32 * TOOL_GAP + 2.0 * CAPSULE_PAD
-}
-
-/// The fill of the header's round buttons and capsules: a shade off the
-/// viewer's own field, whatever the theme.
-fn capsule_fill(palette: &theme::Palette) -> egui::Color32 {
-    theme::blend(palette.overlay, palette.text, 0.07)
-}
-
-/// Draws a capsule in `rect` and gives the row inside it.
-fn capsule(ui: &mut egui::Ui, palette: &theme::Palette, rect: Rect) -> egui::Ui {
-    ui.painter()
-        .rect_filled(rect, CAPSULE / 2.0, capsule_fill(palette));
-    let mut row = ui.new_child(
-        UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(CAPSULE_PAD, 0.0)))
-            .layout(Layout::left_to_right(Align::Center)),
-    );
-    row.spacing_mut().item_spacing.x = TOOL_GAP;
-    row
-}
-
-/// A capsule of `tools` in `rect`.
-fn tool_capsule(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    rect: Rect,
-    tools: Vec<Tool>,
-    actions: &mut Vec<Action>,
-) {
-    let mut row = capsule(ui, palette, rect);
-    for tool in tools {
-        if tool.busy {
-            let (rect, _) = row.allocate_exact_size(Vec2::splat(TOOL), Sense::hover());
-            theme::paint_spinner(&row, rect, TOOL_ICON, palette.secondary);
-        } else if theme::icon_button(
-            &mut row,
-            tool.icon,
-            TOOL_ICON,
-            palette.secondary,
-            palette.text,
-            &tool.hint,
-        )
-        .clicked()
-        {
-            actions.extend(tool.actions);
-        }
-    }
-}
-
-/// Zoom out, how far the picture is zoomed, and zoom in.
-fn zoom_capsule(
-    ui: &mut egui::Ui,
-    palette: &theme::Palette,
-    locale: crate::i18n::Locale,
-    rect: Rect,
-    preview: &PreviewState,
-    actions: &mut Vec<Action>,
-) {
-    let gettext = |text| crate::i18n::gettext(locale, text);
-    let mut row = capsule(ui, palette, rect);
-    let step = |row: &mut egui::Ui, icon, hint: &str| {
-        theme::icon_button(row, icon, TOOL_ICON, palette.secondary, palette.text, hint).clicked()
-    };
-    if step(&mut row, Icon::Minus, &gettext("Zoom out")) {
-        actions.push(Action::ZoomImageOut);
-    }
-    // One control shows the scale and switches between fitting the window and
-    // the original size.
-    let (label, hint, action) = if preview.is_fit() {
-        (
-            gettext("Fit").into_owned(),
-            gettext("Show at original size"),
-            Action::ImageActualSize,
-        )
-    } else {
-        (
-            format!("{:.0}%", preview.zoom() * 100.0),
-            gettext("Fit to the window (0)"),
-            Action::FitImage,
-        )
-    };
-    let (level, response) = row.allocate_exact_size(vec2(LEVEL, TOOL), Sense::click());
-    theme::reveal_focus(&response);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, row.is_enabled(), &label)
-    });
-    let color = if response.hovered() || response.has_focus() {
-        palette.text
-    } else {
-        palette.secondary
-    };
-    row.painter().text(
-        level.center(),
-        egui::Align2::CENTER_CENTER,
-        &label,
-        theme::medium(13.0),
-        color,
-    );
-    if response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(hint)
-        .clicked()
-    {
-        actions.push(action);
-    }
-    if step(&mut row, Icon::Plus, &gettext("Zoom in")) {
-        actions.push(Action::ZoomImageIn);
-    }
-}
-
 /// What the message on screen can do, when the viewer knows which one it is.
 /// Each leaves the viewer, which draws over the picker and the dialogs.
 fn message_tools(app: &App, item: &MediaItem, chat: &str, message: &str) -> Vec<Tool> {
     let gettext = |text| crate::i18n::gettext(app.locale, text);
-    let tool = |icon, hint: std::borrow::Cow<'static, str>, action| Tool {
-        icon,
-        hint: hint.into_owned(),
-        busy: false,
-        actions: vec![Action::CloseImagePreview, action],
+    let tool = |icon, hint: std::borrow::Cow<'static, str>, action| {
+        Tool::new(
+            icon,
+            hint.into_owned(),
+            vec![Action::CloseImagePreview, action],
+        )
     };
     // A file already on the computer is handed to the save dialog, the way
     // the message menu does, instead of being fetched again.
@@ -791,6 +634,7 @@ fn file_tools(app: &App, preview: &PreviewState, chat: &str, clip: bool) -> Vec<
                     super::keys::label("Ctrl+C"),
                 ),
                 busy: false,
+                active: false,
                 actions: vec![Action::CopyImage(path.to_owned())],
             });
         }
@@ -798,6 +642,7 @@ fn file_tools(app: &App, preview: &PreviewState, chat: &str, clip: bool) -> Vec<
             icon: Icon::ExternalLink,
             hint: gettext("Open in another app").into_owned(),
             busy: false,
+            active: false,
             actions: vec![Action::OpenFile(path.to_owned())],
         });
     }
@@ -839,6 +684,7 @@ fn motion_tool(
         icon,
         hint,
         busy: matches!(motion.state, crate::model::MediaState::Downloading),
+        active: false,
         actions: vec![action],
     }
 }
@@ -857,7 +703,6 @@ fn header(
     actions: &mut Vec<Action>,
 ) {
     let palette = app.palette;
-    let area = ui.max_rect();
     let position = preview.position(album);
     let item = position.and_then(|index| album.get(index));
     // The chat's name is the useful title once the viewer browses an album;
@@ -887,89 +732,51 @@ fn header(
         line
     });
 
-    let row = Rect::from_min_size(area.min, vec2(area.width(), HEADER));
-    let two_rows = area.height() > HEADER;
-    let place = |left: f32, width: f32, y: f32| {
-        Rect::from_min_size(pos2(left, y - CAPSULE / 2.0), vec2(width, CAPSULE))
-    };
-    // The window's own buttons stand in this corner on macOS and GNOME.
-    let inset = EDGE.max(theme::traffic_light_inset(ui.ctx()));
-    let back = place(row.left() + inset, CAPSULE, row.center().y);
-    let mut corner = ui.new_child(UiBuilder::new().max_rect(back));
-    if theme::circle_button(
-        &mut corner,
-        Icon::ChevronLeft,
-        CAPSULE,
-        capsule_fill(&palette),
-        palette.surface_hover,
-        palette.text,
-        crate::i18n::gettext(app.locale, "Close preview (Esc)").as_ref(),
-    )
-    .clicked()
-    {
-        actions.push(Action::CloseImagePreview);
-    }
-    let mut left = back.right();
-    let mut right = row.right() - EDGE;
-
-    // Zoom is for a picture: a clip fills the stage at its own shape.
-    if !clip {
-        let width = 2.0 * (TOOL + TOOL_GAP) + LEVEL + 2.0 * CAPSULE_PAD;
-        let zoom = if two_rows {
-            right -= width;
-            place(right, width, row.center().y)
+    let gettext = |text| crate::i18n::gettext(app.locale, text);
+    // Zoom is for a picture: a clip fills the stage at its own shape. One
+    // control shows the scale and switches between fitting the window and the
+    // original size.
+    let zoom = (!clip).then(|| {
+        let (label, hint, toggle) = if preview.is_fit() {
+            (
+                gettext("Fit").into_owned(),
+                gettext("Show at original size").into_owned(),
+                Action::ImageActualSize,
+            )
         } else {
-            left += theme::SPACE_S + width;
-            place(left - width, width, row.center().y)
+            (
+                format!("{:.0}%", preview.zoom() * 100.0),
+                gettext("Fit to the window (0)").into_owned(),
+                Action::FitImage,
+            )
         };
-        zoom_capsule(ui, &palette, app.locale, zoom, preview, actions);
-    }
-
+        Zoom {
+            label,
+            hint,
+            toggle: Some(toggle),
+            zoom_out: Action::ZoomImageOut,
+            zoom_in: Action::ZoomImageIn,
+        }
+    });
     let mut groups = vec![file_tools(app, preview, chat, clip)];
     if let Some(item) = item {
         groups.insert(0, message_tools(app, item, chat, message));
     }
-    groups.retain(|tools| !tools.is_empty());
-    let width = groups
-        .iter()
-        .map(|tools| capsule_width(tools.len()))
-        .sum::<f32>()
-        + groups.len().saturating_sub(1) as f32 * theme::SPACE_S;
-    let (mut x, y) = if two_rows {
-        (
-            area.center().x - width / 2.0,
-            row.bottom() + (area.bottom() - row.bottom()) / 2.0,
-        )
-    } else {
-        right -= width;
-        (right, row.center().y)
+    let bar = Bar {
+        // The window's own buttons stand in this corner on macOS and GNOME.
+        inset: EDGE.max(theme::traffic_light_inset(ui.ctx())),
+        back: Back {
+            icon: Icon::ChevronLeft,
+            hint: gettext("Close preview (Esc)").into_owned(),
+            actions: vec![Action::CloseImagePreview],
+        },
+        zoom,
+        groups,
+        title,
+        byline,
+        field: palette.overlay,
     };
-    for tools in groups {
-        let width = capsule_width(tools.len());
-        tool_capsule(ui, &palette, place(x, width, y), tools, actions);
-        x += width + theme::SPACE_S;
-    }
-
-    let line = |size| ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(size)));
-    let height =
-        line(theme::TEXT_BODY) + byline.as_ref().map_or(0.0, |_| line(theme::TEXT_CAPTION));
-    let span = title_span(area.x_range(), left, right);
-    let middle = egui::Rangef::new(row.center().y - height / 2.0, row.center().y + height / 2.0);
-    let mut words = ui.new_child(
-        UiBuilder::new()
-            .max_rect(Rect::from_x_y_ranges(span, middle))
-            .layout(Layout::top_down(Align::Center)),
-    );
-    words.spacing_mut().item_spacing.y = 0.0;
-    let lines = [
-        Some((&title, theme::semibold(theme::TEXT_BODY), palette.text)),
-        byline
-            .as_ref()
-            .map(|line| (line, theme::regular(theme::TEXT_CAPTION), palette.secondary)),
-    ];
-    for (text, font, color) in lines.into_iter().flatten() {
-        crate::ui::widgets::scrolling_text(&mut words, text, font, color, palette.overlay);
-    }
+    viewer_bar::show(ui, &palette, app.locale, bar, actions);
 }
 
 /// The textures the viewer holds for the photo on screen: the one fitted to
@@ -2291,7 +2098,7 @@ mod tests {
         let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1400.0, 900.0));
         let (header, stage, strip) = panes(window, true);
         assert_eq!(header.min, window.min, "the header starts at the top edge");
-        assert_eq!(header.height(), HEADER);
+        assert_eq!(header.height(), viewer_bar::HEADER);
         assert_eq!(strip.max, window.max, "the strip ends at the bottom edge");
         assert_eq!(strip.height(), STRIP);
         assert_eq!(stage.min.y, header.max.y, "no gap under the header");
@@ -2304,24 +2111,8 @@ mod tests {
         // A narrow window gives the tools a row of their own.
         let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 600.0));
         let (header, stage, _) = panes(narrow, true);
-        assert_eq!(header.height(), HEADER + TOOLS_ROW);
+        assert_eq!(header.height(), viewer_bar::HEADER + viewer_bar::TOOLS_ROW);
         assert_eq!(stage.min.y, header.max.y);
-    }
-
-    /// The title stands in the middle of the window while the controls leave
-    /// it room there, and keeps clear of them always. A narrow window's tools,
-    /// all of them, fit across their own row.
-    #[test]
-    fn the_title_keeps_clear_of_the_controls() {
-        let wide = title_span(egui::Rangef::new(0.0, 1400.0), 180.0, 1110.0);
-        assert_eq!(wide.center(), 700.0);
-        assert!(wide.max < 1110.0 && wide.min > 180.0);
-        let tight = title_span(egui::Rangef::new(0.0, 720.0), 180.0, 430.0);
-        assert!(tight.min > 180.0 && tight.max < 430.0);
-        assert!(tight.span() > 200.0, "what is free is the title's");
-        assert!(title_span(egui::Rangef::new(0.0, 100.0), 60.0, 50.0).span() > 0.0);
-        let tools = capsule_width(5) + theme::SPACE_S + capsule_width(3);
-        assert!(tools <= 360.0 - 2.0 * EDGE, "{tools}");
     }
 
     #[test]

@@ -8882,6 +8882,11 @@ impl App {
                     reader.show_source = !reader.show_source;
                 }
             }
+            Action::ZoomMarkdown(factor) => {
+                if let Some(reader) = &mut self.markdown_viewer {
+                    reader.zoom_by(factor);
+                }
+            }
             Action::OpenDocumentWindow {
                 path,
                 title,

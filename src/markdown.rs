@@ -1061,6 +1061,11 @@ fn decode_entities(text: &str) -> String {
         .replace("&amp;", "&")
 }
 
+/// The smallest and largest the reader's text is zoomed to, and each step.
+pub const ZOOM_MIN: f32 = 0.5;
+pub const ZOOM_MAX: f32 = 3.0;
+pub const ZOOM_STEP: f32 = 1.2;
+
 /// A Markdown document open in the reader.
 #[derive(Clone)]
 pub struct Reader {
@@ -1074,6 +1079,8 @@ pub struct Reader {
     pub lines: highlight::Lines,
     /// Whether the source shows instead of the rendered text.
     pub show_source: bool,
+    /// How large the text is drawn, 1 being its usual size.
+    pub zoom: f32,
     /// Where each top-level block's top lies, and the width they were laid
     /// out at: what lets only the blocks on screen be drawn.
     pub tops: Vec<f32>,
@@ -1083,6 +1090,9 @@ pub struct Reader {
     pub glide: Option<(f32, f32, f64)>,
     /// An anchor to scroll to once the blocks are measured.
     pub jump: Option<usize>,
+    /// After a zoom, the share of the document the view was at, to return
+    /// to once the blocks are measured again.
+    pub refit: Option<f32>,
     /// Set when the reader shows in a window of its own, to keep its view
     /// state apart from the same document's card.
     pub window: Option<u64>,
@@ -1135,13 +1145,36 @@ impl Reader {
             document,
             lines,
             show_source: false,
+            zoom: 1.0,
             tops: Vec::new(),
             laid_width: 0.0,
             offset: 0.0,
             glide: None,
             jump: None,
+            refit: None,
             window: None,
             fresh: true,
+        }
+    }
+
+    /// Zooms the text by `factor`, within its limits; 0 sets it back to its
+    /// usual size. The scroll keeps its place in the document.
+    pub fn zoom_by(&mut self, factor: f32) {
+        let zoom = if factor > 0.0 {
+            (self.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX)
+        } else {
+            1.0
+        };
+        if (zoom - self.zoom).abs() > f32::EPSILON {
+            // Where the view is, as a share of the document, to scroll back to
+            // once every block is laid out again at the new size.
+            let height = self.tops.last().copied().unwrap_or(0.0);
+            if height > 0.0 {
+                self.refit = Some(self.glide.map_or(self.offset, |(_, to, _)| to) / height);
+            }
+            self.zoom = zoom;
+            self.glide = None;
+            self.tops.clear();
         }
     }
 

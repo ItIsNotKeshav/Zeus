@@ -79,6 +79,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     (Action::ToggleMarkdownSource, Doc::Markdown(reader)) => {
                         reader.show_source = !reader.show_source;
                     }
+                    (Action::ZoomMarkdown(factor), Doc::Markdown(reader)) => {
+                        reader.zoom_by(*factor);
+                    }
                     _ if App::document_window_allows(&action) => out.push(action),
                     _ => {}
                 }
@@ -94,9 +97,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     }
 }
 
-/// A document window's keys: Ctrl+W closes it; in a PDF, Escape closes the
-/// search, Ctrl+F searches, Ctrl+A and Ctrl+C select and copy the text and
-/// Ctrl with +, - and 0 zooms; in Markdown, Ctrl+U shows the source.
+/// A document window's keys: Ctrl+W closes it, and +, - and 0 zoom, with
+/// Ctrl or alone while nothing typed takes them, as in the media viewer; in a
+/// PDF, Escape closes the search, Ctrl+F searches and Ctrl+A and Ctrl+C
+/// select and copy the text; in Markdown, Ctrl+U shows the source.
 fn keys(ctx: &egui::Context, doc: &Doc, actions: &mut Vec<Action>) {
     let typing = ctx.text_edit_focused();
     ctx.input_mut(|input| {
@@ -124,32 +128,21 @@ fn keys(ctx: &egui::Context, doc: &Doc, actions: &mut Vec<Action>) {
                         actions.push(Action::SelectAllPdfText);
                     }
                 }
-                for event in &input.events {
-                    if let egui::Event::Key {
-                        key,
-                        modifiers,
-                        pressed: true,
-                        ..
-                    } = event
-                        && (modifiers.command || modifiers.ctrl)
-                    {
-                        match key {
-                            Key::Plus | Key::Equals => {
-                                actions.push(Action::ZoomPdf(crate::pdf::ZOOM_STEP));
-                            }
-                            Key::Minus => {
-                                actions.push(Action::ZoomPdf(1.0 / crate::pdf::ZOOM_STEP))
-                            }
-                            Key::Num0 => actions.push(Action::ZoomPdf(0.0)),
-                            _ => {}
-                        }
-                    }
-                }
+                actions.extend(
+                    super::viewer_bar::zoom_keys(input, typing)
+                        .into_iter()
+                        .map(super::viewer_bar::pdf_zoom),
+                );
             }
             Doc::Markdown(_) => {
                 if input.consume_key(Modifiers::COMMAND, Key::U) {
                     actions.push(Action::ToggleMarkdownSource);
                 }
+                actions.extend(
+                    super::viewer_bar::zoom_keys(input, typing)
+                        .into_iter()
+                        .map(super::viewer_bar::markdown_zoom),
+                );
             }
         }
     });

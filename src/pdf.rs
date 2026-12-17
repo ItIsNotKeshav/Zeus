@@ -1005,9 +1005,8 @@ impl Layout {
     /// fitting `width` (up to [`FIT_MAX`]) at zoom 1, with `top` points kept
     /// above the first.
     pub fn new(sizes: &[Vec2], width: f32, zoom: f32, top: f32) -> Self {
-        let widest = sizes.iter().map(|size| size.x).fold(1.0_f32, f32::max);
-        let fit = (width - 2.0 * MARGIN).clamp(120.0, FIT_MAX);
-        let scale = fit / widest * zoom;
+        let widest = widest(sizes);
+        let scale = fit_width(width) / widest * zoom;
         let mut tops = Vec::with_capacity(sizes.len());
         let mut y = top + MARGIN;
         for size in sizes {
@@ -1021,6 +1020,12 @@ impl Layout {
             size: vec2(width.max(widest * scale + 2.0 * MARGIN), height),
             top,
         }
+    }
+
+    /// The zoom that draws the pages of `sizes` at their original size, one
+    /// display point to a PDF point, across `width`, within the zoom's limits.
+    pub fn actual_zoom(sizes: &[Vec2], width: f32) -> f32 {
+        (widest(sizes) / fit_width(width)).clamp(ZOOM_MIN, ZOOM_MAX)
     }
 
     /// Page `index`'s rect in content coordinates, centred across.
@@ -1054,6 +1059,21 @@ impl Layout {
             .partition_point(|start| *start <= y)
             .saturating_sub(1)
     }
+}
+
+/// The widest of the pages of `sizes`, in PDF points.
+fn widest(sizes: &[Vec2]) -> f32 {
+    sizes.iter().map(|size| size.x).fold(1.0_f32, f32::max)
+}
+
+/// How wide the widest page is drawn across `width` at zoom 1.
+fn fit_width(width: f32) -> f32 {
+    (width - 2.0 * MARGIN).clamp(120.0, FIT_MAX)
+}
+
+/// Whether `zoom` is the one that fits the pages to the window.
+pub fn is_fit(zoom: f32) -> bool {
+    (zoom - 1.0).abs() < 0.005
 }
 
 /// The width in pixels for a page drawn `points` wide: a step on a scale of

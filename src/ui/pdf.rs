@@ -11,14 +11,18 @@
 
 use egui::{Align, Align2, Color32, CornerRadius, Layout, Rect, UiBuilder, Vec2, pos2, vec2};
 
+use super::viewer_bar::{self, Back, Bar, Tool, Zoom};
 use super::widgets::{self, FrostedPopup};
 use crate::app::App;
 use crate::model::Action;
 use crate::pdf::{Failure, Layout as Pages, Load, Selection, Spot, Viewer};
 use crate::theme::{self, Icon, Palette};
 
-/// Height of the toolbar across the card's top.
-pub(crate) const HEADER: f32 = 52.0;
+/// Height of the toolbar across the top of `window`: the viewers' shared
+/// header, one row, or two in a narrow window.
+pub(crate) fn header_height(window: Rect) -> f32 {
+    super::viewer_bar::height(window.width())
+}
 /// The search card's size and its distance from the header and the edge.
 const SEARCH_WIDTH: f32 = 380.0;
 const SEARCH_HEIGHT: f32 = 48.0;
@@ -405,16 +409,17 @@ fn stage(
     let width = window.width();
     let viewport_height = window.height();
     let enabled = ui.is_enabled();
+    let header = header_height(window);
     // The wheel with Ctrl or Cmd, and a pinch, zoom about the pointer.
     if enabled && let Some((factor, anchor)) = zoom_input(ui, window) {
         viewer.set_zoom(viewer.zoom * factor, now);
         view.anchor = Some(anchor);
     }
-    let layout = Pages::new(&sizes, width, viewer.zoom, HEADER);
+    let layout = Pages::new(&sizes, width, viewer.zoom, header);
     // Back where the document was left, once its pages are laid out.
     let mut offset = viewer.restore.take();
     if (view.zoom - viewer.zoom).abs() > f32::EPSILON {
-        let before = Pages::new(&sizes, width, view.zoom, HEADER);
+        let before = Pages::new(&sizes, width, view.zoom, header);
         let anchor = view.anchor.take().unwrap_or(window.center()) - window.min;
         offset = Some(rezoom(&sizes, &before, &layout, view.offset, anchor));
         view.zoom = viewer.zoom;
@@ -426,12 +431,12 @@ fn stage(
         && page < sizes.len()
     {
         let rect = layout.page_rect(&sizes, page);
-        let y = rect.top() + rect.height() * fraction - (viewport_height - HEADER) * 0.35 - HEADER;
+        let y = rect.top() + rect.height() * fraction - (viewport_height - header) * 0.35 - header;
         let mut to = view.offset;
         to.y = y;
         glide_to(view, to.clamp(Vec2::ZERO, max_offset), now);
     }
-    if enabled && let Some(to) = key_scroll(ui, view, viewport_height - HEADER, layout.size.y) {
+    if enabled && let Some(to) = key_scroll(ui, view, viewport_height - header, layout.size.y) {
         glide_to(view, to.clamp(Vec2::ZERO, max_offset), now);
     }
     if let Some(glide) = view.glide {
@@ -452,7 +457,7 @@ fn stage(
         .id_salt(view_id(viewer).with("pages"))
         .auto_shrink(false)
         .scroll_bar_rect(Rect::from_min_max(
-            pos2(window.left(), window.top() + HEADER),
+            pos2(window.left(), window.top() + header),
             window.max,
         ));
     if let Some(offset) = offset {
@@ -465,7 +470,7 @@ fn stage(
         ui.set_min_size(layout.size);
         let origin = ui.max_rect().min.to_vec2();
         let visible = layout.visible(&sizes, viewport.top(), viewport.bottom());
-        let middle = layout.page_at(viewport.top() + HEADER + (viewport.height() - HEADER) / 2.0);
+        let middle = layout.page_at(viewport.top() + header + (viewport.height() - header) / 2.0);
         for page in visible.clone() {
             let rect = layout.page_rect(&sizes, page).translate(origin);
             paint_page(ui, viewer, palette, locale, page, rect);
@@ -481,7 +486,7 @@ fn stage(
                 origin,
             };
             let below_header =
-                Rect::from_min_max(pos2(window.left(), window.top() + HEADER), window.max);
+                Rect::from_min_max(pos2(window.left(), window.top() + header), window.max);
             select_text(ui, viewer, &pages, below_header, palette, locale, actions);
         }
         let plan = |page: usize| {
@@ -953,8 +958,10 @@ fn failed(
     }
 }
 
-/// The frosted bar across the top: the document's name and the page being
-/// read, then search, zoom, Save as, Open in another app and Close.
+/// The frosted bar across the top, with the media viewer's controls: the way
+/// back at the left, then the zoom, the document's name over the page being
+/// read in the middle, and at the right search, then Save as, Open in another
+/// app and (on the card) Pop out.
 #[allow(clippy::too_many_arguments)]
 fn header(
     ui: &mut egui::Ui,
@@ -967,7 +974,10 @@ fn header(
     windowed: bool,
     actions: &mut Vec<Action>,
 ) {
-    let rect = Rect::from_min_max(window.min, pos2(window.right(), window.top() + HEADER));
+    let rect = Rect::from_min_max(
+        window.min,
+        pos2(window.right(), window.top() + header_height(window)),
+    );
     let top = radius.round().clamp(0.0, 255.0) as u8;
     let corners = CornerRadius {
         nw: top,
@@ -980,164 +990,114 @@ fn header(
         .rect_filled(rect, corners, palette.menu_glass());
     ui.painter()
         .hline(rect.x_range(), rect.bottom() - 0.5, palette.glass_edge());
-    let mut bar = ui.new_child(
-        UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(14.0, 0.0)))
-            .layout(Layout::right_to_left(Align::Center)),
-    );
-    let gettext = |text| crate::i18n::gettext(locale, text);
-    if theme::icon_button(
-        &mut bar,
-        Icon::X,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext(if windowed {
-            "Close (Ctrl+W)"
-        } else {
-            "Close (Esc)"
-        }),
-    )
-    .clicked()
-    {
-        actions.push(Action::ClosePdf);
-    }
-    if !windowed
-        && theme::icon_button(
-            &mut bar,
-            Icon::PictureInPicture,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &gettext("Pop out into its own window"),
-        )
-        .clicked()
-    {
-        actions.push(Action::PopOutDocument);
-    }
-    if theme::icon_button(
-        &mut bar,
-        Icon::ExternalLink,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext("Open in default app"),
-    )
-    .clicked()
-    {
-        if !windowed {
-            actions.push(Action::ClosePdf);
-        }
-        actions.push(Action::OpenFile(viewer.path.clone()));
-    }
-    if theme::icon_button(
-        &mut bar,
-        Icon::Download,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext("Save as…"),
-    )
-    .clicked()
-    {
-        actions.push(Action::SaveAttachmentAs {
-            path: viewer.path.clone(),
-            name: viewer.title.clone(),
-        });
-    }
+    let gettext = |text| crate::i18n::gettext(locale, text).into_owned();
     let ready = !viewer.pages().is_empty();
-    if ready {
-        bar.add_space(theme::SPACE_S);
-        if theme::icon_button(
-            &mut bar,
-            Icon::Plus,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &gettext("Zoom in"),
-        )
-        .clicked()
-        {
-            actions.push(Action::ZoomPdf(crate::pdf::ZOOM_STEP));
-        }
-        let fit = (viewer.zoom - 1.0).abs() < 0.005;
-        let label = if fit {
-            gettext("Fit").into_owned()
-        } else {
-            format!("{:.0}%", viewer.zoom * 100.0)
-        };
-        if theme::soft_button(&mut bar, palette, None, &label, false)
-            .on_hover_text(gettext("Fit to the window (Ctrl+0)"))
-            .clicked()
-        {
-            actions.push(Action::ZoomPdf(0.0));
-        }
-        if theme::icon_button(
-            &mut bar,
-            Icon::Minus,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &gettext("Zoom out"),
-        )
-        .clicked()
-        {
-            actions.push(Action::ZoomPdf(1.0 / crate::pdf::ZOOM_STEP));
-        }
-        bar.add_space(theme::SPACE_S);
-        let searching = viewer.search.open;
-        if theme::icon_button(
-            &mut bar,
-            Icon::Search,
-            18.0,
-            if searching {
-                palette.accent
-            } else {
-                palette.secondary
-            },
-            palette.text,
-            &gettext("Find in document (Ctrl+F)"),
-        )
-        .clicked()
-        {
-            actions.push(if searching {
+    let zoom = ready.then(|| zoom_control(viewer, window.width(), locale));
+    let searching = viewer.search.open;
+    let find = if ready {
+        vec![Tool {
+            icon: Icon::Search,
+            hint: gettext("Find in document (Ctrl+F)"),
+            busy: false,
+            active: searching,
+            actions: vec![if searching {
                 Action::ClosePdfSearch
             } else {
                 Action::FindInPdf
-            });
+            }],
+        }]
+    } else {
+        Vec::new()
+    };
+    let mut open = Vec::new();
+    if !windowed {
+        open.push(Action::ClosePdf);
+    }
+    open.push(Action::OpenFile(viewer.path.clone()));
+    let mut file = vec![
+        Tool::new(
+            Icon::Download,
+            gettext("Save as…"),
+            vec![Action::SaveAttachmentAs {
+                path: viewer.path.clone(),
+                name: viewer.title.clone(),
+            }],
+        ),
+        Tool::new(Icon::ExternalLink, gettext("Open in default app"), open),
+    ];
+    if !windowed {
+        file.push(Tool::new(
+            Icon::PictureInPicture,
+            gettext("Pop out into its own window"),
+            vec![Action::PopOutDocument],
+        ));
+    }
+    let byline = match viewer.pages().len() {
+        0 => None,
+        count => Some(
+            crate::i18n::gettext(locale, "Page {page} of {count}")
+                .replace("{page}", &(current + 1).min(count).to_string())
+                .replace("{count}", &count.to_string()),
+        ),
+    };
+    let bar = Bar {
+        inset: viewer_bar::EDGE,
+        back: back(windowed, locale, Action::ClosePdf),
+        zoom,
+        groups: vec![find, file],
+        title: viewer.title.clone(),
+        byline,
+        field: palette.overlay,
+    };
+    let mut row = ui.new_child(UiBuilder::new().max_rect(rect));
+    viewer_bar::show(&mut row, palette, locale, bar, actions);
+}
+
+/// The round button that leaves a document: back to the chat from the card,
+/// or closing its own window.
+pub(crate) fn back(windowed: bool, locale: crate::i18n::Locale, close: Action) -> Back {
+    let gettext = |text| crate::i18n::gettext(locale, text).into_owned();
+    if windowed {
+        Back {
+            icon: Icon::X,
+            hint: gettext("Close (Ctrl+W)"),
+            actions: vec![close],
+        }
+    } else {
+        Back {
+            icon: Icon::ChevronLeft,
+            hint: gettext("Close (Esc)"),
+            actions: vec![close],
         }
     }
-    // The name and the page take what the controls leave, on the left.
-    bar.with_layout(Layout::left_to_right(Align::Center), |ui| {
-        let text = ui.available_width();
-        ui.allocate_ui_with_layout(vec2(text, 34.0), Layout::top_down(Align::Min), |ui| {
-            ui.set_max_width(text);
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(&viewer.title)
-                        .font(theme::semibold(theme::TEXT_BODY))
-                        .color(palette.text),
-                )
-                .truncate()
-                .selectable(false),
-            );
-            let detail = match viewer.pages().len() {
-                0 => String::new(),
-                count => crate::i18n::gettext(locale, "Page {page} of {count}")
-                    .replace("{page}", &(current + 1).min(count).to_string())
-                    .replace("{count}", &count.to_string()),
-            };
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(detail)
-                        .font(theme::regular(theme::TEXT_CAPTION))
-                        .color(palette.secondary),
-                )
-                .truncate()
-                .selectable(false),
-            );
-        });
-    });
+}
+
+/// The PDF's zoom capsule, as the media viewer's: its level reads Fit while
+/// the pages fit the window and the scale they are drawn at otherwise, and
+/// switches between fitting them and their original size.
+fn zoom_control(viewer: &Viewer, width: f32, locale: crate::i18n::Locale) -> Zoom {
+    let gettext = |text| crate::i18n::gettext(locale, text).into_owned();
+    let actual = Pages::actual_zoom(viewer.pages(), width);
+    let (label, hint, toggle) = if crate::pdf::is_fit(viewer.zoom) {
+        (
+            gettext("Fit"),
+            gettext("Show at original size"),
+            Action::ZoomPdf(actual / viewer.zoom),
+        )
+    } else {
+        (
+            format!("{:.0}%", viewer.zoom / actual * 100.0),
+            gettext("Fit to the window (0)"),
+            Action::ZoomPdf(0.0),
+        )
+    };
+    Zoom {
+        label,
+        hint,
+        toggle: Some(toggle),
+        zoom_out: Action::ZoomPdf(1.0 / crate::pdf::ZOOM_STEP),
+        zoom_in: Action::ZoomPdf(crate::pdf::ZOOM_STEP),
+    }
 }
 
 /// The search card under the header, sliding and fading in as it opens and
@@ -1178,7 +1138,7 @@ fn search_card(
     let rect = Rect::from_min_size(
         pos2(
             window.right() - SEARCH_INSET - width,
-            window.top() + HEADER + SEARCH_INSET - 8.0 * (1.0 - open),
+            window.top() + header_height(window) + SEARCH_INSET - 8.0 * (1.0 - open),
         ),
         vec2(width, SEARCH_HEIGHT),
     );
@@ -1295,8 +1255,8 @@ mod tests {
     #[test]
     fn a_zoom_keeps_the_point_under_the_pointer() {
         let sizes = [vec2(600.0, 800.0), vec2(600.0, 800.0)];
-        let before = Pages::new(&sizes, 648.0, 1.0, HEADER);
-        let after = Pages::new(&sizes, 648.0, 2.0, HEADER);
+        let before = Pages::new(&sizes, 648.0, 1.0, 56.0);
+        let after = Pages::new(&sizes, 648.0, 2.0, 56.0);
         // The pointer over the middle of the second page, scrolled to it.
         let offset = vec2(0.0, before.tops[1] - 100.0);
         let anchor = vec2(324.0, 500.0);
