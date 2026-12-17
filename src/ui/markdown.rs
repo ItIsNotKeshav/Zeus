@@ -144,6 +144,13 @@ fn contents(
         theme::MOTION_PANEL,
     );
     let source = mode >= 0.5;
+    // The wheel with Ctrl or Cmd, and a trackpad pinch, zoom the text as they
+    // zoom a PDF; a plain wheel or two fingers still scroll.
+    if ui.is_enabled()
+        && let Some((factor, _)) = super::pdf::zoom_input(ui, card, crate::markdown::ZOOM_STEP)
+    {
+        reader.zoom_by(factor);
+    }
     let fade = theme::ease_out((mode * 2.0 - 1.0).abs());
     let mut body = ui.new_child(UiBuilder::new().max_rect(card));
     body.set_opacity(fade);

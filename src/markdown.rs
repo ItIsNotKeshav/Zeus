@@ -1272,6 +1272,37 @@ pub(crate) fn percent_decode(text: &str) -> String {
 mod tests {
     use super::*;
 
+    /// A pinch zooms in many small factors a frame; they add up, stay inside
+    /// the reader's range, and 0 goes back to the usual size.
+    #[test]
+    fn a_pinch_zooms_the_text_within_its_range() {
+        let mut reader = Reader::from_source(
+            PathBuf::from("notes.md"),
+            "notes.md".into(),
+            "chat".into(),
+            "message".into(),
+            "# Notes\n\nSome text.\n".into(),
+        );
+        for _ in 0..10 {
+            reader.zoom_by(1.02);
+        }
+        assert!(
+            (reader.zoom - 1.02_f32.powi(10)).abs() < 1e-4,
+            "{}",
+            reader.zoom
+        );
+        for _ in 0..200 {
+            reader.zoom_by(1.1);
+        }
+        assert_eq!(reader.zoom, ZOOM_MAX);
+        for _ in 0..200 {
+            reader.zoom_by(0.9);
+        }
+        assert_eq!(reader.zoom, ZOOM_MIN);
+        reader.zoom_by(0.0);
+        assert_eq!(reader.zoom, 1.0);
+    }
+
     #[test]
     fn percent_decoding_keeps_text_it_cannot_read() {
         assert_eq!(percent_decode("My%20Notes.md"), "My Notes.md");

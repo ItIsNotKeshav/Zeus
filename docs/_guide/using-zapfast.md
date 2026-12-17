@@ -507,8 +507,8 @@ arrow keys, Page Up and Down, Space, Home and End scroll; Escape closes the
 search, then the viewer. The header also saves a copy and opens the file in
 another app. A PDF protected with a password, or one Zeus cannot read, says
 so and offers another app instead. A downloaded Markdown file opens in a
-reader with the same header: its zoom buttons and +, - and 0 make the text
-larger or smaller, the document button switches between the rendered page and
+reader with the same header: its zoom buttons, Ctrl+wheel, a trackpad pinch,
+and +, - and 0 make the text larger or smaller, the document button switches between the rendered page and
 its source (Ctrl+U), and the other buttons copy the Markdown, save a copy and
 open it in another app. Other documents open in their default app.
 

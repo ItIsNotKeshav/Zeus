@@ -411,7 +411,7 @@ fn stage(
     let enabled = ui.is_enabled();
     let header = header_height(window);
     // The wheel with Ctrl or Cmd, and a pinch, zoom about the pointer.
-    if enabled && let Some((factor, anchor)) = zoom_input(ui, window) {
+    if enabled && let Some((factor, anchor)) = zoom_input(ui, window, crate::pdf::ZOOM_STEP) {
         viewer.set_zoom(viewer.zoom * factor, now);
         view.anchor = Some(anchor);
     }
@@ -591,8 +591,8 @@ fn key_scroll(ui: &egui::Ui, view: &View, screen: f32, height: f32) -> Option<Ve
 }
 
 /// The zoom a Ctrl or Cmd wheel or a pinch asks for over the stage, and the
-/// point it is about. Each wheel notch is one zoom step.
-fn zoom_input(ui: &egui::Ui, area: Rect) -> Option<(f32, egui::Pos2)> {
+/// point it is about. Each wheel notch is one `step`.
+pub(crate) fn zoom_input(ui: &egui::Ui, area: Rect, step: f32) -> Option<(f32, egui::Pos2)> {
     let (touch, hover) = ui.input(|input| {
         (
             input.multi_touch().map(|touch| touch.center_pos),
@@ -619,7 +619,7 @@ fn zoom_input(ui: &egui::Ui, area: Rect) -> Option<(f32, egui::Pos2)> {
         } else {
             // egui turns a Ctrl wheel into exp(speed * points); this makes
             // a notch one step.
-            factor.powf(crate::pdf::ZOOM_STEP.ln() / (zoom_speed * line_speed))
+            factor.powf(step.ln() / (zoom_speed * line_speed))
         }
     });
     (factor != 1.0).then_some((factor, anchor))
