@@ -9,8 +9,8 @@ rem Leaves target-nmake\release\zeus.exe and
 rem dist\zeus-v<version>-x86_64-pc-windows-msvc-setup.exe, which is not for
 rem sharing: releases are built and signed on GitHub's machines. With publish,
 rem it builds nothing and starts that release instead (publish-zeus.sh): bump
-rem the version, write its release notes and push main first, as AGENTS.md's
-rem "Releasing Zeus" says.
+rem the version, write its release notes and push main first, as
+rem agents/releasing.md says.
 setlocal
 cd /d "%~dp0..\.."
 

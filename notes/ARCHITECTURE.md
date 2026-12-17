@@ -1,7 +1,8 @@
 # Architecture
 
 A short map of ZapFast for this fork's work. The authoritative and much
-longer description is [`AGENTS.md`](../AGENTS.md); this file is the part
+longer description is [`AGENTS.md`](../AGENTS.md) and its area guides in
+[`agents/`](../agents/); this file is the part
 needed to find your way, plus where this branch changed things.
 
 ## What it is

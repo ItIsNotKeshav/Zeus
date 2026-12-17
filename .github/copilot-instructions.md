@@ -60,7 +60,7 @@ review, before any line comments:
   accurately.
 - Route text that can contain emoji through the existing rich-text and markup
   paths. Preserve selectable transcript behavior, nested click targets, and
-  right-aligned bubble layout rules described in `AGENTS.md`.
+  right-aligned bubble layout rules described in `agents/egui.md`.
 - For visual changes, use the deterministic `demo` feature and inspect the
   affected screens in representative sizes and both themes. Do not accept an
   interface redesign without explicit maintainer approval of its visual scope.

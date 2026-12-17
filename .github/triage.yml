@@ -15,6 +15,7 @@ labels:
   wontfix: The exact request is explicitly ruled out by repository documentation.
 sources:
 - AGENTS.md
+- agents/*.md
 - PRODUCT.md
 - README.md
 - CONTRIBUTING.md

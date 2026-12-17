@@ -8,7 +8,7 @@ name: Zeus release
 # and dnf repository at ZEUS_PACKAGES_REPO, signed with the Linux key.
 #
 # `packaging\windows\build-zeus.cmd publish` (publish-zeus.sh) pushes the
-# tag and starts it; AGENTS.md's "Releasing Zeus" has the steps. Everything
+# tag and starts it; agents/releasing.md has the steps. Everything
 # goes into a draft first, so installed copies never see a release that is
 # missing files or signatures. Run it by hand from the Actions tab with a
 # tag to redo one, or with dry_run on any branch to build and sign without
