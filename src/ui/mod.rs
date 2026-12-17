@@ -247,6 +247,9 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
             chats::show(app, ui);
         }
     }
+    if !narrow(ui.ctx()) {
+        frame::strip_beside_list(app, ui);
+    }
     let search_overlay = pane::show(app, ui);
     // Captured after the list and a docked search pane, before the
     // conversation takes the rest. The card is drawn once that conversation

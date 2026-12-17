@@ -104,7 +104,11 @@ pub fn window(app: &App, ui: &mut Ui, label: &str) {
             let response = ui.allocate_rect(rect, Sense::hover());
             response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
-            paint_window(ui.painter(), rect, app, opacity, shimmer(&ctx));
+            // Under the title bar Zeus draws too, which the chat list will
+            // run up into.
+            let window = ctx.content_rect();
+            let painter = ui.painter().with_clip_rect(window);
+            paint_window(&painter, window, app, opacity, shimmer(&ctx));
         });
 }
 
@@ -131,6 +135,7 @@ fn paint_window(painter: &Painter, rect: Rect, app: &App, opacity: f32, shimmer:
         left: rect.left(),
     };
     let narrow = rect.width() < NARROW;
+    let strip = super::frame::strip_height(painter.ctx());
 
     // The list column from the window's edge, with no rail before it: its
     // title, search field, filter chips and rows, and the tab bar floating
@@ -144,7 +149,7 @@ fn paint_window(painter: &Painter, rect: Rect, app: &App, opacity: f32, shimmer:
     painter.rect_filled(list, 0, look.fill(palette.column()));
     let left = list.left() + LIST_INSET;
     let right = list.right() - LIST_INSET;
-    let top = rect.top() + chats::HEADER_DROP;
+    let top = rect.top() + chats::HEADER_DROP + if narrow { strip } else { 0.0 };
     look.bar(
         painter,
         Rect::from_min_size(pos2(left, top + 16.0), vec2(96.0, 20.0)),
@@ -182,7 +187,10 @@ fn paint_window(painter: &Painter, rect: Rect, app: &App, opacity: f32, shimmer:
     // The conversation card: a header, a few bubbles either side, and the
     // composer.
     let card = Rect::from_min_max(
-        pos2(list.right() + chats::CARD_GAP, rect.top() + chats::CARD_GAP),
+        pos2(
+            list.right() + chats::CARD_GAP,
+            rect.top() + strip.max(chats::CARD_GAP),
+        ),
         pos2(
             rect.right() - chats::CARD_GAP,
             rect.bottom() - chats::CARD_GAP,

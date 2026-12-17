@@ -10709,7 +10709,6 @@ impl App {
             }
             Action::SetFramelessWindow(choice) => {
                 self.settings.frameless_window = choice;
-                crate::ui::frame::apply_choice(ctx, choice);
                 self.mark_settings_dirty();
                 ctx.request_repaint();
             }

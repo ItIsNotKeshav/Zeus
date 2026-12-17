@@ -372,8 +372,8 @@ fn run() -> eframe::Result<()> {
     // GNOME under Wayland gives the window no frame, and winit's stand-in has
     // square corners and a grey bar: Zeus draws its own (`ui::frame`), with
     // the desktop's button layout read once, before the first window. On
-    // Windows it does so while Frameless window is on.
-    if zeus::ui::frame::wanted(settings.frameless_window) {
+    // Windows the title bar is Zeus's own too.
+    if zeus::ui::frame::wanted() {
         fastframe_titlebar::init();
         fastframe_titlebar::set_enabled(true);
     }
@@ -743,8 +743,8 @@ fn native_options(
         // Transparent where the Messages theme can show the desktop through
         // its sidebar; every other theme paints the window opaque.
         .with_transparent(transparent)
-        // No desktop frame where Zeus draws its own (`ui::frame`: GNOME, or
-        // Windows with Frameless window on).
+        // No desktop frame where Zeus draws its own (`ui::frame`: GNOME and
+        // Windows).
         .with_decorations(!fastframe_titlebar::enabled())
         .with_titlebar_shown(false)
         .with_title_shown(false);

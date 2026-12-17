@@ -202,7 +202,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             // The window takes the theme's own colour, so the controls on it
             // read in a light theme as in a dark one.
             ui.painter().rect_filled(rect, 0.0, palette.window);
-            let room = rect.shrink(MARGIN);
+            let room = super::frame::under_caption(ui.ctx(), rect).shrink(MARGIN);
             let top = Rect::from_min_size(room.min, vec2(room.width(), BAR));
             let bottom =
                 Rect::from_min_size(pos2(room.min.x, room.max.y - BAR), vec2(room.width(), BAR));

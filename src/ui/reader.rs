@@ -42,7 +42,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     let locale = app.locale;
     let screen = ctx.content_rect();
     let width = (screen.width() - 48.0).clamp(280.0, 780.0);
-    let height = (screen.height() - 48.0).clamp(240.0, 1100.0);
+    // As far from the window's bottom as from the caption strip on Windows.
+    let margin = super::frame::strip_height(ctx).max(24.0);
+    let height = (screen.height() - 2.0 * margin).clamp(240.0, 1100.0);
     let frame = Frame::new()
         .fill(palette.menu_glass())
         .stroke(Stroke::new(1.0, palette.outline))

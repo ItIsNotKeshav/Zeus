@@ -170,7 +170,7 @@ pub(crate) fn fly(
     // The bounce may carry the flight past its ends; what fades does not.
     let shown = t.clamp(0.0, 1.0);
     let window = ctx.content_rect();
-    let card = card_rect(window);
+    let card = card_rect(super::frame::under_caption(ctx, window));
     // The card is laid out at its full size and drawn scaled into where the
     // flight has it: from the message's card to the settled one.
     let flying = match flight.source {
