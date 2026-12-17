@@ -2028,6 +2028,7 @@ fastframe_icons::icons! {
         Download => "download",
         Timer => "timer",
         Ellipsis => lucide "ellipsis",
+        EllipsisVertical => "ellipsis-vertical",
         Eraser => "eraser",
         ExternalLink => lucide "external-link",
         Eye => lucide "eye",

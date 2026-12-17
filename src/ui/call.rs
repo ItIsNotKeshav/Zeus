@@ -20,6 +20,8 @@ use crate::ui::{controls, widgets};
 
 /// The area's id, so the surface keeps its place in the layer order.
 const SURFACE: &str = "zapfast-call-surface";
+/// The device-picker popup's area id, kept above the call surface.
+const DEVICES_SURFACE: &str = "zapfast-call-devices";
 /// Padding between the window edge and everything the surface draws.
 const PADDING: f32 = 24.0;
 /// The round controls along the bottom.
@@ -342,13 +344,16 @@ fn live(
 
     corner_buttons(ui, app, call, area, remote.is_some());
 
-    let controls_row = bottom_row(ui, area, CONTROL, |ui| controls(ui, app, call, palette));
+    let mut devices_anchor = None;
+    let controls_row = bottom_row(ui, area, CONTROL, |ui| {
+        devices_anchor = Some(controls(ui, app, call, palette));
+    });
     let top = talk_button(ui, app, call, palette, area, controls_row.top() - 20.0);
-    if app.call_devices_open && call.phase.is_live() {
-        let above = area.with_max_y(top);
-        bottom_row(ui, above, PICKER_HEIGHT, |ui| {
-            devices(ui, app, call, palette)
-        });
+    if app.call_devices_open
+        && call.phase.is_live()
+        && let Some(anchor) = devices_anchor
+    {
+        devices_popup(ui.ctx(), app, call, palette, area, top, anchor);
     }
 }
 
@@ -568,8 +573,9 @@ fn control(
     .inner
 }
 
-/// Mute, the device pickers, and hang up.
-fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palette) {
+/// Mute, the device pickers, and hang up. Returns the device-picker button's
+/// rectangle so its popup can animate from it.
+fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palette) -> Rect {
     let locale = app.locale;
     let live = call.phase.is_live();
     // A group call takes video only when it began as a video call: the
@@ -637,7 +643,8 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
         } else {
             (palette.surface_active, palette.text)
         };
-        if control(ui, Icon::Settings, fill, tint, &tip, live).clicked() {
+        let devices_button = control(ui, Icon::EllipsisVertical, fill, tint, &tip, live);
+        if devices_button.clicked() {
             app.call_devices_open = !open;
         }
 
@@ -654,6 +661,7 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
         {
             app.actions.push(Action::HangupCall);
         }
+        devices_button.rect
     }
 }
 
@@ -735,6 +743,64 @@ fn talk_button(
 /// The height of push to talk's button.
 const TALK_HEIGHT: f32 = 34.0;
 
+/// The device-picker popup: frosted glass above the call controls, growing from
+/// `anchor` as it opens and shrinking back as it closes.
+fn devices_popup(
+    ctx: &egui::Context,
+    app: &mut App,
+    call: &CallUpdate,
+    palette: &Palette,
+    area: Rect,
+    bottom: f32,
+    anchor: Rect,
+) {
+    let pickers = if call.video { 3.0 } else { 2.0 };
+    let margin = Margin::symmetric(16, 12);
+    let content_width = pickers * PICKER + (pickers - 1.0) * theme::SPACE_L;
+    let default_size = vec2(
+        content_width + f32::from(margin.left + margin.right),
+        PICKER_HEIGHT + f32::from(margin.top + margin.bottom),
+    );
+    let id = egui::Id::new(DEVICES_SURFACE);
+    let layer = egui::LayerId::new(egui::Order::Foreground, id);
+    let frost = widgets::Frost::reserve(ctx, layer, theme::RADIUS_MENU);
+    let shown = egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(egui::pos2(area.center().x, bottom))
+        .default_size(default_size)
+        .constrain_to(area)
+        .show(ctx, |ui| {
+            Frame::new()
+                .fill(palette.menu_glass())
+                .stroke(egui::Stroke::new(1.0, palette.outline))
+                .corner_radius(CornerRadius::same(theme::RADIUS_MENU))
+                .inner_margin(margin)
+                .shadow(palette.float_shadow())
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| devices(ui, app, call, palette));
+                })
+        });
+    let rect = shown.response.rect;
+    frost.place(rect);
+    let pivot = egui::pos2(
+        anchor.center().x.clamp(rect.left(), rect.right()),
+        rect.bottom(),
+    );
+    super::closing::surface(ctx, layer, pivot, theme::MOTION_QUICK);
+    if !egui::Popup::is_any_open(ctx) {
+        let clicked_outside = ctx.input(|input| input.pointer.any_pressed())
+            && ctx
+                .input(|input| input.pointer.interact_pos())
+                .is_some_and(|at| !rect.contains(at) && !anchor.contains(at));
+        if clicked_outside {
+            app.call_devices_open = false;
+        } else {
+            ctx.move_to_top(layer);
+        }
+    }
+}
+
 /// The microphone and speaker pickers. Each one rebinds a live stream, so
 /// what it shows is what is in use; nothing about the system changes.
 fn devices(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palette) {
@@ -760,9 +826,6 @@ fn devices(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palett
         .collect();
     let mut actions = Vec::new();
     {
-        let pickers = if call.video { 3.0 } else { 2.0 };
-        let width = pickers * PICKER + (pickers - 1.0) * 16.0;
-        ui.add_space(((ui.available_width() - width) / 2.0).max(0.0));
         Picker {
             salt: "call-microphone",
             icon: Icon::Mic,
@@ -1118,15 +1181,17 @@ fn group_live(
     });
     corner_buttons(ui, app, call, area, false);
 
-    let controls_row = bottom_row(ui, area, CONTROL, |ui| controls(ui, app, call, palette));
+    let mut devices_anchor = None;
+    let controls_row = bottom_row(ui, area, CONTROL, |ui| {
+        devices_anchor = Some(controls(ui, app, call, palette));
+    });
     let top = talk_button(ui, app, call, palette, area, controls_row.top() - 20.0);
     let mut bottom = top;
-    if app.call_devices_open && call.phase.is_live() {
-        let above = area.with_max_y(top);
-        let pickers = bottom_row(ui, above, PICKER_HEIGHT, |ui| {
-            devices(ui, app, call, palette)
-        });
-        bottom = pickers.top() - 16.0;
+    if app.call_devices_open
+        && call.phase.is_live()
+        && let Some(anchor) = devices_anchor
+    {
+        devices_popup(ui.ctx(), app, call, palette, area, top, anchor);
     }
     // What moved under the call, between the tiles and the controls.
     let notes_height = notes_height(call);
