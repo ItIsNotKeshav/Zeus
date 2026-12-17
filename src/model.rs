@@ -3523,6 +3523,9 @@ pub enum Action {
     CloseDocumentWindow(u64),
     /// Switches the Markdown reader between the text and its source.
     ToggleMarkdownSource,
+    /// Zooms the Markdown reader's text by a factor; 0 sets it back to its
+    /// usual size.
+    ZoomMarkdown(f32),
     /// Opens the PDF viewer's search, or gives it the keyboard if open.
     FindInPdf,
     ClosePdfSearch,

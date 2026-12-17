@@ -22,7 +22,8 @@ use crate::markdown::{Alert, Align as Column, Block, Image, Inline, Reader, Styl
 use crate::model::Action;
 use crate::theme::{self, Icon, Palette};
 
-use super::pdf::HEADER;
+use super::pdf::header_height;
+use super::viewer_bar::{self, Bar, Tool, Zoom};
 
 /// The reading column's widest, as a book's measure.
 const COLUMN: f32 = 760.0;
@@ -143,6 +144,13 @@ fn contents(
         theme::MOTION_PANEL,
     );
     let source = mode >= 0.5;
+    // The wheel with Ctrl or Cmd, and a trackpad pinch, zoom the text as they
+    // zoom a PDF; a plain wheel or two fingers still scroll.
+    if ui.is_enabled()
+        && let Some((factor, _)) = super::pdf::zoom_input(ui, card, crate::markdown::ZOOM_STEP)
+    {
+        reader.zoom_by(factor);
+    }
     let fade = theme::ease_out((mode * 2.0 - 1.0).abs());
     let mut body = ui.new_child(UiBuilder::new().max_rect(card));
     body.set_opacity(fade);
@@ -154,9 +162,10 @@ fn contents(
     header(ui, reader, palette, locale, card, radius, windowed, actions);
 }
 
-/// The frosted bar across the top: the name and its size, then the switch
-/// between the text and its source, Copy, Save as, Open in default app,
-/// Pop out (on the card) and Close.
+/// The frosted bar across the top, with the media viewer's controls: the way
+/// back at the left, then the text's zoom, the name over its size in the
+/// middle, and at the right the switch to the source and Copy, then Save as,
+/// Open in default app and (on the card) Pop out.
 #[allow(clippy::too_many_arguments)]
 fn header(
     ui: &mut egui::Ui,
@@ -168,7 +177,10 @@ fn header(
     windowed: bool,
     actions: &mut Vec<Action>,
 ) {
-    let rect = Rect::from_min_max(window.min, pos2(window.right(), window.top() + HEADER));
+    let rect = Rect::from_min_max(
+        window.min,
+        pos2(window.right(), window.top() + header_height(window)),
+    );
     let top = radius.round().clamp(0.0, 255.0) as u8;
     let corners = CornerRadius {
         nw: top,
@@ -181,133 +193,83 @@ fn header(
         .rect_filled(rect, corners, palette.menu_glass());
     ui.painter()
         .hline(rect.x_range(), rect.bottom() - 0.5, palette.glass_edge());
-    let mut bar = ui.new_child(
-        UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(14.0, 0.0)))
-            .layout(Layout::right_to_left(Align::Center)),
-    );
-    let gettext = |text| crate::i18n::gettext(locale, text);
-    if theme::icon_button(
-        &mut bar,
-        Icon::X,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext(if windowed {
-            "Close (Ctrl+W)"
-        } else {
-            "Close (Esc)"
-        }),
-    )
-    .clicked()
-    {
-        actions.push(Action::CloseMarkdown);
-    }
-    if !windowed
-        && theme::icon_button(
-            &mut bar,
-            Icon::PictureInPicture,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &gettext("Pop out into its own window"),
-        )
-        .clicked()
-    {
-        actions.push(Action::PopOutDocument);
-    }
-    if theme::icon_button(
-        &mut bar,
-        Icon::ExternalLink,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext("Open in default app"),
-    )
-    .clicked()
-    {
-        if !windowed {
-            actions.push(Action::CloseMarkdown);
-        }
-        actions.push(Action::OpenFile(reader.path.clone()));
-    }
-    if theme::icon_button(
-        &mut bar,
-        Icon::Download,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext("Save as…"),
-    )
-    .clicked()
-    {
-        actions.push(Action::SaveAttachmentAs {
-            path: reader.path.clone(),
-            name: reader.title.clone(),
-        });
-    }
-    if theme::icon_button(
-        &mut bar,
-        Icon::Copy,
-        18.0,
-        palette.secondary,
-        palette.text,
-        &gettext("Copy Markdown"),
-    )
-    .clicked()
-    {
-        actions.push(Action::CopyText(reader.source.clone()));
-    }
-    bar.add_space(theme::SPACE_S);
-    let options = [(true, gettext("Source")), (false, gettext("Reader"))];
-    // The switch reads left to right whatever the bar's direction.
-    bar.allocate_ui_with_layout(
-        vec2(2.0 * 70.0 + 6.0, 36.0),
-        Layout::left_to_right(Align::Center),
-        |ui| {
-            let reversed = [options[1].clone(), options[0].clone()];
-            if let Some(source) = super::settings::segmented(
-                ui,
-                palette,
-                "md-mode",
-                &reversed,
-                Some(reader.show_source),
-                70.0,
-            ) {
-                reader.show_source = source;
-            }
-        },
-    );
-    bar.with_layout(Layout::left_to_right(Align::Center), |ui| {
-        let text = ui.available_width();
-        ui.allocate_ui_with_layout(vec2(text, 34.0), Layout::top_down(Align::Min), |ui| {
-            ui.set_max_width(text);
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(&reader.title)
-                        .font(theme::semibold(theme::TEXT_BODY))
-                        .color(palette.text),
-                )
-                .truncate()
-                .selectable(false),
-            );
-            let lines = reader.line_count();
-            let detail = if lines == 1 {
-                gettext("Markdown · 1 line").into_owned()
+    let gettext = |text| crate::i18n::gettext(locale, text).into_owned();
+    let text = vec![
+        Tool {
+            icon: Icon::FileText,
+            hint: gettext(if reader.show_source {
+                "Show the document (Ctrl+U)"
             } else {
-                gettext("Markdown · {count} lines").replace("{count}", &lines.to_string())
-            };
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(detail)
-                        .font(theme::regular(theme::TEXT_CAPTION))
-                        .color(palette.secondary),
-                )
-                .truncate()
-                .selectable(false),
-            );
-        });
-    });
+                "Show the source (Ctrl+U)"
+            }),
+            busy: false,
+            active: reader.show_source,
+            actions: vec![Action::ToggleMarkdownSource],
+        },
+        Tool::new(
+            Icon::Copy,
+            gettext("Copy Markdown"),
+            vec![Action::CopyText(reader.source.clone())],
+        ),
+    ];
+    let mut open = Vec::new();
+    if !windowed {
+        open.push(Action::CloseMarkdown);
+    }
+    open.push(Action::OpenFile(reader.path.clone()));
+    let mut file = vec![
+        Tool::new(
+            Icon::Download,
+            gettext("Save as…"),
+            vec![Action::SaveAttachmentAs {
+                path: reader.path.clone(),
+                name: reader.title.clone(),
+            }],
+        ),
+        Tool::new(Icon::ExternalLink, gettext("Open in default app"), open),
+    ];
+    if !windowed {
+        file.push(Tool::new(
+            Icon::PictureInPicture,
+            gettext("Pop out into its own window"),
+            vec![Action::PopOutDocument],
+        ));
+    }
+    let lines = reader.line_count();
+    let byline = if lines == 1 {
+        gettext("Markdown · 1 line")
+    } else {
+        gettext("Markdown · {count} lines").replace("{count}", &lines.to_string())
+    };
+    let bar = Bar {
+        inset: viewer_bar::EDGE,
+        back: super::pdf::back(windowed, locale, Action::CloseMarkdown),
+        zoom: Some(zoom_control(reader.zoom, locale)),
+        groups: vec![text, file],
+        title: reader.title.clone(),
+        byline: Some(byline),
+        field: palette.overlay,
+    };
+    let mut row = ui.new_child(UiBuilder::new().max_rect(rect));
+    viewer_bar::show(&mut row, palette, locale, bar, actions);
+}
+
+/// The text's zoom capsule, as the media viewer's: its level reads the
+/// size the text is drawn at, and sets it back to the usual one.
+fn zoom_control(zoom: f32, locale: crate::i18n::Locale) -> Zoom {
+    let gettext = |text| crate::i18n::gettext(locale, text).into_owned();
+    let usual = (zoom - 1.0).abs() < 0.005;
+    Zoom {
+        label: format!("{:.0}%", zoom * 100.0),
+        hint: gettext(if usual {
+            "Actual size"
+        } else {
+            "Actual size (0)"
+        }),
+        toggle: (!usual).then_some(Action::ZoomMarkdown(0.0)),
+        zoom_out: Action::ZoomMarkdown(1.0 / crate::markdown::ZOOM_STEP),
+        zoom_in: Action::ZoomMarkdown(crate::markdown::ZOOM_STEP),
+    }
 }
 
 /// The keys that move through the document while nothing typed takes them.
@@ -372,6 +334,8 @@ struct Draw<'a> {
     copied: Option<String>,
     /// Text size, smaller in footnotes.
     size: f32,
+    /// How large everything is drawn, 1 being its usual size.
+    zoom: f32,
     depth: usize,
 }
 
@@ -387,13 +351,15 @@ fn reader_view(
     actions: &mut Vec<Action>,
 ) {
     let pad = (area.width() * 0.06).clamp(20.0, 56.0);
-    let column = (area.width() - 2.0 * pad).clamp(120.0, COLUMN);
+    // Zoomed text widens the measure with it, as far as the window allows.
+    let column = (area.width() - 2.0 * pad).clamp(120.0, COLUMN * reader.zoom);
+    let header = header_height(area);
     // A new width lays every block out again.
     if (reader.laid_width - column).abs() > 0.5 {
         reader.tops.clear();
         reader.laid_width = column;
     }
-    let screen = area.height() - HEADER;
+    let screen = area.height() - header;
     let height = reader.tops.last().copied().unwrap_or(0.0);
     let max_offset = (height - area.height()).max(0.0);
     // An anchor clicked, once the blocks are measured: eased to.
@@ -401,8 +367,16 @@ fn reader_view(
         && let Some(&top) = reader.tops.get(index)
     {
         reader.jump = None;
-        let to = (top - HEADER - 12.0).clamp(0.0, max_offset);
+        let to = (top - header - 12.0).clamp(0.0, max_offset);
         reader.glide = Some((reader.offset, to, now));
+    }
+    // Back where the view was before a zoom, once the blocks are measured
+    // at the new size.
+    if reader.tops.len() == reader.document.blocks.len() + 1
+        && let Some(fraction) = reader.refit.take()
+    {
+        let to = (fraction * height).clamp(0.0, max_offset);
+        reader.glide = Some((to, to, 0.0));
     }
     let base = reader.glide.map_or(reader.offset, |(_, to, _)| to);
     if let Some(to) = key_scroll(ui, base, screen, height) {
@@ -412,7 +386,7 @@ fn reader_view(
         .id_salt(id.with("reader"))
         .auto_shrink(false)
         .scroll_bar_rect(Rect::from_min_max(
-            pos2(area.left(), area.top() + HEADER),
+            pos2(area.left(), area.top() + header),
             area.max,
         ));
     if let Some(offset) = glide(ui, reader, now) {
@@ -425,6 +399,7 @@ fn reader_view(
         clicked: None,
         copied: None,
         size: BODY,
+        zoom: reader.zoom,
         depth: 0,
     };
     let known = reader.tops.len() == blocks.len() + 1;
@@ -435,7 +410,7 @@ fn reader_view(
         ui.set_width(area.width());
         let origin = ui.max_rect().top();
         let left = ui.max_rect().left() + (area.width() - column) / 2.0;
-        ui.add_space(HEADER + 28.0);
+        ui.add_space(header + 28.0);
         let mut measured = Vec::with_capacity(blocks.len() + 1);
         for (index, block) in blocks.iter().enumerate() {
             let top = ui.cursor().top() - origin;
@@ -460,7 +435,7 @@ fn reader_view(
                     block_view(ui, &mut draw, block, index == 0);
                 },
             );
-            ui.add_space(GAP);
+            ui.add_space(GAP * reader.zoom);
         }
         if blocks.is_empty() {
             ui.add_space(theme::SPACE_SECTION);
@@ -554,7 +529,7 @@ fn block_view(ui: &mut egui::Ui, draw: &mut Draw, block: &Block, first: bool) {
         Block::List { start, items } => {
             let depth = draw.depth;
             draw.depth += 1;
-            let row = draw.size * 1.55;
+            let row = draw.size * draw.zoom * 1.55;
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
                     ui.add_space(4.0);
@@ -590,7 +565,7 @@ fn block_view(ui: &mut egui::Ui, draw: &mut Draw, block: &Block, first: bool) {
                             pos2(left + gutter - 7.0, middle),
                             egui::Align2::RIGHT_CENTER,
                             format!("{number}."),
-                            theme::regular(draw.size),
+                            theme::regular(draw.size * draw.zoom),
                             palette.secondary,
                         );
                     }
@@ -629,10 +604,10 @@ fn block_view(ui: &mut egui::Ui, draw: &mut Draw, block: &Block, first: bool) {
             let top = ui.cursor().top();
             let left = ui.max_rect().left();
             ui.painter().text(
-                pos2(left + 20.0, top + 8.5),
+                pos2(left + 20.0, top + 8.5 * draw.zoom),
                 egui::Align2::RIGHT_CENTER,
                 format!("{number}."),
-                theme::regular(13.0),
+                theme::regular(13.0 * draw.zoom),
                 palette.secondary,
             );
             let rect = Rect::from_min_max(
@@ -668,6 +643,7 @@ fn font(weight: Weight, size: f32) -> FontId {
 fn format(draw: &Draw, style: &Style, size: f32, color: Color32, weight: Weight) -> TextFormat {
     let palette = draw.palette;
     let mono = style.code || style.keyboard || style.math;
+    let size = size * draw.zoom;
     let size = if style.note { size * 0.72 } else { size };
     let font_id = if mono {
         FontId::monospace(size * 0.88)
@@ -819,10 +795,11 @@ fn code_job(
     code: &str,
     spans: &[(std::ops::Range<usize>, Token)],
     palette: &Palette,
+    size: f32,
     line_height: Option<f32>,
 ) -> LayoutJob {
     let plain = TextFormat {
-        font_id: FontId::monospace(CODE),
+        font_id: FontId::monospace(size),
         color: palette.text,
         line_height,
         ..TextFormat::default()
@@ -851,9 +828,13 @@ fn code_job(
 fn code_block(ui: &mut egui::Ui, draw: &mut Draw, lang: &str, text: &str) {
     let palette = draw.palette;
     let spans = crate::markdown::highlight::highlight(lang, text);
-    let galley = ui
-        .painter()
-        .layout_job(code_job(text, &spans, palette, Some(SOURCE_ROW)));
+    let galley = ui.painter().layout_job(code_job(
+        text,
+        &spans,
+        palette,
+        CODE * draw.zoom,
+        Some(SOURCE_ROW * draw.zoom),
+    ));
     let fill = palette.tint(if palette.dark { 0.06 } else { 0.045 });
     egui::Frame::new()
         .fill(fill)
@@ -951,7 +932,12 @@ fn quote(ui: &mut egui::Ui, draw: &mut Draw, alert: Option<Alert>, blocks: &[Blo
                 ui.horizontal(|ui| {
                     theme::icon(ui, icon, 16.0, color);
                     ui.add_space(6.0);
-                    theme::text(ui, alert.label(), theme::semibold(draw.size), color);
+                    theme::text(
+                        ui,
+                        alert.label(),
+                        theme::semibold(draw.size * draw.zoom),
+                        color,
+                    );
                 });
                 ui.add_space(6.0);
             }
@@ -1333,10 +1319,13 @@ fn source_view(
     id: egui::Id,
 ) {
     let rows = reader.lines.len();
+    let header = header_height(area);
+    let code = CODE * reader.zoom;
+    let row = SOURCE_ROW * reader.zoom;
     let digits = rows.max(1).to_string().len() as f32;
     let char_width = ui
         .painter()
-        .layout_no_wrap("0".into(), FontId::monospace(CODE), palette.text)
+        .layout_no_wrap("0".into(), FontId::monospace(code), palette.text)
         .size()
         .x;
     let gutter = 20.0 + digits * char_width;
@@ -1346,17 +1335,17 @@ fn source_view(
         .map(|(range, _)| reader.source[range.clone()].chars().count())
         .max()
         .unwrap_or(0) as f32;
-    let top_pad = HEADER + 14.0;
+    let top_pad = header + 14.0;
     let content = vec2(
         (gutter + 18.0 + widest * char_width + 32.0).max(area.width()),
-        top_pad + rows as f32 * SOURCE_ROW + 32.0,
+        top_pad + rows as f32 * row + 32.0,
     );
     let mut stage = ui.new_child(UiBuilder::new().max_rect(area));
     egui::ScrollArea::both()
         .id_salt(id.with("source"))
         .auto_shrink(false)
         .scroll_bar_rect(Rect::from_min_max(
-            pos2(area.left(), area.top() + HEADER),
+            pos2(area.left(), area.top() + header),
             area.max,
         ))
         .show_viewport(&mut stage, |ui, viewport| {
@@ -1371,20 +1360,16 @@ fn source_view(
                 0.0,
                 palette.tint(0.03),
             );
-            let first = ((viewport.top() - top_pad) / SOURCE_ROW).floor().max(0.0) as usize;
-            let last =
-                (((viewport.bottom() - top_pad) / SOURCE_ROW).ceil().max(0.0) as usize).min(rows);
+            let first = ((viewport.top() - top_pad) / row).floor().max(0.0) as usize;
+            let last = (((viewport.bottom() - top_pad) / row).ceil().max(0.0) as usize).min(rows);
             for index in first..last {
                 let (range, spans) = &reader.lines[index];
-                let y = origin.y + top_pad + index as f32 * SOURCE_ROW;
+                let y = origin.y + top_pad + index as f32 * row;
                 ui.painter().text(
-                    pos2(
-                        origin.x + viewport.left() + gutter - 6.0,
-                        y + SOURCE_ROW / 2.0,
-                    ),
+                    pos2(origin.x + viewport.left() + gutter - 6.0, y + row / 2.0),
                     egui::Align2::RIGHT_CENTER,
                     (index + 1).to_string(),
-                    FontId::monospace(CODE - 1.0),
+                    FontId::monospace(code - reader.zoom),
                     palette.dim,
                 );
                 let line = &reader.source[range.clone()];
@@ -1393,12 +1378,9 @@ fn source_view(
                 }
                 let galley = ui
                     .painter()
-                    .layout_job(code_job(line, spans, palette, None));
+                    .layout_job(code_job(line, spans, palette, code, None));
                 ui.painter().galley(
-                    pos2(
-                        origin.x + gutter + 18.0,
-                        y + (SOURCE_ROW - galley.size().y) / 2.0,
-                    ),
+                    pos2(origin.x + gutter + 18.0, y + (row - galley.size().y) / 2.0),
                     galley,
                     palette.text,
                 );
@@ -1424,6 +1406,6 @@ mod tests {
         let palette = Palette::dark();
         let code = "fn main() {}";
         let spans = crate::markdown::highlight::highlight("rust", code);
-        assert_eq!(code_job(code, &spans, &palette, None).text, code);
+        assert_eq!(code_job(code, &spans, &palette, CODE, None).text, code);
     }
 }

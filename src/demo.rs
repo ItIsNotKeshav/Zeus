@@ -7928,7 +7928,12 @@ mod tests {
         assert_eq!(sizes.len(), 3);
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1180.0, 780.0));
         let card = crate::ui::pdf::card_rect(window);
-        let layout = crate::pdf::Layout::new(&sizes, card.width(), 1.0, crate::ui::pdf::HEADER);
+        let layout = crate::pdf::Layout::new(
+            &sizes,
+            card.width(),
+            1.0,
+            crate::ui::pdf::header_height(card),
+        );
         let page = layout.page_rect(&sizes, 0).translate(card.min.to_vec2());
         (app, ctx, page)
     }

@@ -488,9 +488,11 @@ flies back into it when closed (a click beside the card closes it too). Only the
 sharpness until they scroll into view) are drawn, on a thread of their own,
 so a long document opens and scrolls at once, and its memory follows the
 window's size rather than the document's length. Zoomed in far, the part on
-screen is drawn again at full sharpness. Zoom with
-the header's buttons, Ctrl+wheel, a pinch, or Ctrl with +, - and 0 (to fit
-the window again). Ctrl+F, or the header's search button, finds text in the
+screen is drawn again at full sharpness. The header works like the photo
+viewer's: the arrow at the top left closes it, the minus and plus buttons
+zoom, and the level between them switches between fitting the window and the
+original size. Ctrl+wheel, a pinch, and +, - and 0 (with or without Ctrl, 0
+fits the window again) zoom too. Ctrl+F, or the header's search button, finds text in the
 document, ignoring case and accents: every match is lit, Enter and Shift+Enter
 (or the arrows beside the field) move between them, and the count says where
 you are. The text of a scan that carries a hidden OCR layer is found too;
@@ -504,7 +506,11 @@ layer has no text to copy. The
 arrow keys, Page Up and Down, Space, Home and End scroll; Escape closes the
 search, then the viewer. The header also saves a copy and opens the file in
 another app. A PDF protected with a password, or one Zeus cannot read, says
-so and offers another app instead. Other documents open in their default app.
+so and offers another app instead. A downloaded Markdown file opens in a
+reader with the same header: its zoom buttons, Ctrl+wheel, a trackpad pinch,
+and +, - and 0 make the text larger or smaller, the document button switches between the rendered page and
+its source (Ctrl+U), and the other buttons copy the Markdown, save a copy and
+open it in another app. Other documents open in their default app.
 
 A motion photo has a play button in its corner. Click it to download the short
 clip to the local cache and play it over the photo, muted and in a loop; click

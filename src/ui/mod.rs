@@ -52,6 +52,7 @@ pub mod split;
 pub(crate) mod swipe;
 pub mod tabbar;
 pub mod update;
+mod viewer_bar;
 pub mod widgets;
 
 use egui::{Align2, CornerRadius, Frame, Margin, Stroke, vec2};
