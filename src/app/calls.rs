@@ -51,7 +51,7 @@ pub struct CallPerson {
 /// The live call floating in a small always-on-top window of its own
 /// (picture in picture), drawn by `ui::call_pip`. It opens by itself when the
 /// main window loses the focus over a video call's screen, and stays while
-/// the reader browses Zeus, until its red control brings the call screen back
+/// the reader browses Zeus, until its green control brings the call screen back
 /// or its yellow one minimizes it to the strip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CallPip {
@@ -883,12 +883,14 @@ impl App {
             Action::ReturnToCall => {}
             // Yellow: the floating window goes; the call goes on in the strip.
             Action::CloseCallPip => self.call_pip = None,
-            // Red: the call screen takes the main window again, which comes
-            // forward from wherever it was.
+            // Green: the call screen takes the main window again (not OS full
+            // screen), which comes forward from wherever it was.
             Action::ExpandCallPip => {
                 self.call_pip = None;
                 if self.call.is_some() {
                     self.apply(Action::ReturnToCall, ctx);
+                    #[cfg(target_os = "macos")]
+                    crate::macos::unhide();
                     ctx.send_viewport_cmd_to(
                         egui::ViewportId::ROOT,
                         egui::ViewportCommand::Minimized(false),

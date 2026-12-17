@@ -118,15 +118,14 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     let peer = app.call_name();
     let status = status(app.locale, &call);
+    let margin = Margin::symmetric(14, 6);
     egui::Panel::bottom("call-strip")
         .show_separator_line(false)
-        .frame(
-            Frame::new()
-                .fill(palette.accent_fill)
-                .inner_margin(Margin::symmetric(14, 6)),
-        )
+        .frame(Frame::new().fill(palette.accent_fill).inner_margin(margin))
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
+            let mut hang_up_rect = None;
+            let mut returned = false;
+            let row = ui.horizontal(|ui| {
                 let icon = if call.video { Icon::Video } else { Icon::Phone };
                 theme::icon(ui, icon, 15.0, palette.on_accent);
                 theme::text(
@@ -176,16 +175,16 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let locale = app.locale;
                     let hang_up = gettext(locale, "Hang up").into_owned();
-                    if theme::icon_button(
+                    let hang_up_response = theme::icon_button(
                         ui,
                         Icon::PhoneOff,
                         16.0,
                         palette.on_accent,
                         palette.on_accent,
                         &hang_up,
-                    )
-                    .clicked()
-                    {
+                    );
+                    hang_up_rect = Some(hang_up_response.rect);
+                    if hang_up_response.clicked() {
                         app.actions.push(Action::HangupCall);
                     }
                     let back = gettext(locale, "Return to the call").into_owned();
@@ -201,10 +200,26 @@ pub fn strip(app: &mut App, ui: &mut egui::Ui) {
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .clicked()
                     {
-                        app.actions.push(Action::ReturnToCall);
+                        returned = true;
                     }
                 });
             });
+            // Let a click anywhere on the live strip left of the hang-up
+            // button return to the call, including its padding.
+            if let Some(hang_up_rect) = hang_up_rect {
+                let bar = row
+                    .response
+                    .rect
+                    .expand2(vec2(f32::from(margin.left), f32::from(margin.top)));
+                let hit = Rect::from_min_max(bar.min, egui::pos2(hang_up_rect.left(), bar.max.y));
+                let hit_clicked = ui
+                    .interact(hit, ui.id().with("return"), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked();
+                if returned || hit_clicked {
+                    app.actions.push(Action::ReturnToCall);
+                }
+            }
         });
 }
 
@@ -282,42 +297,37 @@ fn live(
             notes(ui, locale, call, palette);
         });
     } else {
-        // Over a picture, the name and the length sit on a plate of their own,
-        // as wide as they are.
+        // Over a picture, the name and the length sit directly over the top
+        // centre with a subtle drop shadow so they stay readable without a
+        // pill backdrop.
         let name = ui.painter().layout_no_wrap(
             peer.to_owned(),
-            theme::semibold(theme::TEXT_SECTION),
+            theme::semibold(theme::TEXT_DISPLAY),
             Color32::WHITE,
         );
         let line = ui.painter().layout_no_wrap(
             status(locale, call),
-            theme::medium(theme::TEXT_CONTROL),
+            theme::medium(theme::TEXT_SECTION),
             Color32::WHITE,
         );
-        let inner = vec2(
-            name.size().x.max(line.size().x),
-            name.size().y + line.size().y,
+        let gap = 2.0;
+        let top = area.top() + 8.0;
+        let shadow = Color32::from_black_alpha(140);
+        let name_pos = egui::pos2(area.center().x - name.size().x / 2.0, top);
+        let line_pos = egui::pos2(
+            area.center().x - line.size().x / 2.0,
+            top + name.size().y + gap,
         );
-        let plate = Rect::from_center_size(
-            egui::pos2(area.center().x, area.top() + 4.0 + inner.y / 2.0 + 6.0),
-            inner + vec2(28.0, 12.0),
-        );
+        let bottom = line_pos.y + line.size().y;
         ui.painter()
-            .rect_filled(plate, CornerRadius::same(theme::RADIUS_CARD), VIDEO_SCRIM);
-        let top = plate.top() + 6.0;
-        ui.painter().galley(
-            egui::pos2(plate.center().x - name.size().x / 2.0, top),
-            name.clone(),
-            Color32::WHITE,
-        );
-        ui.painter().galley(
-            egui::pos2(plate.center().x - line.size().x / 2.0, top + name.size().y),
-            line,
-            Color32::WHITE,
-        );
+            .galley_with_override_text_color(name_pos + vec2(0.0, 1.0), name.clone(), shadow);
+        ui.painter().galley(name_pos, name, Color32::WHITE);
+        ui.painter()
+            .galley_with_override_text_color(line_pos + vec2(0.0, 1.0), line.clone(), shadow);
+        ui.painter().galley(line_pos, line, Color32::WHITE);
         let below = Rect::from_min_max(
-            egui::pos2(area.left(), plate.bottom() + 6.0),
-            egui::pos2(area.right(), plate.bottom() + 60.0),
+            egui::pos2(area.left(), bottom + 6.0),
+            egui::pos2(area.right(), bottom + 60.0),
         );
         ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
             ui.vertical_centered(|ui| notes(ui, locale, call, palette));
@@ -392,7 +402,10 @@ fn own_preview(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Pa
             "zapfast-call-local",
             &image,
         );
+        // Mirrored: left and right swap, as a mirror shows a face.
+        let mirror = Rect::from_min_max(egui::pos2(1.0, 0.0), egui::pos2(0.0, 1.0));
         egui::Image::new((texture, size))
+            .uv(mirror)
             .corner_radius(CornerRadius::same(theme::RADIUS_CARD))
             .paint_at(ui, at);
         ui.painter().rect_stroke(
@@ -1174,7 +1187,7 @@ fn group_live(
                     if let Some(kept) = kept {
                         app.call_member_textures.insert(person.id.clone(), kept);
                     }
-                    video_tile(ui, &person.name, texture, image_size(&image), rect);
+                    video_tile(ui, &person.name, texture, image_size(&image), rect, false);
                 }
                 None => person_tile(ui, locale, palette, person, rect),
             },
@@ -1187,7 +1200,7 @@ fn group_live(
                     "zapfast-call-local",
                     &image,
                 );
-                video_tile(ui, &you, texture, image_size(&image), rect);
+                video_tile(ui, &you, texture, image_size(&image), rect, true);
                 if call.muted {
                     muted_badge(ui, palette, rect);
                 }
@@ -1267,9 +1280,18 @@ fn notes_height(call: &CallUpdate) -> f32 {
 /// A member's tile while their camera is on: the picture fills it, cropped
 /// to its shape as WhatsApp's grid does, with their name on a plate in the
 /// corner.
-fn video_tile(ui: &mut egui::Ui, name: &str, texture: egui::TextureId, size: Vec2, rect: Rect) {
+fn video_tile(
+    ui: &mut egui::Ui,
+    name: &str,
+    texture: egui::TextureId,
+    size: Vec2,
+    rect: Rect,
+    mirrored: bool,
+) {
+    let uv = cover_uv(size, rect.size());
+    let uv = if mirrored { mirror_uv(uv) } else { uv };
     egui::Image::new((texture, rect.size()))
-        .uv(cover_uv(size, rect.size()))
+        .uv(uv)
         .corner_radius(CornerRadius::same(theme::RADIUS_CARD))
         .paint_at(ui, rect);
     let label = ui.painter().layout_no_wrap(
@@ -1293,6 +1315,15 @@ fn video_tile(ui: &mut egui::Ui, name: &str, texture: egui::TextureId, size: Vec
         label,
         Color32::WHITE,
     );
+}
+
+/// Flips a texture rectangle horizontally so our own camera preview reads like
+/// a mirror without altering the video sent to the peer.
+pub(crate) fn mirror_uv(uv: Rect) -> Rect {
+    Rect::from_min_max(
+        egui::pos2(uv.max.x, uv.min.y),
+        egui::pos2(uv.min.x, uv.max.y),
+    )
 }
 
 /// The part of a picture of `image` size that covers a tile of `tile` size:
@@ -1518,5 +1549,14 @@ mod tests {
         assert!((tall.width() - 1.0).abs() < 1e-6);
         assert!((tall.center().y - 0.5).abs() < 1e-6);
         assert!(tall.height() < 1.0);
+    }
+
+    #[test]
+    fn mirror_uv_swaps_horizontal_bounds_only() {
+        let uv = Rect::from_min_max(egui::pos2(0.1, 0.2), egui::pos2(0.9, 0.8));
+        assert_eq!(
+            mirror_uv(uv),
+            Rect::from_min_max(egui::pos2(0.9, 0.2), egui::pos2(0.1, 0.8))
+        );
     }
 }

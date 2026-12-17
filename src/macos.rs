@@ -140,6 +140,115 @@ pub fn keep_on_its_desktop(title: &str) {
     }
 }
 
+/// Returns a cached `NSPanel` subclass that refuses key and main status, so
+/// the picture-in-picture window can be clicked and dragged without activating
+/// Zeus or unhiding a main window hidden with Cmd+H.
+fn pip_panel_class() -> Option<&'static objc2::runtime::AnyClass> {
+    use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+    use objc2::sel;
+
+    static CLASS: LazyLock<Option<&'static AnyClass>> = LazyLock::new(|| {
+        if let Some(existing) = AnyClass::get(c"ZeusPipPanel") {
+            return Some(existing);
+        }
+        let superclass = AnyClass::get(c"NSPanel")?;
+        let mut builder = ClassBuilder::new(c"ZeusPipPanel", superclass)?;
+        unsafe extern "C-unwind" fn refuse(_this: &AnyObject, _cmd: Sel) -> Bool {
+            Bool::NO
+        }
+        // SAFETY: both selectors are zero-argument BOOL getters on NSPanel.
+        unsafe {
+            builder.add_method(
+                sel!(canBecomeKeyWindow),
+                refuse as unsafe extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+            );
+            builder.add_method(
+                sel!(canBecomeMainWindow),
+                refuse as unsafe extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+            );
+        }
+        Some(builder.register())
+    });
+    *CLASS
+}
+
+/// See [`crate::backdrop::float_without_activating`]. The window is found by
+/// its title among this app's own, and each one is configured once.
+pub fn float_without_activating(title: &str) {
+    use std::sync::atomic::{AtomicIsize, Ordering};
+
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSWindowStyleMask;
+
+    /// The window last configured, by its number, so it is configured once.
+    static TOLD: AtomicIsize = AtomicIsize::new(0);
+    // Layout tests use headless contexts on test threads, without an NSApp.
+    let Some(main) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(main);
+    for window in app.windows().iter() {
+        if window.title().to_string() != title {
+            continue;
+        }
+        let number = window.windowNumber();
+        if number > 0 && TOLD.load(Ordering::Relaxed) == number {
+            return;
+        }
+        if let Some(panel_class) = pip_panel_class() {
+            // SAFETY: `window` is a live Objective-C NSWindow on the main thread.
+            let obj: &AnyObject = unsafe { &*std::ptr::from_ref(&*window).cast() };
+            let current = AnyObject::class(obj);
+            // AppKit rejects `NonactivatingPanel` on plain NSWindow, so promote
+            // winit's bare `WinitWindow` (no extra ivars) to `ZeusPipPanel` when
+            // its instance size matches and it is not KVO-wrapped.
+            if current.name() == c"WinitWindow"
+                && current.instance_size() == panel_class.instance_size()
+            {
+                // SAFETY: `WinitWindow` is a zero-ivar NSWindow subclass with the
+                // same instance size as `ZeusPipPanel` (`NSPanel` subclass), not
+                // KVO-wrapped, mutated on the main thread.
+                unsafe { AnyObject::set_class(obj, panel_class) };
+            }
+            if AnyObject::class(obj).name() == c"ZeusPipPanel" {
+                window.setStyleMask(window.styleMask() | NSWindowStyleMask::NonactivatingPanel);
+                // SAFETY: `window` is an `NSPanel` subclass on the main thread.
+                unsafe {
+                    let _: () = msg_send![&*window, setFloatingPanel: true];
+                    let _: () = msg_send![&*window, setBecomesKeyOnlyIfNeeded: true];
+                }
+            }
+        }
+        // Keep the floating tile visible when the user switches apps or hides
+        // Zeus with Cmd+H.
+        window.setHidesOnDeactivate(false);
+        window.setCanHide(false);
+        if !window.isVisible() {
+            // Opening with `with_active(false)` while the app is hidden skips
+            // ordering the window on screen; bring it up without unhiding Zeus.
+            window.orderFrontRegardless();
+        }
+        let number = window.windowNumber();
+        if number > 0 {
+            TOLD.store(number, Ordering::Relaxed);
+        }
+        return;
+    }
+}
+
+/// Unhides the application if it was hidden (for example with Cmd+H), so a
+/// subsequent `ViewportCommand::Focus` can raise the main window.
+pub fn unhide() {
+    let Some(main) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(main);
+    if app.isHidden() {
+        app.unhide(None);
+    }
+}
+
 /// See [`crate::backdrop::round_window`]. The content view's layer gets the
 /// corner radius and clips to it, which clips the Metal layer drawn in it
 /// too, so this works whether or not the window was made transparent. The

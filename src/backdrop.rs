@@ -159,6 +159,17 @@ pub fn keep_on_its_desktop(title: &str) {
     let _ = title;
 }
 
+/// Makes this app's floating window titled `title` stay visible when the app
+/// is hidden (Cmd+H) and accept drags or clicks without activating the app or
+/// unhiding other windows (macOS). Does nothing on other systems, and nothing
+/// until the window exists, so call it on each frame the window is shown.
+pub fn float_without_activating(title: &str) {
+    #[cfg(target_os = "macos")]
+    crate::macos::float_without_activating(title);
+    #[cfg(not(target_os = "macos"))]
+    let _ = title;
+}
+
 /// Rounds the corners of this app's borderless window titled `title` to
 /// `radius` points (macOS), clipping what it draws, opaque window or not.
 /// Does nothing on other systems, and nothing until the window exists, so

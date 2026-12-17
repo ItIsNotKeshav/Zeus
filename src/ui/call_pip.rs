@@ -6,9 +6,10 @@
 //! The window is the card: the peer's picture covering it, or their face and
 //! the call's length on a voice call, a small grid on a group call, and our
 //! own camera in the corner. Controls come up while the pointer is over it
-//! (and for a moment after it leaves): a Mac window's red and yellow buttons
-//! at the top left on every system (red back to the call screen, yellow
-//! minimises the call to the main window's strip) with the name and length
+//! (and for a moment after it leaves): a Mac window's red, yellow and green
+//! buttons at the top left on every system (red asks to hang up, yellow
+//! minimises the call to the main window's strip, green returns to the call
+//! screen in the main window) with the name and length
 //! beside them, mute, the camera and hang up along the bottom. The app opens
 //! it on its own; nothing here does. A drag anywhere else moves the window,
 //! and its edges resize it.
@@ -84,6 +85,10 @@ fn hovered_at_id() -> egui::Id {
     state_id().with("hovered-at")
 }
 
+fn confirm_hangup_id() -> egui::Id {
+    state_id().with("confirm-hangup")
+}
+
 /// Where the window was first put, worked out once each time it opens. It
 /// never changes while the window is up: the window's description keeps it,
 /// and a change there would move the window from where the reader put it.
@@ -109,10 +114,12 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         ctx.data_mut(|data| {
             data.remove::<Spawn>(spawn_id());
             data.remove::<f64>(hovered_at_id());
+            data.remove::<bool>(confirm_hangup_id());
         });
         return;
     };
     if app.app_lock.is_locked() {
+        ctx.data_mut(|data| data.remove::<bool>(confirm_hangup_id()));
         return;
     }
     let spawn = match ctx.data(|data| data.get_temp::<Spawn>(spawn_id())) {
@@ -152,6 +159,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .with_resizable(true)
         .with_taskbar(false)
         .with_has_shadow(true)
+        .with_active(false)
         .with_always_on_top();
     if let Some(at) = spawn.0 {
         builder = builder.with_position(at);
@@ -170,6 +178,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         let card = contents(app, ui, &call, &shown, see_through);
         // macOS clips the window itself, so its corners are round even when
         // the main window, and so this one, is opaque.
+        crate::backdrop::float_without_activating(title.as_ref());
         crate::backdrop::round_window(title.as_ref(), f32::from(RADIUS));
         if see_through {
             // Windows frames even a borderless window with a hairline and
@@ -265,19 +274,29 @@ fn contents(
     };
     ui.painter().rect_filled(card, corners, ground);
 
+    let confirming = if call.phase.is_live() {
+        ctx.data(|data| data.get_temp::<bool>(confirm_hangup_id()).unwrap_or(false))
+    } else {
+        ctx.data_mut(|data| data.remove::<bool>(confirm_hangup_id()));
+        false
+    };
+
     // The card itself is the window's handle: registered first, so every
     // button drawn over it wins its clicks.
     let background = ui.interact(card, state_id().with("card"), Sense::click_and_drag());
-    if background.drag_started() {
+    if !confirming && background.drag_started() {
         // The platform moves the window with the pointer from here.
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
-    if background.dragged() {
+    if !confirming && background.dragged() {
         ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
-    } else if background.hovered() {
+    } else if !confirming && background.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::Grab);
     }
     for (index, (rect, direction, cursor)) in grips(card).into_iter().enumerate() {
+        if confirming {
+            break;
+        }
         let grip = ui.interact(rect, state_id().with(("grip", index)), Sense::drag());
         if grip.hovered() || grip.dragged() {
             ctx.set_cursor_icon(cursor);
@@ -338,7 +357,9 @@ fn contents(
             .circle_filled(at.center(), BADGE / 2.0, palette.danger);
         theme::paint_icon(ui, Icon::MicOff, at, 12.0, Color32::WHITE);
     }
-    if reveal > 0.01 {
+    if confirming {
+        hangup_prompt(app, ui, shown, card, corners);
+    } else if reveal > 0.01 {
         let mut layer = ui.new_child(egui::UiBuilder::new().max_rect(card));
         layer.set_opacity(reveal);
         controls(app, &mut layer, call, shown, card, over_picture, corners);
@@ -440,7 +461,10 @@ fn own_inset(
     let corners = CornerRadius::same(INNER_RADIUS);
     ui.painter()
         .add(palette.float_shadow().as_shape(at, corners));
+    // Mirrored: left and right swap, as a mirror shows a face.
+    let mirror = Rect::from_min_max(pos2(1.0, 0.0), pos2(0.0, 1.0));
     egui::Image::new((texture, size))
+        .uv(mirror)
         .corner_radius(corners)
         .paint_at(ui, at);
     ui.painter().rect_stroke(
@@ -501,7 +525,14 @@ fn group_tiles(app: &mut App, ui: &egui::Ui, call: &CallUpdate, shown: &Shown, c
                     if let Some(kept) = kept {
                         app.call_member_textures.insert(person.id.clone(), kept);
                     }
-                    picture_tile(ui, &person.name, texture, call::image_size(&image), rect);
+                    picture_tile(
+                        ui,
+                        &person.name,
+                        texture,
+                        call::image_size(&image),
+                        rect,
+                        false,
+                    );
                 }
                 None => face_tile(ui, &palette, person, rect),
             },
@@ -512,7 +543,7 @@ fn group_tiles(app: &mut App, ui: &egui::Ui, call: &CallUpdate, shown: &Shown, c
                     "zapfast-call-local",
                     &image,
                 );
-                picture_tile(ui, &you, texture, call::image_size(&image), rect);
+                picture_tile(ui, &you, texture, call::image_size(&image), rect, true);
             }
             Tile::MyPhoto(me) => face_tile(ui, &palette, me, rect),
             Tile::More(rest) => {
@@ -532,9 +563,18 @@ fn group_tiles(app: &mut App, ui: &egui::Ui, call: &CallUpdate, shown: &Shown, c
 
 /// A tile while its camera is on: the picture covers it, with the name on a
 /// small plate in the corner.
-fn picture_tile(ui: &egui::Ui, name: &str, texture: egui::TextureId, size: Vec2, rect: Rect) {
+fn picture_tile(
+    ui: &mut egui::Ui,
+    name: &str,
+    texture: egui::TextureId,
+    size: Vec2,
+    rect: Rect,
+    mirrored: bool,
+) {
+    let uv = call::cover_uv(size, rect.size());
+    let uv = if mirrored { call::mirror_uv(uv) } else { uv };
     egui::Image::new((texture, rect.size()))
-        .uv(call::cover_uv(size, rect.size()))
+        .uv(uv)
         .corner_radius(CornerRadius::same(INNER_RADIUS))
         .paint_at(ui, rect);
     name_plate(ui, name, rect);
@@ -684,11 +724,10 @@ fn controls(
     let locale = shown.locale;
     let palette = shown.palette;
     if over_picture {
-        scrim(ui, card, BAR + 16.0, true, corners);
         scrim(ui, card, BUTTON + 2.0 * EDGE + 20.0, false, corners);
     }
     // Top left: the window's own buttons, as a Mac window's.
-    window_buttons(app, ui, locale, card);
+    window_buttons(app, ui, call.phase.is_live(), locale, card);
     // Beside them, over a picture: the name and the call's length, words
     // only. A voice call already shows them in the middle.
     if over_picture {
@@ -702,8 +741,8 @@ fn controls(
         let status = widgets::line(
             ui,
             &call::status(locale, call),
-            theme::medium(theme::TEXT_CAPTION),
-            Color32::from_white_alpha(200),
+            theme::medium(theme::TEXT_CONTROL),
+            Color32::from_white_alpha(220),
             room,
             1,
         );
@@ -712,17 +751,27 @@ fn controls(
             let name = widgets::line(
                 ui,
                 &shown.peer,
-                theme::semibold(theme::TEXT_CONTROL),
+                theme::semibold(theme::TEXT_SECTION),
                 Color32::WHITE,
                 name_room,
                 1,
             );
             let middle = lights(card)[0].center().y;
-            name.paint(ui, pos2(left, middle - name.size().y / 2.0), Color32::WHITE);
-            status.paint(
-                ui,
-                pos2(left + name.size().x + 6.0, middle - status.size().y / 2.0),
-                Color32::from_white_alpha(200),
+            let shadow = Color32::from_black_alpha(140);
+            let name_pos = pos2(left, middle - name.size().y / 2.0);
+            let status_pos = pos2(left + name.size().x + 6.0, middle - status.size().y / 2.0);
+            ui.painter().galley_with_override_text_color(
+                name_pos + vec2(0.0, 1.0),
+                name.galley.clone(),
+                shadow,
+            );
+            name.paint(ui, name_pos, Color32::WHITE);
+            ui.painter().galley_with_override_text_color(
+                status_pos + vec2(0.0, 1.0),
+                status.galley.clone(),
+                shadow,
+            );
+            status.paint(ui, status_pos, Color32::from_white_alpha(220));
             );
         }
     }
@@ -807,20 +856,28 @@ const LIGHT: f32 = 12.0;
 const LIGHT_GAP: f32 = 8.0;
 /// Between the card's top left corner and the first dot's edge.
 const LIGHT_INSET: f32 = 12.0;
-/// The red dot: back to the call screen in the main window.
+/// The red dot: asks to hang up the call inside the PiP window.
 const LIGHT_RED: Color32 = Color32::from_rgb(0xFF, 0x5F, 0x57);
 /// The yellow dot: minimise, leaving the call in the main window's strip.
 const LIGHT_YELLOW: Color32 = Color32::from_rgb(0xFE, 0xBC, 0x2E);
+/// The green dot: return to the call screen inside the main window (not OS
+/// full screen).
+const LIGHT_GREEN: Color32 = Color32::from_rgb(0x28, 0xC8, 0x40);
 
-/// The red and the yellow dot, left to right, in the card's top left corner.
-fn lights(card: Rect) -> [Rect; 2] {
+/// The red, yellow and green dots, left to right, in the card's top left corner.
+fn lights(card: Rect) -> [Rect; 3] {
+    let step = LIGHT + LIGHT_GAP;
     let first = Rect::from_min_size(card.min + Vec2::splat(LIGHT_INSET), Vec2::splat(LIGHT));
-    [first, first.translate(vec2(LIGHT + LIGHT_GAP, 0.0))]
+    [
+        first,
+        first.translate(vec2(step, 0.0)),
+        first.translate(vec2(2.0 * step, 0.0)),
+    ]
 }
 
 /// Where words along the top may start: right of the window buttons.
 fn title_left(card: Rect) -> f32 {
-    lights(card)[1].right() + LIGHT_INSET
+    lights(card)[2].right() + LIGHT_INSET
 }
 
 /// The muted sign, in the card's top right corner.
@@ -831,27 +888,41 @@ fn badge_rect(card: Rect) -> Rect {
     )
 }
 
-/// The window's buttons, drawn the same on every system: red goes back to
-/// the call screen, yellow minimises the call to the main window's strip.
-/// Their signs show while the pointer is over either, as a Mac's do.
-fn window_buttons(app: &mut App, ui: &egui::Ui, locale: Locale, card: Rect) {
-    let [red, yellow] = lights(card);
-    let group = red.union(yellow).expand(4.0);
+/// The window's buttons, drawn the same on every system: red asks to hang up,
+/// yellow minimises the call to the main window's strip, and green brings back
+/// the call screen in the main window. Their signs show while the pointer is
+/// over any of them, as a Mac's do.
+fn window_buttons(app: &mut App, ui: &egui::Ui, live: bool, locale: Locale, card: Rect) {
+    #[derive(Clone, Copy, Hash)]
+    enum Light {
+        Red,
+        Yellow,
+        Green,
+    }
+
+    let [red, yellow, green] = lights(card);
+    let group = red.union(green).expand(4.0);
     let signs = ui.rect_contains_pointer(group);
     let ink = Color32::from_black_alpha(150);
     let buttons = [
+        (red, LIGHT_RED, gettext(locale, "Hang up"), Light::Red),
         (
-            red,
-            LIGHT_RED,
-            gettext(locale, "Back to the call screen"),
-            true,
+            yellow,
+            LIGHT_YELLOW,
+            gettext(locale, "Minimize"),
+            Light::Yellow,
         ),
-        (yellow, LIGHT_YELLOW, gettext(locale, "Minimize"), false),
+        (
+            green,
+            LIGHT_GREEN,
+            gettext(locale, "Back to the call screen"),
+            Light::Green,
+        ),
     ];
-    for (rect, fill, tip, back) in buttons {
+    for (rect, fill, tip, kind) in buttons {
         let response = ui.interact(
             rect.expand(3.0),
-            state_id().with(("light", back)),
+            state_id().with(("light", kind)),
             Sense::click(),
         );
         response.widget_info(|| {
@@ -873,26 +944,143 @@ fn window_buttons(app: &mut App, ui: &egui::Ui, locale: Locale, card: Rect) {
         if signs {
             let c = rect.center();
             let stroke = Stroke::new(1.2, ink);
-            if back {
-                let r = LIGHT * 0.2;
-                painter.line_segment([c + vec2(-r, -r), c + vec2(r, r)], stroke);
-                painter.line_segment([c + vec2(-r, r), c + vec2(r, -r)], stroke);
-            } else {
-                let r = LIGHT * 0.25;
-                painter.line_segment([c + vec2(-r, 0.0), c + vec2(r, 0.0)], stroke);
+            match kind {
+                Light::Red => {
+                    let r = LIGHT * 0.2;
+                    painter.line_segment([c + vec2(-r, -r), c + vec2(r, r)], stroke);
+                    painter.line_segment([c + vec2(-r, r), c + vec2(r, -r)], stroke);
+                }
+                Light::Yellow => {
+                    let r = LIGHT * 0.25;
+                    painter.line_segment([c + vec2(-r, 0.0), c + vec2(r, 0.0)], stroke);
+                }
+                Light::Green => {
+                    let r = LIGHT * 0.25;
+                    painter.line_segment([c + vec2(-r, 0.0), c + vec2(r, 0.0)], stroke);
+                    painter.line_segment([c + vec2(0.0, -r), c + vec2(0.0, r)], stroke);
+                }
             }
         }
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
         }
         if response.on_hover_text(tip.as_ref()).clicked() {
-            app.actions.push(if back {
-                Action::ExpandCallPip
-            } else {
-                Action::CloseCallPip
-            });
+            match kind {
+                Light::Red if live => {
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(confirm_hangup_id(), true));
+                }
+                Light::Red => {}
+                Light::Yellow => app.actions.push(Action::CloseCallPip),
+                Light::Green => app.actions.push(Action::ExpandCallPip),
+            }
         }
     }
+}
+
+/// In-PiP confirmation overlay shown after pressing the red traffic light so a
+/// misclick never hangs up the call or opens the main window.
+fn hangup_prompt(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    shown: &Shown,
+    card: Rect,
+    corners: CornerRadius,
+) {
+    let ctx = ui.ctx().clone();
+    if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        ctx.data_mut(|data| data.remove::<bool>(confirm_hangup_id()));
+        return;
+    }
+    ui.painter()
+        .rect_filled(card, corners, Color32::from_black_alpha(195));
+    let _ = ui.interact(card, state_id().with("confirm-backdrop"), Sense::click());
+    let inner = card.shrink(EDGE * 2.0);
+    let locale = shown.locale;
+    let prompt = gettext(locale, "Hang up this call?").into_owned();
+    let cancel_label = gettext(locale, "Cancel").into_owned();
+    let hang_up_label = gettext(locale, "Hang up").into_owned();
+    let label = ui.painter().layout(
+        prompt,
+        theme::semibold(theme::TEXT_CONTROL),
+        Color32::WHITE,
+        inner.width().max(40.0),
+    );
+    let gap = 12.0;
+    let button_height = 28.0;
+    let total = label.size().y + gap + button_height;
+    let top = inner.center().y - total / 2.0;
+    let label_size = label.size();
+    ui.painter().galley(
+        pos2(inner.center().x - label_size.x / 2.0, top),
+        label,
+        Color32::WHITE,
+    );
+    let spacing = 8.0;
+    let pad_x = 28.0;
+    let cancel_w = ui
+        .painter()
+        .layout_no_wrap(
+            cancel_label.clone(),
+            theme::semibold(theme::TEXT_CAPTION),
+            Color32::WHITE,
+        )
+        .size()
+        .x
+        + pad_x;
+    let hang_up_w = ui
+        .painter()
+        .layout_no_wrap(
+            hang_up_label.clone(),
+            theme::semibold(theme::TEXT_CAPTION),
+            Color32::WHITE,
+        )
+        .size()
+        .x
+        + pad_x;
+    let cancel_btn = egui::Button::new(
+        egui::RichText::new(cancel_label)
+            .font(theme::semibold(theme::TEXT_CAPTION))
+            .color(Color32::WHITE),
+    )
+    .fill(Color32::from_white_alpha(45))
+    .corner_radius(CornerRadius::same(14))
+    .frame(true);
+    let hang_up_btn = egui::Button::new(
+        egui::RichText::new(hang_up_label)
+            .font(theme::semibold(theme::TEXT_CAPTION))
+            .color(Color32::WHITE),
+    )
+    .fill(shown.palette.danger)
+    .corner_radius(CornerRadius::same(14))
+    .frame(true);
+    let row = Rect::from_min_size(
+        pos2(inner.left(), top + label_size.y + gap),
+        vec2(inner.width(), button_height),
+    );
+    let group_w = (cancel_w + spacing + hang_up_w).min(row.width());
+    let group = Rect::from_center_size(row.center(), vec2(group_w, button_height));
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(group)
+            .layout(Layout::left_to_right(Align::Center)),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = spacing;
+            if ui
+                .add_sized(vec2(cancel_w, button_height), cancel_btn)
+                .clicked()
+            {
+                ctx.data_mut(|data| data.remove::<bool>(confirm_hangup_id()));
+            }
+            if ui
+                .add_sized(vec2(hang_up_w, button_height), hang_up_btn)
+                .clicked()
+            {
+                ctx.data_mut(|data| data.remove::<bool>(confirm_hangup_id()));
+                app.actions.push(Action::HangupCall);
+            }
+        },
+    );
 }
 
 /// One round control along the bottom. `on` marks a control turned to its
@@ -960,11 +1148,14 @@ mod tests {
     #[test]
     fn window_buttons_sit_top_left_before_the_title() {
         let card = Rect::from_min_size(Pos2::ZERO, SIZE);
-        let [red, yellow] = lights(card);
-        assert!(card.contains_rect(red) && card.contains_rect(yellow));
-        assert!(red.right() < yellow.left(), "red first, apart");
-        assert!(red.top() < BAR && red.left() < card.center().x);
-        assert!(title_left(card) > yellow.right());
+        let [red, yellow, green] = lights(card);
+        assert!(card.contains_rect(red) && card.contains_rect(yellow) && card.contains_rect(green));
+        assert!(
+            red.right() < yellow.left() && yellow.right() < green.left(),
+            "ordered, apart"
+        );
+        assert!(red.top() < BAR && green.left() < card.center().x);
+        assert!(title_left(card) > green.right());
         // The muted sign keeps to the other corner.
         assert!(badge_rect(card).left() > title_left(card));
         assert!(card.contains_rect(badge_rect(card)));
