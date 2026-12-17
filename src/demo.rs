@@ -21039,8 +21039,11 @@ mod long_chat_tests {
             frame(&mut app, &ctx, Vec::new());
         }
         let over_messages = egui::pos2(700.0, 400.0);
-        // The first frames release the view from the end.
-        frame(&mut app, &ctx, swipe(over_messages, &[3.0; 4]));
+        // The first frames release the view from the end. What gathered while
+        // it was held lands in one of them, a frame later on macOS.
+        for _ in 0..2 {
+            frame(&mut app, &ctx, swipe(over_messages, &[3.0; 4]));
+        }
         let mut before = painted_rows(&frame(&mut app, &ctx, swipe(over_messages, &[3.0; 4])));
         let mut moves = Vec::new();
         for _ in 0..40 {
