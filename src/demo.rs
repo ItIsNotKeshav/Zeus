@@ -8547,6 +8547,47 @@ mod tests {
         (app, ctx)
     }
 
+    /// New chat and New call lay out the rows in view, not the whole contact
+    /// book: with thousands of contacts synced, every frame drew them all.
+    #[test]
+    fn a_large_contact_book_lays_out_only_the_rows_in_view() {
+        for page in ["new-chat", "new-call"] {
+            let mut app = app();
+            for n in 0..3_000 {
+                app.contacts.insert(Contact {
+                    id: format!("1555{n:07}@s.whatsapp.net"),
+                    full_name: Some(format!("Synthetic {n:04}")),
+                    ..Default::default()
+                });
+            }
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            for _ in 0..8 {
+                render(&mut app, &ctx);
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let nodes = output
+                .platform_output
+                .accesskit_update
+                .expect("accessibility tree")
+                .nodes
+                .len();
+            assert!(nodes < 1_500, "{page} laid out {nodes} widgets");
+        }
+    }
+
     fn press_member(app: &mut App, ctx: &egui::Context, id: &str) {
         // Only this frame's rows: one scrolled away keeps an old rect.
         let ids: Vec<_> = SAMPLES

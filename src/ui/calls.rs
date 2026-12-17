@@ -571,11 +571,19 @@ fn new_call_list(app: &mut App, ui: &mut egui::Ui) {
                 } else {
                     section(ui, &palette, &gettext(app.locale, "All contacts"));
                 }
-                for contact in &contacts {
+                // Only the rows in view are laid out, and the rest keep
+                // their room: a contact book holds thousands.
+                let (top, view) = (ui.cursor().top(), ui.clip_rect());
+                let row = |y: f32| ((y - top) / theme::ROW_HEIGHT).max(0.0) as usize;
+                let first = row(view.top()).min(contacts.len());
+                let last = (row(view.bottom()) + 2).clamp(first, contacts.len());
+                ui.add_space(first as f32 * theme::ROW_HEIGHT);
+                for contact in &contacts[first..last] {
                     ui.push_id(&contact.id, |ui| {
                         person(app, ui, &contact.id, &mut actions);
                     });
                 }
+                ui.add_space((contacts.len() - last) as f32 * theme::ROW_HEIGHT);
                 // The last contact scrolls clear of the list's tab bar.
                 ui.add_space(super::tabbar::RESERVE);
             });
