@@ -7946,6 +7946,32 @@ mod tests {
         copied
     }
 
+    /// The PDF's right-click menu is as wide as its words, not as the viewer.
+    #[test]
+    fn the_pdf_menu_is_no_wider_than_its_labels_need() {
+        let (mut app, ctx, page) = open_pdf();
+        ctx.enable_accesskit();
+        let at = page.left_top() + egui::vec2(40.0, 120.0);
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            accessible_nodes(&mut app, &ctx, vec![egui::Event::PointerMoved(at), button]);
+        }
+        accessible_nodes(&mut app, &ctx, Vec::new());
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let (_, _, centre) = nodes
+            .iter()
+            .find(|(label, _, _)| label == "Select all")
+            .expect("the menu is open");
+        // The menu opens at the pointer, so a row's middle is half of it away.
+        let half = centre.x - at.x;
+        assert!((60.0..=120.0).contains(&half), "half the menu is {half}");
+    }
+
     /// Dragging over a line of a PDF selects it, and Copy puts its text on
     /// the clipboard once the text has been read, as the file spells it.
     #[test]

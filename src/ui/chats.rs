@@ -864,17 +864,21 @@ fn title_menu(app: &mut App, ui: &mut egui::Ui, buttons: f32, _macos: bool) {
             .iter()
             .filter(|chat| chat.is_channel())
             .all(|chat| chat.muted(now));
-        response.context_menu(|ui| {
-            let (icon, label) = if all_muted {
-                (Icon::Bell, "Unmute all channels")
-            } else {
-                (Icon::BellOff, "Mute all channels")
-            };
-            if widgets::menu_item(ui, &palette, Some(icon), label) {
-                app.actions.push(Action::MuteAllChannels(!all_muted));
-                ui.close();
-            }
-        });
+        let (icon, label) = if all_muted {
+            (Icon::Bell, "Unmute all channels")
+        } else {
+            (Icon::BellOff, "Mute all channels")
+        };
+        let width = widgets::menu_width(ui, &[label], true).max(180.0);
+        egui::Popup::context_menu(&response)
+            .width(width)
+            .frame(widgets::menu_frame(&palette))
+            .show_frosted(ui.ctx(), |ui| {
+                if widgets::menu_item(ui, &palette, Some(icon), label) {
+                    app.actions.push(Action::MuteAllChannels(!all_muted));
+                    ui.close();
+                }
+            });
     }
     let entries = title_menu_rows(app);
     let labels: Vec<_> = entries

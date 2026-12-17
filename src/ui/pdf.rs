@@ -11,6 +11,7 @@
 
 use egui::{Align, Align2, Color32, CornerRadius, Layout, Rect, UiBuilder, Vec2, pos2, vec2};
 
+use super::widgets::{self, FrostedPopup};
 use crate::app::App;
 use crate::model::Action;
 use crate::pdf::{Failure, Layout as Pages, Load, Selection, Spot, Viewer};
@@ -849,23 +850,23 @@ fn select_text(
         ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
     }
     let selected = viewer.selection().is_some();
-    response.context_menu(|ui| {
-        let gettext = |text| crate::i18n::gettext(locale, text);
-        if super::widgets::menu_item_enabled(
-            ui,
-            palette,
-            Some(Icon::Copy),
-            &gettext("Copy text"),
-            selected,
-        ) {
-            actions.push(Action::CopyPdfText);
-            ui.close();
-        }
-        if super::widgets::menu_item_inset(ui, palette, &gettext("Select all")) {
-            actions.push(Action::SelectAllPdfText);
-            ui.close();
-        }
-    });
+    let gettext = |text| crate::i18n::gettext(locale, text);
+    let (copy, all) = (gettext("Copy text"), gettext("Select all"));
+    // Rows fill the menu, so it must be told how wide its labels are.
+    let width = widgets::menu_width(ui, &[&copy, &all], true).max(180.0);
+    egui::Popup::context_menu(&response)
+        .width(width)
+        .frame(widgets::menu_frame(palette))
+        .show_frosted(ui.ctx(), |ui| {
+            if widgets::menu_item_enabled(ui, palette, Some(Icon::Copy), &copy, selected) {
+                actions.push(Action::CopyPdfText);
+                ui.close();
+            }
+            if widgets::menu_item_inset(ui, palette, &all) {
+                actions.push(Action::SelectAllPdfText);
+                ui.close();
+            }
+        });
 }
 
 /// Lights the selected text on the pages on screen.
@@ -1272,7 +1273,7 @@ fn search_card(
             ))
             .layout(Layout::left_to_right(Align::Center)),
     );
-    let response = super::widgets::search_field(
+    let response = widgets::search_field(
         &mut field,
         palette,
         field_id,
