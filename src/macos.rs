@@ -153,18 +153,18 @@ fn pip_panel_class() -> Option<&'static objc2::runtime::AnyClass> {
         }
         let superclass = AnyClass::get(c"NSPanel")?;
         let mut builder = ClassBuilder::new(c"ZeusPipPanel", superclass)?;
-        unsafe extern "C-unwind" fn refuse(_this: &AnyObject, _cmd: Sel) -> Bool {
+        extern "C-unwind" fn refuse(_this: *const AnyObject, _cmd: Sel) -> Bool {
             Bool::NO
         }
         // SAFETY: both selectors are zero-argument BOOL getters on NSPanel.
         unsafe {
             builder.add_method(
                 sel!(canBecomeKeyWindow),
-                refuse as unsafe extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+                refuse as extern "C-unwind" fn(*const AnyObject, Sel) -> Bool,
             );
             builder.add_method(
                 sel!(canBecomeMainWindow),
-                refuse as unsafe extern "C-unwind" fn(&AnyObject, Sel) -> Bool,
+                refuse as extern "C-unwind" fn(*const AnyObject, Sel) -> Bool,
             );
         }
         Some(builder.register())

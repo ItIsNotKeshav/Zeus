@@ -564,7 +564,7 @@ fn group_tiles(app: &mut App, ui: &egui::Ui, call: &CallUpdate, shown: &Shown, c
 /// A tile while its camera is on: the picture covers it, with the name on a
 /// small plate in the corner.
 fn picture_tile(
-    ui: &mut egui::Ui,
+    ui: &egui::Ui,
     name: &str,
     texture: egui::TextureId,
     size: Vec2,
@@ -892,7 +892,7 @@ fn badge_rect(card: Rect) -> Rect {
 /// the call screen in the main window. Their signs show while the pointer is
 /// over any of them, as a Mac's do.
 fn window_buttons(app: &mut App, ui: &egui::Ui, live: bool, locale: Locale, card: Rect) {
-    #[derive(Clone, Copy, Hash)]
+    #[derive(Clone, Copy, Debug, Hash)]
     enum Light {
         Red,
         Yellow,
