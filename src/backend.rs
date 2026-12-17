@@ -1192,6 +1192,18 @@ pub enum Command {
         sent: u64,
         total: u64,
     },
+    /// Stops an attachment on its way, unless its message has already gone.
+    CancelUpload {
+        chat: ChatId,
+        upload: crate::model::UploadId,
+    },
+    /// Internal: tells the chat of the album its next attachments go in.
+    AnnounceAlbum {
+        chat: ChatId,
+        parent: String,
+        images: u32,
+        videos: u32,
+    },
     /// Internal: an upload that failed, or was refused.
     UploadEnded {
         chat: ChatId,
@@ -1340,6 +1352,11 @@ pub enum Event {
         chat: ChatId,
         upload: crate::model::UploadId,
         message: Option<String>,
+    },
+    /// An attachment was stopped before it went ([`Command::CancelUpload`]).
+    UploadCancelled {
+        chat: ChatId,
+        upload: crate::model::UploadId,
     },
     InteractiveReplyState {
         chat: ChatId,

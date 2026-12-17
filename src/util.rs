@@ -420,6 +420,15 @@ pub fn day_label(locale: Locale, unix_seconds: i64) -> String {
 /// the day and the time on one line, as "Today 9:11 AM", "Monday 21:14",
 /// "23 Sep 9:14 AM", or "23 Sep 2025 9:14 AM" in another year.
 pub fn separator_stamp(locale: Locale, unix_seconds: i64) -> String {
+    let day = separator_day(locale, unix_seconds);
+    if day.is_empty() {
+        return day;
+    }
+    format!("{day} {}", clock(unix_seconds))
+}
+
+/// The day [`separator_stamp`] starts with.
+pub fn separator_day(locale: Locale, unix_seconds: i64) -> String {
     let Some(when) = zoned(unix_seconds) else {
         return String::new();
     };
@@ -429,15 +438,14 @@ pub fn separator_stamp(locale: Locale, unix_seconds: i64) -> String {
         .since(date)
         .map(|span| span.get_days())
         .unwrap_or(i32::MAX);
-    let day = match days {
+    match days {
         0 => crate::i18n::gettext(locale, "Today").into_owned(),
         1 => crate::i18n::gettext(locale, "Yesterday").into_owned(),
         2..=6 => weekday_name(locale, date.weekday()),
         // A later day (a phone's clock set ahead) says its date, not "Today".
         _ if date.year() == today.year() => day_and_month(locale, date),
         _ => short_date(locale, date),
-    };
-    format!("{day} {}", hour_minute(&when))
+    }
 }
 
 /// Local calendar day used to group messages.
@@ -1409,6 +1417,7 @@ mod tests {
         });
         let hours = |hours: i64| now - hours * 3600;
         assert_eq!(separator_stamp(Locale::English, hours(6)), "Today 9:00 AM");
+        assert_eq!(separator_day(Locale::English, hours(6)), "Today");
         assert_eq!(
             separator_stamp(Locale::English, hours(24)),
             "Yesterday 3:00 PM"

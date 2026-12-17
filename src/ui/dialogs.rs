@@ -25,11 +25,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         .fill(palette.menu_glass())
         .stroke(Stroke::new(1.0, palette.outline))
         .corner_radius(CornerRadius::same(theme::RADIUS_DIALOG))
-        .inner_margin(Margin::same(if matches!(dialog, Dialog::Forward { .. }) {
-            12
-        } else {
-            22
-        }))
+        .inner_margin(Margin::same(22))
         .shadow(palette.modal_shadow());
     // Under the backdrop and the dialog, the window behind it frosted.
     let frost = super::widgets::Frost::reserve(
@@ -891,26 +887,28 @@ fn forward_footer(app: &mut App, ui: &mut egui::Ui) {
     let palette = app.palette;
     if app.forward_reviewing {
         ui.horizontal(|ui| {
-            if theme::pill_button(
-                ui,
-                &palette,
-                &crate::i18n::gettext(app.locale, "Back"),
-                false,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::BackToForwardSelection);
-            }
-            if theme::pill_button(
-                ui,
-                &palette,
-                &crate::i18n::gettext(app.locale, "Forward"),
-                true,
-            )
-            .clicked()
-            {
-                app.actions.push(Action::ConfirmForward);
-            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if theme::pill_button(
+                    ui,
+                    &palette,
+                    &crate::i18n::gettext(app.locale, "Forward"),
+                    true,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::ConfirmForward);
+                }
+                if theme::pill_button(
+                    ui,
+                    &palette,
+                    &crate::i18n::gettext(app.locale, "Back"),
+                    false,
+                )
+                .clicked()
+                {
+                    app.actions.push(Action::BackToForwardSelection);
+                }
+            });
         });
         return;
     }
@@ -928,40 +926,30 @@ fn forward_footer(app: &mut App, ui: &mut egui::Ui) {
         )
     };
     ui.horizontal(|ui| {
-        let button_width = ui
-            .painter()
-            .layout_no_wrap(
-                label.to_string(),
-                theme::semibold(theme::TEXT_CONTROL),
-                palette.on_accent,
-            )
-            .size()
-            .x
-            + 36.0;
-        let count_width =
-            (ui.available_width() - button_width - ui.spacing().item_spacing.x).max(1.0);
-        ui.allocate_ui(vec2(count_width, 20.0), |ui| {
-            theme::text(
-                ui,
-                crate::i18n::ngettext(
-                    app.locale,
-                    "{count} recipient selected",
-                    "{count} recipients selected",
-                    count as u32,
-                )
-                .replace("{count}", &count.to_string()),
-                theme::regular(theme::TEXT_BODY),
-                palette.secondary,
-            );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let button = ui
+                .add_enabled_ui(count > 0, |ui| {
+                    theme::pill_button(ui, &palette, &label, true)
+                })
+                .inner;
+            if button.clicked() {
+                app.actions.push(action);
+            }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                theme::text(
+                    ui,
+                    crate::i18n::ngettext(
+                        app.locale,
+                        "{count} recipient selected",
+                        "{count} recipients selected",
+                        count as u32,
+                    )
+                    .replace("{count}", &count.to_string()),
+                    theme::regular(theme::TEXT_BODY),
+                    palette.secondary,
+                );
+            });
         });
-        let button = ui
-            .add_enabled_ui(count > 0, |ui| {
-                theme::pill_button(ui, &palette, &label, true)
-            })
-            .inner;
-        if button.clicked() {
-            app.actions.push(action);
-        }
     });
     // This UI lays out bottom-up: the note sits above the action row.
     let full = app.forward_limit > 1 && app.forward_recipients.len() >= app.forward_limit;

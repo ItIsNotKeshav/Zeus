@@ -184,6 +184,14 @@ fn card_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, egui::Id::new("chat-info-card"))
 }
 
+/// The layers the panel draws on: the card, and the page of a narrow window.
+pub(super) fn layers() -> [egui::LayerId; 2] {
+    [
+        card_layer(),
+        egui::LayerId::new(egui::Order::Foreground, egui::Id::new(OVERLAY)),
+    ]
+}
+
 /// The chat whose whole member list is open.
 fn members_open_id() -> egui::Id {
     egui::Id::new("chat-info-members-open")
@@ -3494,6 +3502,7 @@ fn linked_text(
         secondary: palette.secondary,
         link: palette.link,
         mention: palette.accent,
+        emoji: crate::markup::emoji_sizes(size),
     };
     let laid = crate::markup::layout(ui, text, &[], &style, ui.available_width());
     let (rect, response) = ui.allocate_exact_size(laid.galley.size(), Sense::click_and_drag());

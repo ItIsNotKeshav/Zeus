@@ -2148,9 +2148,9 @@ fn photos_sample(app: &mut App) {
 
 /// Runs of bubbles from both sides, for the Messages style's balloons and
 /// their tails (`bubbles,messages` and `bubbles,messages-light`): single
-/// lines, a wrapped paragraph, a message of emoji alone, a quoted reply on
-/// our own blue balloon, and a lone photo, which leaves the tail to the text
-/// after it. Only each run's last balloon curls a tail. Every row fits
+/// lines, a wrapped paragraph, a message of emoji alone, a reply with what it
+/// answers over our own blue balloon, and a lone photo. A tail hangs under
+/// each run's last balloon only. Every row fits
 /// a 1280 by 800 window, so all four runs show at once.
 fn bubbles_sample(app: &mut App) {
     let id = SAMPLES[0].id;
@@ -2310,6 +2310,130 @@ fn media_replies_sample(app: &mut App) {
     }
     conversation.messages.extend([alone, reply]);
     app.open_chat = Some(id.into());
+}
+
+/// Replaces the first chat with emoji sent alone: one, two and four of them.
+fn lone_emoji_sample(app: &mut App) {
+    let id = SAMPLES[0].id;
+    let now = crate::util::now();
+    let rows = [
+        (false, "We have liftoff"),
+        (false, "🤣"),
+        (true, "🚀"),
+        (true, "🎉❤️"),
+        (false, "👏👏👏👏"),
+    ];
+    app.conversations.entry(id.into()).or_default().messages = rows
+        .into_iter()
+        .enumerate()
+        .map(|(index, (from_me, words))| {
+            let row = format!("lone-emoji-{index}");
+            let at = now - 600 + index as i64 * 100;
+            message(id, &row, from_me, at, Content::text(words))
+        })
+        .collect();
+    app.open_chat = Some(id.into());
+    app.scroll_to_bottom = true;
+}
+
+/// Replaces the first chat with replies that carry something other than
+/// text, each quoting a document: photos and a clip of every shape, or,
+/// `files`, what goes on a card or stands alone.
+fn reply_shapes_sample(app: &mut App, files: bool) {
+    let id = SAMPLES[0].id;
+    let dir = app.dirs.media_cache_dir();
+    let photo = |photo: stock::Photo, caption: Option<&str>| {
+        let mut media = media(
+            "image/jpeg",
+            photo.bytes.len() as u64,
+            Some(photo.width),
+            Some(photo.height),
+        );
+        media.path = Some(stock::save_photo(&dir, photo));
+        Content::Image {
+            caption: caption.map(str::to_owned),
+            media,
+            motion: None,
+        }
+    };
+    let clip = |note: bool, side: (u32, u32)| Content::Video {
+        caption: None,
+        media: media("video/mp4", 820_000, Some(side.0), Some(side.1)),
+        seconds: Some(stock::CLIP_SECONDS),
+        gif: false,
+        note,
+    };
+    let document = |caption: Option<&str>| Content::Document {
+        media: media("application/pdf", 240_000, None, None),
+        file_name: "Mission timeline.pdf".into(),
+        caption: caption.map(str::to_owned),
+        pages: Some(3),
+    };
+    let contents: Vec<(bool, Content)> = if files {
+        let mut sticker = media("image/webp", 21_004, Some(512), Some(512));
+        sticker.path = stock::sticker('🐸').map(|bytes| stock::save(&dir, "demo-frog.webp", bytes));
+        vec![
+            (false, document(None)),
+            (true, document(Some("Updated after the call"))),
+            (
+                true,
+                Content::Audio {
+                    media: media("audio/ogg; codecs=opus", 18_000, None, None),
+                    seconds: Some(9),
+                    voice_note: true,
+                    waveform: demo_waveform(),
+                },
+            ),
+            (true, clip(true, (360, 360))),
+            (
+                true,
+                Content::Sticker {
+                    media: sticker,
+                    animated: false,
+                    audio: None,
+                },
+            ),
+        ]
+    } else {
+        vec![
+            (
+                false,
+                photo(stock::SPACEWALK, Some("This is the page I meant")),
+            ),
+            (true, photo(stock::LAUNCH, None)),
+            (true, clip(false, (720, 1280))),
+            (true, photo(stock::ENGINE, None)),
+        ]
+    };
+    let now = crate::util::now();
+    let rows = contents
+        .into_iter()
+        .enumerate()
+        .map(|(index, (from_me, content))| {
+            let poster = matches!(content, Content::Video { .. });
+            let mut row = message(
+                id,
+                &format!("reply-shape-{index}"),
+                from_me,
+                now - 600 + index as i64 * 100,
+                content,
+            );
+            row.thumbnail = poster.then(|| stock::thumbnail(stock::DUSK));
+            row.quoted = Some(Quoted {
+                labelled: None,
+                chat: None,
+                id: "ada-document".into(),
+                sender: ME.into(),
+                sender_name: None,
+                summary: "Document: Flight plan, second revision (1).pdf".into(),
+                mentions: Vec::new(),
+            });
+            row
+        })
+        .collect();
+    app.conversations.entry(id.into()).or_default().messages = rows;
+    app.open_chat = Some(id.into());
+    app.scroll_to_bottom = true;
 }
 
 fn video_sample(app: &mut App, play: Option<&str>) {
@@ -2672,6 +2796,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "video" => video_sample(app, None),
             // A video alone, and a photo and a video replying to a message.
             "media-replies" => media_replies_sample(app),
+            "lone-emoji" => lone_emoji_sample(app),
+            "edit-message" => app.demo_popup = Some("edit-message"),
+            "reply-photos" => reply_shapes_sample(app, false),
+            "reply-files" => reply_shapes_sample(app, true),
             "video-playing" => video_sample(app, Some("demo-video")),
             "video-expanded" => {
                 video_sample(app, None);
@@ -3812,6 +3940,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             // Attachments on their way at the end of the open chat.
             "uploads" => uploads_sample(app),
+            "imessage" => app.settings.imessage_style = true,
             "mode-light" => app.settings.mode = crate::chat_themes::Mode::Light,
             "mode-dark" => app.settings.mode = crate::chat_themes::Mode::Dark,
             "noblur" => app.settings.set_glass(1.0),
@@ -4383,11 +4512,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "reader-loading" => reader_sample(app, "loading"),
             "reader-fallback" => reader_sample(app, "fallback"),
             // Shows the native image preview over the demo chat.
-            "preview" => {
+            "preview" | "preview-album" => {
                 // Three photos with a text between the second and the third,
-                // the viewer open on the second over the chat's album.
+                // the viewer open on the second over the chat's album; with
+                // `preview-album`, as many more as a strip needs to scroll.
                 let chat = app.open_chat.clone().expect("demo chat");
-                let photos = [stock::ENGINE, stock::LAUNCH, stock::SPACEWALK];
+                let mut photos = vec![stock::ENGINE, stock::LAUNCH, stock::SPACEWALK];
+                if part == "preview-album" {
+                    photos = photos.into_iter().cycle().take(48).collect();
+                }
                 let now = crate::util::now();
                 let mut rows = photos
                     .iter()
@@ -4401,7 +4534,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         );
                         attachment.path =
                             Some(stock::save_photo(&app.dirs.media_cache_dir(), *photo));
-                        message(
+                        let mut row = message(
                             &chat,
                             &format!("preview-{index}"),
                             false,
@@ -4411,7 +4544,9 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                                 caption: None,
                                 media: attachment,
                             },
-                        )
+                        );
+                        row.thumbnail = Some(photo.bytes.to_vec());
+                        row
                     })
                     .collect::<Vec<_>>();
                 rows.insert(
@@ -6230,6 +6365,34 @@ mod tests {
         }
     }
 
+    /// Each answer of a poll has its bar just under its words, and Show votes
+    /// spans the bubble from edge to edge in every bubble style.
+    #[test]
+    fn a_polls_bars_sit_under_their_answers() {
+        for theme in ["", ",light", ",messages"] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(&format!("poll-voted{theme}")));
+            render(&mut app, &ctx);
+            let bubble = crate::ui::conversation::bubble_id(SAMPLES[0].id, "poll-demo");
+            let rect = |id| ctx.data(|data| data.get_temp::<egui::Rect>(id));
+            let row = rect(bubble.with(("poll-option", 0usize))).expect("the first answer");
+            assert!(
+                (40.0..50.0).contains(&row.height()),
+                "{theme}: one line and its bar ({row:?})"
+            );
+            let frame = rect(bubble.with("rect")).expect("the bubble");
+            let votes = rect(bubble.with("poll-results-rect")).expect("Show votes");
+            assert!(
+                (votes.left() - frame.left()).abs() < 1.0
+                    && (votes.right() - frame.right()).abs() < 1.0
+                    && (votes.bottom() - frame.bottom()).abs() < 1.0,
+                "{theme}: {votes:?} in {frame:?}"
+            );
+        }
+    }
+
     #[test]
     fn poll_results_open_only_with_votes_and_ballots_send_choices() {
         for voted in [false, true] {
@@ -6832,6 +6995,7 @@ mod tests {
                     secondary: palette.secondary,
                     link: palette.accent,
                     mention: palette.accent,
+                    emoji: crate::markup::emoji_sizes(14.0),
                 },
                 300.0,
             );
@@ -7388,6 +7552,10 @@ mod tests {
             "disappearing-direct,info",
             "disappearing-off,info",
             "settings",
+            "imessage",
+            "imessage,light",
+            "imessage,nothing-light,group",
+            "imessage,settings,section-0",
             "settings-search=Notifications",
             "settings-search=System",
             "settings-search=Storage",
@@ -7500,6 +7668,14 @@ mod tests {
             "emoji-complete",
             "spelling",
             "reply",
+            "lone-emoji",
+            "lone-emoji,messages",
+            "edit-message",
+            "edit-message,group-info",
+            "reply-photos",
+            "reply-photos,messages-light",
+            "reply-files",
+            "reply-files,messages-light",
             "private-reply",
             "private-reply,light",
             "private-reply-menu",
@@ -7533,6 +7709,7 @@ mod tests {
             "voice,voice-menu",
             "recording",
             "preview",
+            "preview-album,light",
             "pdf",
             "pdf-search",
             "pdf-select",
@@ -10254,6 +10431,43 @@ mod tests {
                 assert!(app.image_preview.is_none());
             }
         }
+    }
+
+    /// The X in an attachment's progress ring asks for that one to be stopped.
+    #[test]
+    fn an_attachment_on_its_way_is_stopped_from_its_ring() {
+        use egui::accesskit::Role;
+        let mut app = app();
+        apply_flags(&mut app, Some("uploads"));
+        app.backend.record_demo_commands();
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        app.scroll_to_bottom = true;
+        for _ in 0..3 {
+            render(&mut app, &ctx);
+        }
+        let mut rings: Vec<_> = accessible_nodes(&mut app, &ctx, Vec::new())
+            .into_iter()
+            .filter(|(label, role, _)| label == "Cancel sending" && *role == Role::Button)
+            .map(|(_, _, pos)| pos)
+            .collect();
+        assert_eq!(rings.len(), app.uploads.len(), "each can be stopped");
+        // Nodes come in no order.
+        rings.sort_by(|one, other| one.y.total_cmp(&other.y));
+        app.backend.take_demo_commands();
+        // The newest, at the foot of the chat.
+        press_at(&mut app, &ctx, *rings.last().unwrap());
+        let last = app.uploads.last().unwrap().id;
+        assert!(
+            app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    crate::backend::Command::CancelUpload { upload, .. } if *upload == last
+                ))
+        );
     }
 
     #[test]
@@ -14077,6 +14291,44 @@ mod tests {
         assert!(!egui::Popup::is_id_open(&ctx, id.with("popup")));
     }
 
+    /// A swipe over an open PDF stays with the PDF: the chat behind it
+    /// neither scrolls nor stretches, as it does with nothing over it.
+    #[test]
+    fn scrolling_a_pdf_leaves_the_chat_behind_it_alone() {
+        for open in [false, true] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(if open { "pdf" } else { "pdf-card" }));
+            render(&mut app, &ctx);
+            let chat = app.open_chat.clone().expect("the demo's chat");
+            let row = crate::ui::conversation::bubble_id(&chat, "demo-pdf").with("rect");
+            let place = || ctx.data(|data| data.get_temp::<egui::Rect>(row)).unwrap();
+            let before = place();
+            let mut pulled = 0.0_f32;
+            for delta in [-40.0, -40.0, -40.0, 40.0, 40.0, 40.0, 40.0, 40.0, 40.0] {
+                frame_with(
+                    &mut app,
+                    &ctx,
+                    vec![
+                        egui::Event::PointerMoved(egui::pos2(760.0, 400.0)),
+                        egui::Event::MouseWheel {
+                            unit: egui::MouseWheelUnit::Point,
+                            delta: egui::vec2(0.0, delta),
+                            modifiers: egui::Modifiers::NONE,
+                            phase: egui::TouchPhase::Move,
+                        },
+                    ],
+                );
+                let band = crate::ui::overscroll::Overscroll::load(&ctx, &chat);
+                pulled = pulled
+                    .max(band.position().abs())
+                    .max((place().top() - before.top()).abs());
+            }
+            assert_eq!(pulled > 1.0, !open, "PDF open: {open}, moved {pulled}");
+        }
+    }
+
     #[test]
     fn opening_settings_does_not_write_account_privacy() {
         let mut app = app();
@@ -17551,7 +17803,8 @@ mod tests {
                     output.textures_delta.clear();
                     if let Some(tree) = output.platform_output.accesskit_update {
                         for (_, node) in tree.nodes {
-                            if node.label() == Some("Cancel reply (Esc)")
+                            let label = crate::i18n::gettext(locale, "Cancel reply (Esc)");
+                            if node.label() == Some(label.as_ref())
                                 && let Some(bounds) = node.bounds()
                             {
                                 let scale = ctx.pixels_per_point() as f64;
@@ -21032,10 +21285,10 @@ mod bubble_detail_tests {
     }
 
     /// The `bubbles` page in both Messages palettes: every message of the
-    /// sample is drawn, and only each run's last balloon curls a tail out of
-    /// its side, as far as Apple's reaches at ZapFast's text size; a lone
-    /// photo leaves the tail to the balloon after it. All of it fits a 1280
-    /// by 800 window.
+    /// sample is drawn, and only each run's last balloon hangs a tail under
+    /// itself, as far as Apple's reaches at Zeus's text size and never past
+    /// its side; a lone photo and a pair of emoji have no balloon at all. All
+    /// of it fits a 1280 by 800 window.
     #[test]
     fn messages_balloons_tail_only_the_last_of_each_run() {
         // These runs belong to one day. Near midnight a real clock puts a
@@ -21047,7 +21300,7 @@ mod bubble_detail_tests {
             twelve_hour: false,
         });
         const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
-        let reach = crate::ui::widgets::balloon::TIP[0] * crate::ui::widgets::MESSAGES_SCALE;
+        let drop = crate::ui::widgets::MESSAGES_TAIL_DROP;
         for page in ["bubbles,messages", "bubbles,messages-light"] {
             let mut app = app();
             let ctx = egui::Context::default();
@@ -21076,45 +21329,37 @@ mod bubble_detail_tests {
             for clipped in &shapes {
                 untextured(&clipped.shape, &mut meshes);
             }
-            let out_past = |id: &str, own: bool| {
+            let below = |id: &str| {
                 let bubble = rect(
                     &ctx,
                     crate::ui::conversation::bubble_id(chat, id).with("rect"),
                 )
                 .unwrap_or_else(|| panic!("{page}: {id} is drawn"));
-                let balloon = meshes
+                meshes
                     .iter()
                     .find(|mesh| {
                         (mesh.top() - bubble.top()).abs() < 1.5
-                            && (mesh.bottom() - bubble.bottom()).abs() < 1.5
-                            && mesh.contains(bubble.center())
+                            && (mesh.left() - bubble.left()).abs() < 1.5
+                            && (mesh.right() - bubble.right()).abs() < 1.5
                     })
-                    .unwrap_or_else(|| panic!("{page}: {id} has a balloon"));
-                if own {
-                    balloon.right() - bubble.right()
-                } else {
-                    bubble.left() - balloon.left()
-                }
+                    .map(|balloon| balloon.bottom() - bubble.bottom())
             };
-            for (id, own, tailed) in [
-                ("bubbles-in-1", false, false),
-                ("bubbles-in-2", false, true),
-                ("bubbles-out-1", true, false),
-                ("bubbles-out-2", true, false),
-                ("bubbles-out-3", true, true),
-                ("bubbles-in-4", false, true),
-                ("bubbles-out-4", true, true),
+            for (id, tailed) in [
+                ("bubbles-in-1", false),
+                ("bubbles-in-2", true),
+                ("bubbles-out-1", false),
+                ("bubbles-out-3", true),
+                ("bubbles-in-4", true),
+                ("bubbles-out-4", true),
             ] {
-                let past = out_past(id, own);
-                if tailed {
-                    assert!(
-                        (past - reach).abs() < 1.0,
-                        "{page}: {id}'s tail reaches {past}, not {reach}"
-                    );
-                } else {
-                    assert!(past < 1.0, "{page}: {id} has a tail ({past})");
-                }
+                let past = below(id).unwrap_or_else(|| panic!("{page}: {id} has a balloon"));
+                let expected = if tailed { drop } else { 0.0 };
+                assert!(
+                    (past - expected).abs() < 1.0,
+                    "{page}: {id} reaches {past} below itself, not {expected}"
+                );
             }
+            assert_eq!(below("bubbles-out-2"), None, "{page}: emoji stand alone");
             // Every row, the lone photo included, shows in the window: the
             // view is not scrolled past the first runs.
             for id in [
@@ -21138,6 +21383,68 @@ mod bubble_detail_tests {
                 );
             }
         }
+    }
+
+    /// The open chat's menu floats over the list in the menu's own colours,
+    /// not in the white its selected row takes in the Messages palettes.
+    #[test]
+    fn a_selected_chats_menu_keeps_the_menus_colours() {
+        fn colours(shape: &egui::Shape, words: &str, out: &mut Vec<egui::Color32>) {
+            match shape {
+                egui::Shape::Text(text) if text.galley.text() == words => {
+                    let own = text.galley.job.sections[0].format.color;
+                    out.push(if own == egui::Color32::PLACEHOLDER {
+                        text.fallback_color
+                    } else {
+                        own
+                    });
+                }
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        colours(shape, words, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for page in ["chat-menu,messages", "chat-menu,messages-light"] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            assert_eq!(app.open_chat.as_ref(), Some(&app.chats[0].id));
+            let mut drawn = Vec::new();
+            for clipped in &frames(&mut app, &ctx, egui::vec2(1180.0, 780.0)) {
+                colours(&clipped.shape, "Archive", &mut drawn);
+            }
+            assert!(!drawn.is_empty(), "{page}: the menu is open");
+            for colour in drawn {
+                assert!(
+                    crate::theme::contrast(colour, app.palette.overlay) >= 4.5,
+                    "{page}: {colour:?}"
+                );
+            }
+        }
+    }
+
+    /// The picture viewer's second line: the time alone in a chat with one
+    /// person, whom the title names, and the sender with it for our own.
+    #[test]
+    fn the_viewer_names_a_sender_its_title_does_not() {
+        let mut app = app();
+        apply_flags(&mut app, Some("preview"));
+        let chat = app.open_chat.clone().expect("demo chat");
+        let at = 1_773_237_600;
+        let when = crate::util::moment_stamp(app.locale, at);
+        let byline = |app: &App| crate::ui::image_preview::byline(app, &chat, "preview-0", at);
+        assert_eq!(byline(&app), when);
+        app.account_mut()
+            .conversations
+            .get_mut(&chat)
+            .and_then(|conversation| conversation.message_mut("preview-0"))
+            .expect("the first photo")
+            .from_me = true;
+        assert_eq!(byline(&app), format!("You · {when}"));
     }
 
     fn photos() -> (App, egui::Context) {
@@ -21290,6 +21597,62 @@ mod bubble_detail_tests {
             footer.top() >= picture.bottom(),
             "with a caption the time stays below the picture ({footer:?}, {picture:?})"
         );
+    }
+
+    /// A photo or clip sent as a reply makes its bubble, quote and all, as
+    /// wide as itself: a portrait once stood beside an empty stretch as wide
+    /// as a file card.
+    #[test]
+    fn a_reply_with_a_picture_is_as_wide_as_the_picture() {
+        for theme in ["", ",light"] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(&format!("reply-photos{theme}")));
+            frames(&mut app, &ctx, egui::vec2(1180.0, 2400.0));
+            for index in 0..4 {
+                let bubble = crate::ui::conversation::bubble_id(
+                    SAMPLES[0].id,
+                    &format!("reply-shape-{index}"),
+                );
+                let frame = rect(&ctx, bubble.with("rect")).expect("the bubble was drawn");
+                let picture = rect(&ctx, bubble.with("picture")).expect("the picture was drawn");
+                let quote = rect(&ctx, bubble.with("quote")).expect("the quote was drawn");
+                assert!(
+                    frame.width() - picture.width() <= 13.0,
+                    "{theme} {index}: only the ring stands beside it ({picture:?} in {frame:?})"
+                );
+                assert!(
+                    frame.contains_rect(quote),
+                    "{theme} {index}: the quote keeps inside ({quote:?} in {frame:?})"
+                );
+            }
+        }
+    }
+
+    /// The quote over a document stays inside the bubble, whose rim is
+    /// thinner than a text's margin: its bar once stood out of the side.
+    #[test]
+    fn a_quote_over_a_document_stays_in_its_bubble() {
+        for theme in ["", ",light"] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(&format!("reply-files{theme}")));
+            frames(&mut app, &ctx, egui::vec2(1180.0, 2400.0));
+            for index in 0..3 {
+                let bubble = crate::ui::conversation::bubble_id(
+                    SAMPLES[0].id,
+                    &format!("reply-shape-{index}"),
+                );
+                let frame = rect(&ctx, bubble.with("rect")).expect("the bubble was drawn");
+                let quote = rect(&ctx, bubble.with("quote")).expect("the quote was drawn");
+                assert!(
+                    quote.left() - frame.left() >= 4.0 && frame.right() - quote.right() >= 4.0,
+                    "{theme} {index}: {quote:?} in {frame:?}"
+                );
+            }
+        }
     }
 
     /// A voice message carries its time and ticks on the duration's line,

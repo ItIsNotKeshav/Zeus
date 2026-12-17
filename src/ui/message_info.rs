@@ -1,6 +1,6 @@
 //! "Message info": who has received, read, or played one of our messages.
 
-use egui::{Align, Frame, Layout, Margin, Sense, vec2};
+use egui::{Align, Frame, Layout, Sense, vec2};
 
 use super::widgets;
 use crate::app::App;
@@ -99,7 +99,8 @@ fn receipts(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str, message: &Me
     group(app, ui, &receipts);
 }
 
-/// The message as its bubble shows it, shortened to a few lines.
+/// The message as its bubble shows it, shortened to a few lines. `palette` is
+/// the panel's; the words take what reads on our bubble.
 fn preview(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -107,11 +108,12 @@ fn preview(
     message: &Message,
     delivery: Delivery,
 ) {
+    let on_bubble = palette.on_bubble(true);
     let text = widgets::line(
         ui,
         &message.content.summary_in(locale),
         theme::regular(theme::TEXT_BODY),
-        palette.text,
+        on_bubble.text,
         (ui.available_width() * 0.85 - 24.0).max(1.0),
         4,
     );
@@ -121,11 +123,17 @@ fn preview(
         vec2(ui.available_width(), 0.0),
         Layout::right_to_left(Align::Min),
         |ui| {
-            // Room for the tail, which reaches out past the bubble's side.
-            ui.add_space(widgets::TAIL_WIDTH);
-            bubble(ui, palette, message, text, width, delivery);
+            if palette.bubbles == theme::BubbleStyle::WhatsApp {
+                // Room for the tail, which reaches out past the bubble's side.
+                ui.add_space(widgets::TAIL_WIDTH);
+            }
+            bubble(ui, &on_bubble, message, text, width, delivery);
         },
     );
+    if palette.bubbles == theme::BubbleStyle::Messages {
+        // That of a balloon hangs under it.
+        ui.add_space(widgets::MESSAGES_TAIL_DROP);
+    }
 }
 
 fn bubble(
@@ -136,10 +144,10 @@ fn bubble(
     width: f32,
     delivery: Delivery,
 ) {
-    // Drawn as the chat draws our own messages: raised edge, tail.
+    // Drawn as the chat draws our own messages, alone in its run.
     let backdrop = ui.painter().add(egui::Shape::Noop);
     let shown = Frame::new()
-        .inner_margin(Margin::symmetric(12, 8))
+        .inner_margin(super::conversation::text_bubble_margin(palette))
         .show(ui, |ui| {
             let clock = ui.painter().layout_no_wrap(
                 crate::util::clock(message.timestamp),
@@ -163,17 +171,20 @@ fn bubble(
                 palette.secondary,
             );
         });
-    ui.painter().set(
-        backdrop,
+    let rect = shown.response.rect;
+    let shape = if palette.bubbles == theme::BubbleStyle::Nothing {
+        widgets::grouped_bubble_shape(rect, palette.bubble_out, true, true, true)
+    } else {
         widgets::bubble_shape(
             palette,
-            shown.response.rect,
+            rect,
             palette.bubble_out,
             Some(widgets::Side::Right),
             ui.ctx().pixels_per_point(),
             ui.clip_rect().y_range(),
-        ),
-    );
+        )
+    };
+    ui.painter().set(backdrop, shape);
 }
 
 /// A direct chat's single recipient: the times its ticks turned.

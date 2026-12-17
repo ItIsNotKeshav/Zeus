@@ -935,6 +935,13 @@ impl Quoted {
             localized_summary(locale, &self.summary)
         }
     }
+
+    /// The sender's own words in a quoted photo or video: what follows its
+    /// content label in `summary`.
+    pub fn caption(&self) -> Option<&str> {
+        let label = summary_label_of(&self.summary)?;
+        self.summary[label.len()..].strip_prefix(": ")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -3314,6 +3321,11 @@ pub enum Action {
     /// Restricts the in-chat search to a local calendar day.
     SetChatSearchDay(Option<jiff::civil::Date>),
     CloseChat,
+    /// Stops an attachment still on its way, by the X in its progress ring.
+    CancelUpload {
+        chat: ChatId,
+        upload: UploadId,
+    },
     SendText {
         chat: ChatId,
         text: String,
@@ -3986,6 +3998,7 @@ pub enum Action {
     /// A colour from the wheel, or `None` for the accent chosen before.
     SetCustomAccent(Option<crate::chat_themes::CustomAccent>),
     SetTintWallpaper(bool),
+    SetImessageStyle(bool),
     SetMotion(crate::motion::MotionPreference),
     /// Hides the window buttons until the pointer comes
     /// near them (Settings > General > Experimental).

@@ -48,8 +48,10 @@ including the stickers used on the phone.
 Right-click a message to react with any emoji, edit it, copy its text, star or
 pin it, save its attachment, or delete it. The message darkens a little while
 its menu is open, so you can see which one the menu acts on. The reaction row
-has a **+** that opens the full emoji picker. Hover over a reaction to see who added it. When
-someone reacts to one of your messages, the chat moves to the top of the list.
+has a **+** that opens the full emoji picker. Hover over a reaction to see who
+added it, or click it for the list of everyone who reacted; click outside that
+list or press Escape to close it. When someone reacts to one of your messages,
+the chat moves to the top of the chat list.
 Editing uses the composer. Press Escape to cancel. If WhatsApp refuses an
 edit, the message keeps its earlier text.
 
@@ -258,9 +260,12 @@ gone beside it. An album stays one grid until every picture in it has
 arrived. The caption shows under the attachment it goes with, as it will in
 its message. Attachments sent from a chat bubble move the same way into the
 bubble's card. With reduced motion on, or while the window is in the
-background, it appears in place instead. The ring turns while the file is read and encrypted, then fills as
-the upload goes, and the attachment's message takes its place once WhatsApp
-has the file.
+background, it appears in place instead. The ring turns while the file is
+read and encrypted, then fills as the upload goes, and the attachment's
+message takes its place once WhatsApp has the file. Click the **X** in the ring
+to stop it before that: nothing is sent, and its caption returns to an empty
+message box. Text goes out at once, so there is nothing to stop; delete the
+message for everyone instead.
 
 With exactly one supported photo (JPEG, PNG, or WebP) staged, select
 the **View once** icon (a 1 inside a dashed circle) beside Send. It lights up
@@ -466,9 +471,12 @@ fitting the window and the original size) and **Copy image**. **Open in the
 viewer** in a photo's or a video's menu does the same. The chat's photos,
 videos and interactive-card images run along the bottom: click one, press the
 Left and Right arrow keys, or hover over the picture and click the previous and
-next arrows at its sides to move between them. The header replies, reacts,
-forwards, saves or downloads, and shows the message in the chat. A click on the
-empty space around the picture, or Escape, closes the viewer. It also closes
+next arrows at its sides to move between them. The header says when the photo
+was sent, by whom in a group, and its place among the others; its buttons
+zoom, reply, react, forward, save or download, show the message in the chat,
+copy the picture, and open it in another app. The arrow at the top left, a
+click on the empty space around the picture, or Escape closes the viewer. It
+also closes
 when its chat is removed, becomes locked outside the unlocked folder, or when
 you close the locked folder. **Save as…** in a downloaded attachment's
 right-click menu keeps a copy wherever you choose.

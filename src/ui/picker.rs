@@ -340,8 +340,10 @@ pub(super) fn place_picker(
             if above >= screen.top() + 8.0 {
                 above
             } else {
+                // What it opens from may have scrolled above the window.
                 (anchor.bottom() + 10.0)
-                    .min((screen.bottom() - height - 8.0).max(screen.top() + 8.0))
+                    .min(screen.bottom() - height - 8.0)
+                    .max(screen.top() + 8.0)
             }
         }
         None => (screen.center().y - height / 2.0).max(screen.top() + 8.0),
@@ -1030,6 +1032,15 @@ mod emoji_tests {
             resolve_jump(Some("Frequently Used"), &with_recent),
             Some("Frequently Used")
         );
+    }
+
+    /// Opened from a message scrolled above the window, it keeps its margin.
+    #[test]
+    fn place_picker_stays_clear_of_the_top_edge() {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, vec2(800.0, 600.0));
+        let anchor = Rect::from_min_size(egui::pos2(100.0, -60.0), vec2(40.0, 24.0));
+        let at = place_picker(screen, Some(anchor), 300.0, 200.0);
+        assert_eq!(at.y, 8.0);
     }
 
     #[test]

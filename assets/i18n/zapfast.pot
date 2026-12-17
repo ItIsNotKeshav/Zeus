@@ -689,6 +689,44 @@ msgstr ""
 msgid "Reply privately"
 msgstr ""
 
+#: src/ui/conversation/composer.rs
+#, rust-format
+msgid "Replying to {name}"
+msgstr ""
+
+#: src/ui/conversation/composer.rs
+msgid "Cancel reply (Esc)"
+msgstr ""
+
+#: src/ui/conversation.rs src/ui/conversation/bubble.rs
+msgid "Editing message"
+msgstr ""
+
+#: src/ui/conversation.rs
+msgid "Stop editing (Esc)"
+msgstr ""
+
+#: src/ui/conversation/uploads.rs
+msgid "Cancel sending"
+msgstr ""
+
+#: src/ui/image_preview.rs
+#, rust-format
+msgid "{current} of {count}"
+msgstr ""
+
+#: src/ui/settings/appearance.rs
+msgid "iMessage style"
+msgstr ""
+
+#: src/ui/settings/appearance.rs
+msgid "Tailed bubbles, a centred header and threaded replies, in this theme's colours."
+msgstr ""
+
+#: src/ui/settings/appearance.rs
+msgid "The Messages theme always uses it."
+msgstr ""
+
 #: src/ui/conversation.rs:5675 src/ui/conversation.rs:6015
 msgid "Star"
 msgstr ""

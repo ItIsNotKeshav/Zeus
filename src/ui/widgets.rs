@@ -1982,6 +1982,21 @@ pub fn row_highlight(ui: &Ui, palette: &Palette, rect: Rect, color: Color32) {
     highlight_card(ui, palette, rect.shrink2(vec2(ROW_CARD_X, 2.0)), color);
 }
 
+/// The card behind a list's selected row: a strong tint, or in the Messages
+/// style the accent itself, as macOS fills a sidebar's. `palette` is the
+/// list's; the row's contents take [`Palette::selected_row`].
+pub fn selected_row(ui: &Ui, palette: &Palette, rect: Rect) {
+    if palette.look == theme::BubbleStyle::Messages {
+        ui.painter().rect_filled(
+            rect.shrink2(vec2(ROW_CARD_X, 2.0)),
+            CornerRadius::same(theme::RADIUS - 4),
+            palette.accent_fill,
+        );
+    } else {
+        row_highlight(ui, palette, rect, palette.surface_active);
+    }
+}
+
 /// The faint hairline under a list row, from its text to its right edge,
 /// in the gap between highlight cards. `fade` is 1 at rest and 0 under a
 /// highlight, so a lit row stands without a line.
@@ -2352,8 +2367,9 @@ pub fn bubble_shape(
 
 /// A bubble's faint relief: a tight two-layer shadow under `shape` and, in a
 /// light palette, a half-point #121F10 stroke at 5% over it. The stroke
-/// follows the whole outline, tail included, in the Messages and WhatsApp
-/// styles, and the body in the others. Dark palettes get the shadow alone.
+/// follows the whole outline, tail included, in the WhatsApp style, and the
+/// body in Nothing's. Dark palettes get the shadow alone. Messages' balloons
+/// are flat, as Apple draws them, and come back as they are.
 pub fn bubble_relief(
     palette: &Palette,
     rect: Rect,
@@ -2362,13 +2378,10 @@ pub fn bubble_relief(
     shape: egui::Shape,
 ) -> egui::Shape {
     const LAYERS: [(i8, u8, u8); 2] = [(1, 1, 8), (1, 2, 5)];
-    let messages = palette.bubbles == theme::BubbleStyle::Messages;
-    let corners = if messages {
-        let radius = MESSAGES_BUBBLE_RADIUS.min((rect.height() / 2.0) as u8);
-        CornerRadius::same(radius)
-    } else {
-        corners.unwrap_or_else(|| bubble_corners(tail))
-    };
+    if palette.bubbles == theme::BubbleStyle::Messages {
+        return shape;
+    }
+    let corners = corners.unwrap_or_else(|| bubble_corners(tail));
     let [r, g, b, _] = palette.shadow.to_srgba_unmultiplied();
     let mut shapes: Vec<egui::Shape> = LAYERS
         .iter()
@@ -2390,10 +2403,7 @@ pub fn bubble_relief(
             theme::OUTLINE_STROKE,
             Color32::from_rgba_unmultiplied(0x12, 0x1F, 0x10, 13),
         );
-        if messages {
-            let outline = messages_balloon(rect, tail, MESSAGES_SCALE);
-            shapes.push(egui::Shape::closed_line(outline, stroke));
-        } else if palette.bubbles == theme::BubbleStyle::WhatsApp && tail.is_some() {
+        if palette.bubbles == theme::BubbleStyle::WhatsApp && tail.is_some() {
             let outline = tailed_outline(rect, corners, tail);
             shapes.push(egui::Shape::closed_line(outline, stroke));
         } else {
@@ -2489,158 +2499,74 @@ pub const MESSAGE_TEXT_SIZE: f32 = 14.5;
 /// geometry keeps Apple's proportions to the text it holds.
 pub const MESSAGES_SCALE: f32 = MESSAGE_TEXT_SIZE / MESSAGES_TEXT_SIZE;
 
-/// How round a picture without a bubble is in the Messages style: a single
-/// line's corner, [`balloon::PILL_RADIUS`] at [`MESSAGES_SCALE`], rounded.
-pub const MESSAGES_BUBBLE_RADIUS: u8 = 15;
+/// How round a picture without a bubble is in the Messages style: the
+/// balloon's own corner, [`balloon::CORNER`] at [`MESSAGES_SCALE`], rounded,
+/// as a photo in Messages has the corners of the balloons around it.
+pub const MESSAGES_BUBBLE_RADIUS: u8 = 16;
+/// How far a balloon's tail hangs below its body in the Messages style. It
+/// takes no room in the layout: the space between two runs holds it.
+pub const MESSAGES_TAIL_DROP: f32 = balloon::DROP * MESSAGES_SCALE;
 
-/// Apple's message balloon, as the vector artwork ChatKit masks Messages'
-/// balloons with on the Mac: the `mac-bubble`, `mac-bubble-tailless` and
-/// `mac-bubble-multiline` images of
-/// `/System/iOSSupport/System/Library/PrivateFrameworks/ChatKit.framework/Resources/Assets.car`
-/// (macOS 27, build 26A428), read with `assetutil --info` for their sizes and
-/// stretch insets, their PDF paths copied number for number. Lengths are
-/// Messages' points at its 13 pt text; x runs out of the balloon toward the
-/// tail, y up from the balloon's bottom edge, as in the PDFs.
+/// Apple's message balloon as Messages on macOS 27 draws it: one circular
+/// corner all round, and a tail that hangs from the bottom corner like a
+/// drop, inside the body's width. The `mac-bubble` artwork ChatKit still
+/// ships, whose tail curls out past the side, is the earlier look.
 ///
-/// The images are 43 points wide, a 38 point body and 5 points beside it for
-/// the tail, tailless ones too, so a run's balloons line their bodies up. A
-/// single line is 27 points high with circular 13.5 point corners; the
-/// multi-line image swaps them for Apple's continuous corner, 14 points each
-/// way. Both stretch only between their corners, so the body's straight
-/// edges grow and the corners and tail keep their size.
+/// Measured on the macOS 27 screenshot of Apple's Messages User Guide: the
+/// outline below, drawn over it, stays within half a pixel. Lengths are
+/// Messages' points at its 13 pt text; x runs out of the balloon past the
+/// tail's side, y down from the balloon's bottom edge.
 pub mod balloon {
-    /// One step of an outline: a straight line or a cubic Bézier curve to a
-    /// point, its control points before it.
-    #[derive(Clone, Copy, Debug)]
-    pub enum Step {
-        Line([f32; 2]),
-        Cubic([f32; 2], [f32; 2], [f32; 2]),
-    }
+    /// A cubic Bézier curve to a point: its two control points, then the
+    /// point.
+    pub type Curve = [[f32; 2]; 3];
 
-    /// A single line's corner radius (`mac-bubble.pdf`: `0 13.5 m` to
-    /// `13.5 27`).
-    pub const PILL_RADIUS: f32 = 13.5;
-    /// How far a multi-line balloon's continuous corner reaches along each
-    /// edge (`mac-bubble-multiline.pdf`: `14 0` to `0 14`).
-    pub const CORNER: f32 = 14.0;
-    /// Where a circular corner's control points sit, as a share of its
-    /// radius from the corner: Apple's own `6.044156` of `13.5`.
-    pub const ARC_HANDLE: f32 = 6.044_156 / 13.5;
-    /// A continuous corner from the point [`CORNER`] along one edge to the
-    /// point as far along the other, `[along the first, along the second]`
-    /// from the corner itself. Three cubics, symmetric about the diagonal.
-    pub const CONTINUOUS: [Step; 3] = [
-        Step::Cubic(
-            [11.29805, 0.0],
-            [8.841_847, 0.654_906_2],
-            [6.767_773, 1.828_331],
-        ),
-        Step::Cubic(
-            [4.693_699, 3.001_756],
-            [3.001_756, 4.693_699],
-            [1.828_331, 6.767_773],
-        ),
-        Step::Cubic([0.654_906_2, 8.841_847], [0.0, 11.29805], [0.0, 14.0]),
+    /// The corner radius. A single line, 30 points high, comes out as a
+    /// capsule.
+    pub const CORNER: f32 = 14.5;
+    /// Where a quarter circle's control points sit, as a share of its radius
+    /// from the corner.
+    pub const ARC_HANDLE: f32 = 0.447_715;
+    /// How high above the bottom edge the side leaves its straight line for
+    /// the tail.
+    pub const TAIL_RISE: f32 = 13.0;
+    /// How far in from the side the tail's underside meets the bottom edge.
+    pub const TAIL_SPAN: f32 = 15.6;
+    /// How far below the bottom edge the tail hangs.
+    pub const DROP: f32 = 4.7;
+    /// The tail, from [`TAIL_RISE`] up the side: round the corner to its
+    /// neck, out again to the tip below the edge, round the tip, and back
+    /// along its underside to the bottom edge, [`TAIL_SPAN`] in.
+    pub const TAIL: [Curve; 5] = [
+        [[0.0, -9.2], [-2.1, -5.8], [-5.0, -3.5]],
+        [[-6.6, -2.23], [-7.35, -1.0], [-7.35, 0.3]],
+        [[-7.35, 1.7], [-5.9, 2.75], [-5.8, 4.2]],
+        [[-5.8, 4.55], [-6.0, DROP], [-6.35, DROP]],
+        [[-9.8, 4.5], [-12.6, 1.7], [-TAIL_SPAN, 0.0]],
     ];
-    /// How high above the bottom edge the side leaves its straight line and
-    /// curls into the tail.
-    pub const TAIL_RISE: f32 = 7.5;
-    /// The tail, from [`TAIL_RISE`] up the side to its tip and back along
-    /// its underside to the bottom edge, 2 points out: identical in the
-    /// single- and multi-line images. The 0.9314 line is Apple's.
-    pub const TAIL: [Step; 5] = [
-        Step::Cubic([0.0, 6.097_317], [0.27846, 4.847_764], [0.79683, 3.789_906]),
-        Step::Line([0.9314, 3.529_458]),
-        Step::Cubic(
-            [1.53598, 2.418_347],
-            [2.41835, 1.535_982],
-            [3.52946, 0.931_395_6],
-        ),
-        Step::Cubic(
-            [3.92285, 0.717_337_5],
-            [4.34493, 0.538_100_6],
-            [TIP[0], TIP[1]],
-        ),
-        Step::Cubic([3.9079, 0.138_131_4], [2.97008, 0.0], [2.0, 0.0]),
-    ];
-    /// The tail's tip: how far past the body's side it reaches, and how
-    /// high above the bottom edge.
-    pub const TIP: [f32; 2] = [4.7935, 0.395_861_1];
-    /// Under a single line's tail, the notch back up into the body and its
-    /// rounded corner down to the bottom edge, [`PILL_RADIUS`] in.
-    pub const PILL_NOTCH: [Step; 2] = [
-        Step::Cubic(
-            [-0.76855, 0.0],
-            [-3.27432, 1.125_069],
-            [-5.08506, 2.942_948],
-        ),
-        Step::Cubic([-7.39191, 1.101_345], [-10.31734, 0.0], [-PILL_RADIUS, 0.0]),
-    ];
-    /// The same notch under several lines, which joins the continuous
-    /// corner's last two curves, [`CORNER`] in.
-    pub const MULTILINE_NOTCH: [Step; 3] = [
-        Step::Cubic(
-            [-0.77363, 0.0],
-            [-3.28353, 1.129_208],
-            [-5.09503, 2.952_977],
-        ),
-        Step::Cubic(
-            [-5.61882, 2.537_802],
-            [-6.17784, 2.162_092],
-            [-6.76777, 1.828_331],
-        ),
-        Step::Cubic([-8.84185, 0.654_906_2], [-11.29805, 0.0], [-CORNER, 0.0]),
-    ];
-    /// The body of the single-line image: 38 by 27 points.
-    pub const PILL_SIZE: [f32; 2] = [38.0, 27.0];
-    /// The tallest balloon still drawn as a single line. Messages picks the
-    /// image by its line count: one line of its 13 pt text is 29.3 points
-    /// high with the 7 point insets above and below it
-    /// (`CKUIBehaviorMac.textBalloonPillContentInsets`), two are 44.6; ZapFast
-    /// splits the difference.
-    pub const SINGLE_LINE_MAX: f32 = 37.0;
 }
 
 /// The outline of a Messages balloon whose body fills `rect`, clockwise on
-/// screen, flattened to points: Apple's corners, and with `tail` its curl out
-/// of the bottom corner on that side, reaching [`balloon::TIP`] past it. All
+/// screen, flattened to points: Apple's corners, and with `tail` the drop
+/// hanging [`balloon::DROP`] below the bottom corner on that side. All
 /// lengths are Apple's times `scale`, shrunk together for a balloon too small
 /// for them, so the outline never crosses itself.
 pub fn messages_balloon(rect: Rect, tail: Option<Side>, scale: f32) -> Vec<egui::Pos2> {
-    use balloon::Step;
-    let multiline = rect.height() > balloon::SINGLE_LINE_MAX * scale;
-    // A single line is at least the image's own height; anything smaller,
-    // or narrower than two corners, takes all of Apple's lengths down
-    // together.
-    let fit = if multiline {
-        2.0 * balloon::CORNER
-    } else {
-        balloon::PILL_SIZE[1]
-    };
+    let across = balloon::CORNER + balloon::TAIL_SPAN.max(balloon::CORNER);
     let scale = scale
-        .min(rect.height() / fit)
-        .min(rect.width() / fit)
+        .min(rect.height() / (2.0 * balloon::CORNER))
+        .min(rect.width() / across)
         .max(0.0);
     let (left, top, right, bottom) = (rect.left(), rect.top(), rect.right(), rect.bottom());
     let mut points = Vec::new();
-    // A corner from the point `reach` along `first` from `corner` to the
+    // A corner from the point a radius along `first` from `corner` to the
     // point as far along `second`.
     let corner = |points: &mut Vec<egui::Pos2>, at: egui::Pos2, first: Vec2, second: Vec2| {
         let place = |[a, b]: [f32; 2]| at + first * (a * scale) + second * (b * scale);
-        if multiline {
-            let start = place([balloon::CORNER, 0.0]);
-            trace(points, start, &balloon::CONTINUOUS, place);
-        } else {
-            let r = balloon::PILL_RADIUS;
-            let h = r * balloon::ARC_HANDLE;
-            let start = place([r, 0.0]);
-            trace(
-                points,
-                start,
-                &[Step::Cubic([h, 0.0], [0.0, h], [0.0, r])],
-                place,
-            );
-        }
+        let r = balloon::CORNER;
+        let h = r * balloon::ARC_HANDLE;
+        let start = place([r, 0.0]);
+        trace(points, start, &[[[h, 0.0], [0.0, h], [0.0, r]]], place);
     };
     // Drawn with the tail on the right, then mirrored for the left.
     let side = tail.unwrap_or(Side::Right);
@@ -2653,18 +2579,11 @@ pub fn messages_balloon(rect: Rect, tail: Option<Side>, scale: f32) -> Vec<egui:
         vec2(0.0, 1.0),
     );
     if tail.is_some() {
-        // Down the side into the tail, and under it back to the bottom
-        // edge. Apple's y runs up from the bottom edge.
-        let place = |[x, y]: [f32; 2]| pos2(right + x * scale, bottom - y * scale);
-        let start = place([0.0, balloon::TAIL_RISE]);
-        points.push(start);
+        // Down the side, round into the tail, and under it back to the
+        // bottom edge.
+        let place = |[x, y]: [f32; 2]| pos2(right + x * scale, bottom + y * scale);
+        let start = place([0.0, -balloon::TAIL_RISE]);
         trace(&mut points, start, &balloon::TAIL, place);
-        let notch: &[Step] = if multiline {
-            &balloon::MULTILINE_NOTCH
-        } else {
-            &balloon::PILL_NOTCH
-        };
-        trace(&mut points, place([2.0, 0.0]), notch, place);
     } else {
         corner(
             &mut points,
@@ -2698,40 +2617,32 @@ pub fn messages_balloon(rect: Rect, tail: Option<Side>, scale: f32) -> Vec<egui:
     points
 }
 
-/// Appends `steps` from `start`, placed by `place`, as points: each curve
-/// cut into chords about two points long.
+/// Appends `curves` from `start`, placed by `place`, as points: each cut
+/// into chords about two points long.
 fn trace(
     points: &mut Vec<egui::Pos2>,
     start: egui::Pos2,
-    steps: &[balloon::Step],
+    curves: &[balloon::Curve],
     place: impl Fn([f32; 2]) -> egui::Pos2,
 ) {
     let mut from = start;
     if points.last().is_none_or(|last| last.distance(start) > 1e-4) {
         points.push(start);
     }
-    for step in steps {
-        match *step {
-            balloon::Step::Line(to) => {
-                from = place(to);
-                points.push(from);
-            }
-            balloon::Step::Cubic(b, c, d) => {
-                let (b, c, d) = (place(b), place(c), place(d));
-                let length = from.distance(b) + b.distance(c) + c.distance(d);
-                let count = ((length / 2.0).ceil() as usize).clamp(1, 16);
-                points.extend((1..=count).map(|i| {
-                    let t = i as f32 / count as f32;
-                    let u = 1.0 - t;
-                    (from.to_vec2() * (u * u * u)
-                        + b.to_vec2() * (3.0 * u * u * t)
-                        + c.to_vec2() * (3.0 * u * t * t)
-                        + d.to_vec2() * (t * t * t))
-                        .to_pos2()
-                }));
-                from = d;
-            }
-        }
+    for curve in curves {
+        let [b, c, d] = curve.map(&place);
+        let length = from.distance(b) + b.distance(c) + c.distance(d);
+        let count = ((length / 2.0).ceil() as usize).clamp(1, 16);
+        points.extend((1..=count).map(|i| {
+            let t = i as f32 / count as f32;
+            let u = 1.0 - t;
+            (from.to_vec2() * (u * u * u)
+                + b.to_vec2() * (3.0 * u * u * t)
+                + c.to_vec2() * (3.0 * u * t * t)
+                + d.to_vec2() * (t * t * t))
+                .to_pos2()
+        }));
+        from = d;
     }
 }
 
@@ -3671,19 +3582,20 @@ mod tests {
         outline
     }
 
-    /// One line of Messages' text and two, at a scale: 29.3 and 44.6 points
+    /// One line of Messages' text and two, at a scale: 30 and 46 points
     /// high at its own size.
     fn balloons(scale: f32) -> [Rect; 2] {
-        [29.3, 44.6]
+        [30.0, 46.0]
             .map(|height| Rect::from_min_size(pos2(100.0, 100.0), vec2(180.0, height) * scale))
     }
 
-    /// The tail curls out of the bottom corner exactly as far as Apple's:
-    /// its tip 4.7935 points past the body's side and 0.3959 above its
-    /// bottom, nothing below the bottom edge or past the other side, and
-    /// the side straight down to 7.5 points above the bottom.
+    /// The tail hangs from the bottom corner as Apple's does: its tip
+    /// [`balloon::DROP`] below the body, near that side, and nothing past
+    /// the body's sides or its top, so a run's balloons line up with or
+    /// without one. The side runs straight down to where the tail begins,
+    /// and the bottom edge is straight again past its underside.
     #[test]
-    fn messages_tail_reaches_as_far_as_apples() {
+    fn messages_tail_hangs_as_far_as_apples() {
         for scale in [1.0, MESSAGES_SCALE, 2.0] {
             for rect in balloons(scale) {
                 for side in [Side::Right, Side::Left] {
@@ -3691,85 +3603,67 @@ mod tests {
                     let tip = outline
                         .iter()
                         .copied()
-                        .max_by(|a, b| a.x.total_cmp(&b.x))
+                        .max_by(|a, b| a.y.total_cmp(&b.y))
                         .unwrap();
-                    let expected = pos2(
-                        rect.right() + balloon::TIP[0] * scale,
-                        rect.bottom() - balloon::TIP[1] * scale,
+                    let expected = rect.bottom() + balloon::DROP * scale;
+                    assert!(
+                        (tip.y - expected).abs() < 1e-3,
+                        "{side:?} at {scale}: the tip hangs to {}, not {expected}",
+                        tip.y
                     );
                     assert!(
-                        tip.distance(expected) < 1e-3,
-                        "{side:?} at {scale}: the tip is at {tip:?}, not {expected:?}"
+                        tip.x > rect.right() - balloon::CORNER * scale && tip.x < rect.right(),
+                        "{side:?} at {scale}: the tip is under the corner, at {tip:?}"
                     );
                     assert!(
-                        outline.iter().all(|point| point.y <= rect.bottom() + 1e-3
-                            && point.y >= rect.top() - 1e-3
-                            && point.x >= rect.left() - 1e-3),
-                        "{side:?} at {scale}: the balloon leaves its body's bounds"
+                        outline.iter().all(|point| point.x <= rect.right() + 1e-3
+                            && point.x >= rect.left() - 1e-3
+                            && point.y >= rect.top() - 1e-3),
+                        "{side:?} at {scale}: the balloon leaves its body's sides"
                     );
-                    // The side: points on the body's edge reach down to the
-                    // tail's start and no further.
-                    let lowest_on_side = outline
-                        .iter()
-                        .filter(|point| (point.x - rect.right()).abs() < 1e-3)
-                        .map(|point| point.y)
-                        .fold(f32::MIN, f32::max);
+                    let on = |expected: egui::Pos2| {
+                        outline.iter().any(|point| point.distance(expected) < 1e-3)
+                    };
                     assert!(
-                        (lowest_on_side - (rect.bottom() - balloon::TAIL_RISE * scale)).abs()
-                            < 1e-3,
-                        "{side:?} at {scale}: the side leaves for the tail at {lowest_on_side}"
+                        on(rect.right_bottom() - vec2(0.0, balloon::TAIL_RISE * scale)),
+                        "{side:?} at {scale}: the side leaves for the tail"
+                    );
+                    assert!(
+                        on(rect.right_bottom() - vec2(balloon::TAIL_SPAN * scale, 0.0)),
+                        "{side:?} at {scale}: the underside meets the bottom edge"
                     );
                 }
                 // Without a tail the body is all there is.
                 let tailless = messages_balloon(rect, None, scale);
-                let right = tailless.iter().map(|p| p.x).fold(f32::MIN, f32::max);
-                assert!((right - rect.right()).abs() < 1e-3);
+                let bounds = Rect::from_points(&tailless);
+                assert!(
+                    bounds.min.distance(rect.min) < 1e-3 && bounds.max.distance(rect.max) < 1e-3
+                );
             }
         }
+        assert_eq!(MESSAGES_TAIL_DROP, balloon::DROP * MESSAGES_SCALE);
     }
 
-    /// A single line has circular corners of 13.5 points; several lines
-    /// Apple's continuous corner, which meets its edges 14 points from the
-    /// corner and passes through the joins of its three curves.
+    /// One line and many have the same circular corner, 14.5 points.
     #[test]
     fn messages_corners_are_apples() {
         for scale in [1.0, MESSAGES_SCALE, 2.0] {
-            let [single, multiple] = balloons(scale);
-            let radius = balloon::PILL_RADIUS * scale;
-            let centre = single.left_top() + vec2(radius, radius);
-            let corner: Vec<_> = messages_balloon(single, None, scale)
-                .into_iter()
-                .filter(|point| point.x <= centre.x && point.y <= centre.y)
-                .collect();
-            assert!(corner.len() > 4, "the corner is a curve");
-            for point in &corner {
-                // Apple's arc is a cubic, a few thousandths off the circle.
-                assert!(
-                    (point.distance(centre) - radius).abs() < 0.01 * scale,
-                    "{point:?} is off the {radius} point corner"
-                );
+            for rect in balloons(scale) {
+                let radius = balloon::CORNER * scale;
+                let centre = rect.left_top() + vec2(radius, radius);
+                let corner: Vec<_> = messages_balloon(rect, Some(Side::Right), scale)
+                    .into_iter()
+                    .filter(|point| point.x <= centre.x && point.y <= centre.y)
+                    .collect();
+                assert!(corner.len() > 4, "the corner is a curve");
+                for point in &corner {
+                    // A cubic quarter circle, a few thousandths off the arc.
+                    assert!(
+                        (point.distance(centre) - radius).abs() < 0.01 * scale,
+                        "{point:?} is off the {radius} point corner"
+                    );
+                }
             }
-            let outline = messages_balloon(multiple, None, scale);
-            let reach = balloon::CORNER * scale;
-            for expected in [
-                multiple.left_top() + vec2(0.0, reach),
-                multiple.left_top() + vec2(reach, 0.0),
-                multiple.right_top() + vec2(-6.767_773, 1.828_331) * scale,
-                multiple.right_top() + vec2(-1.828_331, 6.767_773) * scale,
-                multiple.left_bottom() + vec2(6.767_773, -1.828_331) * scale,
-            ] {
-                assert!(
-                    outline.iter().any(|point| point.distance(expected) < 1e-3),
-                    "the continuous corner misses {expected:?} at {scale}"
-                );
-            }
-            // A taller balloon of several lines keeps the same corners.
-            let tall = Rect::from_min_size(multiple.min, vec2(multiple.width(), 300.0));
-            assert!(
-                messages_balloon(tall, Some(Side::Right), scale)
-                    .iter()
-                    .any(|point| point.distance(tall.right_top() + vec2(-reach, 0.0)) < 1e-3)
-            );
         }
     }
 
@@ -3830,14 +3724,14 @@ mod tests {
     }
 
     /// The balloon grows with the text it holds: at twice the scale, a body
-    /// twice the size has a tail reaching twice as far and four times the
+    /// twice the size has a tail hanging twice as far and four times the
     /// area. ZapFast's scale is its text size over Messages' 13 points.
     #[test]
     fn messages_balloons_scale_with_text_size() {
         assert_eq!(MESSAGES_SCALE, MESSAGE_TEXT_SIZE / MESSAGES_TEXT_SIZE);
         assert_eq!(
             MESSAGES_BUBBLE_RADIUS,
-            (balloon::PILL_RADIUS * MESSAGES_SCALE).round() as u8
+            (balloon::CORNER * MESSAGES_SCALE).round() as u8
         );
         for (rect, tail) in balloons(1.0).into_iter().zip([Some(Side::Right), None]) {
             let small = messages_balloon(rect, tail, 1.0);
@@ -3845,7 +3739,7 @@ mod tests {
             let ratio = twice_area(&big) / twice_area(&small);
             assert!((ratio - 4.0).abs() < 0.02, "{ratio}");
             let reach = |outline: &[egui::Pos2]| {
-                outline.iter().map(|p| p.x).fold(f32::MIN, f32::max) - rect.left()
+                outline.iter().map(|p| p.y).fold(f32::MIN, f32::max) - rect.top()
             };
             assert!((reach(&big) - 2.0 * reach(&small)).abs() < 1e-3);
         }

@@ -1038,7 +1038,7 @@ fn personal(app: &mut App, ui: &mut egui::Ui) {
         }
     });
     ui.add_space(18.0);
-    let plain = palette.bubbles == BubbleStyle::Messages;
+    let plain = palette.look == BubbleStyle::Messages;
     let note = plain.then(|| gettext(locale, "Messages draws its chats without them."));
     heading(ui, &palette, &gettext(locale, "Doodles"), note.as_deref());
     doodle_tiles(ui, app);

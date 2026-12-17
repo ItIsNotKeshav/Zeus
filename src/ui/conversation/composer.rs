@@ -227,21 +227,31 @@ pub(super) fn unsent_seconds(samples: usize) -> u32 {
 /// What the reply strip over the composer shows.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ReplyCard {
-    /// Who wrote the message being replied to, a line of what it says, and
-    /// the thumbnail of the photo or video it is, with its chat and id.
+    /// Who wrote the message being replied to, a line of what it says with
+    /// the glyph of its kind, and the thumbnail of the photo or video it is.
     Quote {
         who: String,
         summary: String,
-        picture: Option<(String, String, Vec<u8>)>,
+        glyph: Option<Icon>,
+        picture: Option<ReplyPicture>,
     },
     /// A private reply whose group message is not on this computer.
     Unavailable,
 }
 
+/// The thumbnail of the photo or video being replied to.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ReplyPicture {
+    chat: String,
+    message: String,
+    bytes: Vec<u8>,
+    video: bool,
+}
+
 impl ReplyCard {
     pub(super) fn of(app: &App, quoted: &Message) -> Self {
         let who = if quoted.from_me {
-            "You".to_owned()
+            crate::i18n::gettext(app.locale, "You").into_owned()
         } else {
             app.display_name_or(&quoted.sender, quoted.sender_name.as_deref())
         };
@@ -253,10 +263,23 @@ impl ReplyCard {
         .then(|| quoted.thumbnail.as_deref())
         .flatten()
         .filter(|bytes| !bytes.is_empty())
-        .map(|bytes| (quoted.chat.clone(), quoted.id.clone(), bytes.to_vec()));
+        .map(|bytes| ReplyPicture {
+            chat: quoted.chat.clone(),
+            message: quoted.id.clone(),
+            bytes: bytes.to_vec(),
+            video: matches!(quoted.content, Content::Video { .. }),
+        });
+        let glyph = quoted
+            .content
+            .labelled()
+            .then(|| crate::model::summary_label_of(&quoted.content.summary()))
+            .flatten()
+            .and_then(crate::ui::chats::label_icon)
+            .map(|(icon, _)| icon);
         Self::Quote {
             who,
             summary,
+            glyph,
             picture,
         }
     }
@@ -512,6 +535,25 @@ pub(super) fn reveal_strip<T: Clone + PartialEq + Send + Sync + 'static>(
     drawn.is_some()
 }
 
+/// Width and height of the picture in the reply strip.
+const REPLY_PICTURE: f32 = 40.0;
+/// Height of the reply strip's two lines of text.
+const REPLY_LINES: f32 = 34.0;
+
+/// The photo or video being replied to, cropped to a square. A video's
+/// carries a play mark.
+fn reply_picture(ui: &mut egui::Ui, picture: &ReplyPicture) {
+    let (slot, _) = ui.allocate_exact_size(Vec2::splat(REPLY_PICTURE), Sense::hover());
+    paint_small_picture(
+        ui,
+        (&picture.chat, &picture.message),
+        &picture.bytes,
+        slot,
+        CornerRadius::same(theme::RADIUS_SMALL),
+        picture.video,
+    );
+}
+
 /// Draws the reply strip's card in `ui` and returns where it lies.
 pub(super) fn reply_card(app: &mut App, ui: &mut egui::Ui, card: &ReplyCard) -> Rect {
     let palette = app.palette;
@@ -520,25 +562,44 @@ pub(super) fn reply_card(app: &mut App, ui: &mut egui::Ui, card: &ReplyCard) -> 
         ui.set_width(ui.available_width().max(0.0));
         ui.horizontal(|ui| {
             match card {
-                ReplyCard::Quote { who, summary, .. } => {
-                    let (bar, _) = ui.allocate_exact_size(vec2(3.0, 34.0), Sense::hover());
-                    ui.painter().rect_filled(bar, 2.0, palette.accent);
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 1.0;
-                        ui.set_max_width((ui.available_width() - 40.0).max(0.0));
-                        widgets::rich_text(
-                            ui,
-                            &format!("Replying to {who}"),
-                            theme::semibold(theme::TEXT_CAPTION),
-                            palette.accent,
-                        );
-                        widgets::rich_text(
-                            ui,
-                            summary,
-                            theme::regular(theme::TEXT_CAPTION),
-                            palette.secondary,
-                        );
-                    });
+                ReplyCard::Quote {
+                    who,
+                    summary,
+                    glyph,
+                    picture,
+                } => {
+                    // The bar, the picture and its words stay together at the
+                    // start, however wide the strip is.
+                    let height = if picture.is_some() {
+                        REPLY_PICTURE
+                    } else {
+                        REPLY_LINES
+                    };
+                    let (bar, _) = ui.allocate_exact_size(vec2(QUOTE_BAR, height), Sense::hover());
+                    ui.painter()
+                        .rect_filled(bar, QUOTE_BAR / 2.0, palette.accent);
+                    if let Some(picture) = picture {
+                        reply_picture(ui, picture);
+                    }
+                    // As tall as its two lines, so it sits in the middle of
+                    // the picture beside it.
+                    let line = caption_height(ui);
+                    let room = (ui.available_width() - 40.0).max(0.0);
+                    ui.allocate_ui_with_layout(
+                        vec2(room, line * 2.0 + 1.0),
+                        Layout::top_down(Align::Min),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            widgets::rich_text(
+                                ui,
+                                &crate::i18n::gettext(locale, "Replying to {name}")
+                                    .replace("{name}", who),
+                                theme::semibold(theme::TEXT_CAPTION),
+                                palette.accent,
+                            );
+                            quoted_line(ui, *glyph, summary, palette.secondary);
+                        },
+                    );
                 }
                 ReplyCard::Unavailable => {
                     ui.vertical(|ui| {
@@ -559,28 +620,11 @@ pub(super) fn reply_card(app: &mut App, ui: &mut egui::Ui, card: &ReplyCard) -> 
                     16.0,
                     palette.secondary,
                     palette.text,
-                    "Cancel reply (Esc)",
+                    &crate::i18n::gettext(locale, "Cancel reply (Esc)"),
                 )
                 .clicked()
                 {
                     app.actions.push(Action::CancelReply);
-                }
-                // The photo or video being replied to, beside its caption.
-                if let ReplyCard::Quote {
-                    picture: Some((chat, id, bytes)),
-                    ..
-                } = card
-                {
-                    let (slot, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
-                    let uri = thumbnail_uri(ui.ctx(), chat, id, bytes);
-                    if let Ok(egui::load::TexturePoll::Ready { texture }) =
-                        egui::Image::new(uri).load_for_size(ui.ctx(), slot.size())
-                    {
-                        egui::Image::from_texture(texture)
-                            .uv(crate::video::square_uv(texture.size.x, texture.size.y))
-                            .corner_radius(6.0)
-                            .paint_at(ui, slot);
-                    }
                 }
             });
         });

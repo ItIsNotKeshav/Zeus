@@ -1023,6 +1023,8 @@ pub async fn run(
         older_ids_match: false,
         interactive_sending: HashMap::new(),
         awaiting_ack: HashMap::new(),
+        send_turns: HashMap::new(),
+        uploading: HashMap::new(),
         early_acks: HashMap::new(),
         account_session: 0,
         receipts_watch: None,
@@ -1535,6 +1537,11 @@ struct Worker {
     /// Messages we sent that WhatsApp has not acknowledged yet, by id, with
     /// their chat: the first ack's server time replaces their local stamp.
     awaiting_ack: HashMap<String, AwaitingAck>,
+    /// The end of each chat's queue of messages going out.
+    send_turns: HashMap<ChatId, tokio::sync::oneshot::Receiver<()>>,
+    /// The attachments on their way, and how to stop each. One that is not
+    /// here any more has gone, or was stopped.
+    uploading: HashMap<crate::model::UploadId, tokio::sync::watch::Sender<bool>>,
     /// A server ack that arrived before the send naming it, held briefly.
     early_acks: HashMap<String, disappearing::EarlyAck>,
     /// Bumped when the account stops, so late completions are discarded.
@@ -2575,11 +2582,24 @@ impl Worker {
         let Some(at) = ack.timestamp.filter(|_| ack.error.is_none()) else {
             return;
         };
-        match self.archive.restamp_sent(&chat, &ack.id, at.as_secs()) {
-            Ok(changed) => {
+        let waiting: Vec<&str> = self
+            .awaiting_ack
+            .iter()
+            .filter(|(id, awaiting)| {
+                **id != ack.id && matches!(awaiting, AwaitingAck::Message(other) if *other == chat)
+            })
+            .map(|(id, _)| id.as_str())
+            .collect();
+        match self
+            .archive
+            .restamp_sent(&chat, &ack.id, at.as_secs(), &waiting)
+        {
+            Ok(moved) => {
                 self.awaiting_ack.remove(&ack.id);
-                if changed {
-                    self.emit_message(&chat, &ack.id);
+                for id in &moved {
+                    self.emit_message(&chat, id);
+                }
+                if !moved.is_empty() {
                     self.emit_chat(&chat);
                 }
             }
@@ -6281,6 +6301,16 @@ impl Worker {
         if let Some(existing) = &existing {
             message.content.keep_local_paths(&existing.content);
             keep_live_location_notice(&mut message.content, existing);
+        } else if message.from_me && message.status == Delivery::Pending {
+            // What is sent now goes below everything already here. With this
+            // computer's clock behind the server's, it would land above the
+            // message before it until its own answer came.
+            match self.archive.newest_message_time(&chat) {
+                Ok(newest) => {
+                    message.timestamp = message.timestamp.max(newest.unwrap_or_default());
+                }
+                Err(error) => log::warn!("could not read a chat's newest time: {error}"),
+            }
         }
         if let Err(error) = self.archive.insert_message(&message, raw.as_deref()) {
             log::warn!("could not store a message: {error}");
@@ -8159,6 +8189,11 @@ impl Worker {
                 raw,
                 upload,
             } => {
+                // Stopped while it was on its way here.
+                if upload.is_some_and(|upload| self.uploading.remove(&upload).is_none()) {
+                    discard_unsent(&row);
+                    return;
+                }
                 let message = Some(row.id.clone());
                 self.outbound(chat.clone(), *row, raw);
                 if let Some(upload) = upload {
@@ -8180,7 +8215,20 @@ impl Worker {
                 sent,
                 total,
             }),
+            Command::CancelUpload { chat, upload } => {
+                if let Some(stop) = self.uploading.remove(&upload) {
+                    let _ = stop.send(true);
+                    self.emit(Event::UploadCancelled { chat, upload });
+                }
+            }
+            Command::AnnounceAlbum {
+                chat,
+                parent,
+                images,
+                videos,
+            } => self.announce_album(&chat, parent, images, videos),
             Command::UploadEnded { chat, upload } => {
+                self.uploading.remove(&upload);
                 self.emit(Event::UploadEnded {
                     chat,
                     upload,
@@ -10247,15 +10295,7 @@ impl Worker {
             thumbnail,
         };
         self.store_message(row, Some(message.encode_to_vec()), None);
-        tokio::spawn(send_outgoing(
-            client,
-            self.commands.clone(),
-            chat,
-            jid,
-            id,
-            message,
-            expiration,
-        ));
+        self.dispatch(client, chat, jid, id, message, expiration);
     }
 
     /// Builds the outgoing body, its stored content and thumbnail. A preview
@@ -10364,15 +10404,7 @@ impl Worker {
             thumbnail: None,
         };
         self.store_message(row, Some(message.encode_to_vec()), None);
-        tokio::spawn(send_outgoing(
-            client,
-            self.commands.clone(),
-            chat,
-            jid,
-            id,
-            message,
-            expiration,
-        ));
+        self.dispatch(client, chat, jid, id, message, expiration);
     }
 
     /// How many chats these archived messages may go to at once. The
@@ -10446,15 +10478,7 @@ impl Worker {
             // A batch is already going: these follow it, in order.
             return;
         };
-        tokio::spawn(send_outgoing(
-            client,
-            self.commands.clone(),
-            to_chat,
-            jid,
-            id,
-            message,
-            expiration,
-        ));
+        self.dispatch(client, to_chat, jid, id, message, expiration);
     }
 
     /// Starts the next queued forward once `id` reports its first tick, or its
@@ -10471,15 +10495,7 @@ impl Worker {
             return;
         };
         let (to_chat, jid, message, expiration) = job;
-        tokio::spawn(send_outgoing(
-            client,
-            self.commands.clone(),
-            to_chat,
-            jid,
-            id,
-            message,
-            expiration,
-        ));
+        self.dispatch(client, to_chat, jid, id, message, expiration);
     }
 
     /// Rechecks the current privacy and chat state at the worker's send boundary.
@@ -12284,7 +12300,7 @@ impl Worker {
         // Pictures and clips sent together travel as one album: a parent
         // message announces it and every member names that parent.
         let album = (!documents)
-            .then(|| self.begin_album(&chat, &client, &paths))
+            .then(|| AlbumGoing::of(&paths, || client.generate_message_id().into_string()))
             .flatten();
         let gate = Arc::new(tokio::sync::Semaphore::new(2));
         // An album's members go out in the order they were picked, whichever
@@ -12300,11 +12316,9 @@ impl Worker {
             let quote = quote.take();
             let commands = self.commands.clone();
             let upload = uploads.get(index).copied();
-            let reporter = upload.map(|upload| UploadReporter {
-                commands: commands.clone(),
-                chat: chat.clone(),
-                upload,
-            });
+            let reporter = self.follow(&chat, upload);
+            let stop = reporter.clone();
+            let video = album_kind(&path) == Some(AlbumKind::Video);
             let chat = chat.clone();
             let dir = self.dirs.media_cache_dir();
             let me = self.me();
@@ -12317,7 +12331,7 @@ impl Worker {
             };
             let gate = gate.clone();
             tokio::spawn(async move {
-                let outcome = follow_upload(reporter, async {
+                let mut outcome = follow_upload(reporter, async {
                     // At most two files of a batch are in memory at once;
                     // permits go in order, so the files start in order.
                     let _permit = gate
@@ -12338,9 +12352,6 @@ impl Worker {
                     } else {
                         prepare_media(&client, bytes, &mime, file_name.as_deref(), false).await?
                     };
-                    if let Some(parent) = &album {
-                        join_album(&mut prepared, &chat, parent);
-                    }
                     if view_once {
                         mark_view_once_photo(&mut prepared)?;
                     }
@@ -12350,12 +12361,38 @@ impl Worker {
                     .await
                 })
                 .await;
+                let leave = || {
+                    if let Some(album) = &album {
+                        album.leave(video);
+                    }
+                };
+                if !matches!(outcome, Some(Ok(_))) {
+                    leave();
+                }
                 // One that failed or ended early still lets the next go.
                 if let Some(behind) = behind {
                     let _ = behind.await;
                 }
+                // Stopped while those before it went.
+                if stop.is_some_and(|stop| stop.stopped())
+                    && let Some(Ok((row, _))) = outcome.take()
+                {
+                    discard_unsent(&row);
+                    leave();
+                }
+                let outcome = outcome.map(|outcome| {
+                    let (mut row, mut raw) = outcome?;
+                    if let Some(parent) = album
+                        .as_ref()
+                        .and_then(|album| album.join(&commands, &chat))
+                    {
+                        raw = join_album(&mut row, &raw, &parent)?;
+                    }
+                    Ok::<_, String>((row, raw))
+                });
                 match outcome {
-                    Ok((mut row, raw)) => {
+                    None => {}
+                    Some(Ok((mut row, raw))) => {
                         // It goes now, after those before it.
                         row.timestamp = row.timestamp.max(crate::util::now());
                         let _ = commands.send(Command::Outbound {
@@ -12365,7 +12402,7 @@ impl Worker {
                             upload,
                         });
                     }
-                    Err(error) => {
+                    Some(Err(error)) => {
                         if let Some(upload) = upload {
                             let _ = commands.send(Command::UploadEnded {
                                 chat: chat.clone(),
@@ -12384,37 +12421,21 @@ impl Worker {
         }
     }
 
-    /// Sends the parent message of an album when several pictures or clips go
-    /// out together, returning its id for the members to name.
-    fn begin_album(
-        &mut self,
-        chat: &str,
-        client: &Arc<Client>,
-        paths: &[PathBuf],
-    ) -> Option<String> {
-        let (mut images, mut videos) = (0u32, 0u32);
-        for path in paths {
-            let mime = mime_guess2::from_path(path).first_or_octet_stream();
-            match mime.type_().as_str() {
-                "image" => images += 1,
-                "video" => videos += 1,
-                _ => return None,
-            }
-        }
-        if images + videos < 2 {
-            return None;
-        }
-        let jid = Self::jid_of(chat)?;
-        let id = client.generate_message_id().into_string();
+    /// Sends the parent message of an album of `images` and `videos`, which
+    /// its members name as `parent`.
+    fn announce_album(&mut self, chat: &str, parent: String, images: u32, videos: u32) {
+        let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(chat)) else {
+            return;
+        };
         let mut album = wa::message::AlbumMessage::default();
         album.expected_image_count = Some(images);
         album.expected_video_count = Some(videos);
         let mut message = wa::Message::default();
         message.album_message = MessageField::some(album);
         let expiration = self.apply_ephemeral(chat, &mut message);
-        let client = client.clone();
-        let parent = id.clone();
+        let mut turn = self.send_turn(chat);
         tokio::spawn(async move {
+            turn.come().await;
             let result = async {
                 let message_id =
                     whatsapp_rust::MessageId::new(&parent).map_err(|error| error.to_string())?;
@@ -12432,7 +12453,24 @@ impl Worker {
                 log::warn!("could not send an album parent: {error}");
             }
         });
-        Some(id)
+    }
+
+    /// Follows an attachment on its way to `chat`: how far it has got reaches
+    /// the interface, and it can be stopped until its message goes.
+    fn follow(
+        &mut self,
+        chat: &str,
+        upload: Option<crate::model::UploadId>,
+    ) -> Option<UploadReporter> {
+        let upload = upload?;
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        self.uploading.insert(upload, stop);
+        Some(UploadReporter {
+            commands: self.commands.clone(),
+            chat: chat.to_owned(),
+            upload,
+            stopped,
+        })
     }
 
     /// Encodes and dispatches pasted image pixels while preserving the quote for a refused send.
@@ -12480,11 +12518,7 @@ impl Worker {
         let commands = self.commands.clone();
         let dir = self.dirs.media_cache_dir();
         let me = self.me();
-        let reporter = upload.map(|upload| UploadReporter {
-            commands: commands.clone(),
-            chat: chat.clone(),
-            upload,
-        });
+        let reporter = self.follow(&chat, upload);
         tokio::spawn(async move {
             let outcome = follow_upload(reporter, async {
                 let encoded = tokio::task::spawn_blocking(move || {
@@ -12506,7 +12540,8 @@ impl Worker {
             })
             .await;
             match outcome {
-                Ok((row, raw)) => {
+                None => {}
+                Some(Ok((row, raw))) => {
                     let _ = commands.send(Command::Outbound {
                         chat,
                         row: Box::new(row),
@@ -12514,7 +12549,7 @@ impl Worker {
                         upload,
                     });
                 }
-                Err(error) => {
+                Some(Err(error)) => {
                     if let Some(upload) = upload {
                         let _ = commands.send(Command::UploadEnded {
                             chat: chat.clone(),
@@ -12640,11 +12675,7 @@ impl Worker {
         let commands = self.commands.clone();
         let dir = self.dirs.media_cache_dir();
         let me = self.me();
-        let reporter = upload.map(|upload| UploadReporter {
-            commands: commands.clone(),
-            chat: chat.clone(),
-            upload,
-        });
+        let reporter = self.follow(&chat, upload);
         // A sound sticker's sound sits beside it.
         let sound_path = super::sticker_store::sound_for(&path);
         tokio::spawn(async move {
@@ -12679,7 +12710,8 @@ impl Worker {
             })
             .await;
             match outcome {
-                Ok((row, raw)) => {
+                None => {}
+                Some(Ok((row, raw))) => {
                     let _ = commands.send(Command::Outbound {
                         chat,
                         row: Box::new(row),
@@ -12687,7 +12719,7 @@ impl Worker {
                         upload,
                     });
                 }
-                Err(error) => {
+                Some(Err(error)) => {
                     if let Some(upload) = upload {
                         let _ = commands.send(Command::UploadEnded {
                             chat: chat.clone(),
@@ -12776,6 +12808,34 @@ impl Worker {
         }
     }
 
+    /// The chat's next place in line to send.
+    fn send_turn(&mut self, chat: &str) -> SendTurn {
+        let (done, next) = tokio::sync::oneshot::channel();
+        SendTurn {
+            before: self.send_turns.insert(chat.to_owned(), next),
+            _done: done,
+        }
+    }
+
+    /// Sends a stored message once those sent to the chat before it are on
+    /// their way, so two sent in quick succession arrive in that order.
+    fn dispatch(
+        &mut self,
+        client: Arc<Client>,
+        chat: ChatId,
+        jid: Jid,
+        id: String,
+        message: wa::Message,
+        expiration: Option<u32>,
+    ) {
+        let mut turn = self.send_turn(&chat);
+        let commands = self.commands.clone();
+        tokio::spawn(async move {
+            turn.come().await;
+            send_outgoing(client, commands, chat, jid, id, message, expiration).await;
+        });
+    }
+
     fn outbound(&mut self, chat: ChatId, row: Message, raw: Vec<u8>) {
         let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(&chat)) else {
             self.emit(Event::Error("Not connected to WhatsApp".to_owned()));
@@ -12789,15 +12849,7 @@ impl Worker {
         let raw = attachment_archive_raw(&message);
         let id = row.id.clone();
         self.store_message(row, Some(raw), None);
-        tokio::spawn(send_outgoing(
-            client,
-            self.commands.clone(),
-            chat,
-            jid,
-            id,
-            message,
-            expiration,
-        ));
+        self.dispatch(client, chat, jid, id, message, expiration);
     }
 
     fn react(&mut self, chat: ChatId, id: String, emoji: String) {
@@ -13051,6 +13103,25 @@ fn apply_ephemeral_expiration(message: &mut wa::Message, expiration: Option<u32>
     message
         .set_ephemeral_expiration(expiration)
         .then_some(expiration)
+}
+
+/// A message's place in its chat's queue of messages going out. The next one
+/// goes when this is dropped, sent or not.
+struct SendTurn {
+    before: Option<tokio::sync::oneshot::Receiver<()>>,
+    _done: tokio::sync::oneshot::Sender<()>,
+}
+
+impl SendTurn {
+    /// How long one message may hold up the next. A send ends as soon as it
+    /// is on the wire, so only a stuck one takes this long.
+    const PATIENCE: Duration = Duration::from_secs(30);
+
+    async fn come(&mut self) {
+        if let Some(before) = self.before.take() {
+            let _ = tokio::time::timeout(Self::PATIENCE, before).await;
+        }
+    }
 }
 
 async fn send_outgoing(
@@ -14346,26 +14417,28 @@ fn motion_clip(base: &wa::Message) -> Option<(String, Vec<u8>)> {
     Some((parent, clip.encode_to_vec()))
 }
 
-/// Makes an outgoing attachment a member of the album `parent` started.
-fn join_album(prepared: &mut Prepared, chat: &str, parent: &str) {
+/// Makes an outgoing attachment a member of the album `parent` started,
+/// answering with its protobuf.
+fn join_album(row: &mut Message, raw: &[u8], parent: &str) -> Result<Vec<u8>, String> {
+    let mut message = wa::Message::decode_from_slice(raw).map_err(|error| error.to_string())?;
     let mut key = wa::MessageKey::default();
-    key.remote_jid = Some(chat.to_owned());
+    key.remote_jid = Some(row.chat.clone());
     key.from_me = Some(true);
     key.id = Some(parent.to_owned());
     let mut association = wa::MessageAssociation::default();
     association.association_type = Some(wa::message_association::AssociationType::MEDIA_ALBUM);
     association.parent_message_key = MessageField::some(key);
-    let mut context = prepared
-        .message
+    let mut context = message
         .message_context_info
         .as_option()
         .cloned()
         .unwrap_or_default();
     context.message_association = MessageField::some(association);
-    prepared.message.message_context_info = MessageField::some(context);
-    if let Some(media) = prepared.content.media_mut() {
+    message.message_context_info = MessageField::some(context);
+    if let Some(media) = row.content.media_mut() {
         media.album = Some(parent.to_owned());
     }
+    Ok(message.encode_to_vec())
 }
 
 /// Builds synthetic album attachments with explicit protocol parent ids.
@@ -14474,9 +14547,15 @@ struct UploadReporter {
     commands: tokio::sync::mpsc::UnboundedSender<Command>,
     chat: ChatId,
     upload: crate::model::UploadId,
+    /// Turns true when the person stops it.
+    stopped: tokio::sync::watch::Receiver<bool>,
 }
 
 impl UploadReporter {
+    fn stopped(&self) -> bool {
+        *self.stopped.borrow()
+    }
+
     fn report(&self, sent: u64, total: u64) {
         let _ = self.commands.send(Command::UploadProgress {
             chat: self.chat.clone(),
@@ -14487,14 +14566,129 @@ impl UploadReporter {
     }
 }
 
-/// Runs `work` with its upload, if it has one, reporting progress.
+/// Runs `work` with its upload, if it has one, reporting progress. `None`
+/// when it was stopped first.
 async fn follow_upload<T>(
     reporter: Option<UploadReporter>,
     work: impl std::future::Future<Output = T>,
-) -> T {
-    match reporter {
-        Some(reporter) => UPLOAD.scope(reporter, work).await,
-        None => work.await,
+) -> Option<T> {
+    let Some(reporter) = reporter else {
+        return Some(work.await);
+    };
+    let mut stopped = reporter.stopped.clone();
+    let stop = async {
+        if stopped.wait_for(|stopped| *stopped).await.is_err() {
+            // Nobody is left to stop it.
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::select! {
+        biased;
+        () = stop => None,
+        done = UPLOAD.scope(reporter, work) => Some(done),
+    }
+}
+
+/// Lets go of the copies made for a message that was stopped before it went:
+/// its file, and a sticker's sound. They are never what the person picked.
+fn discard_unsent(row: &Message) {
+    for media in [row.content.media(), row.content.sticker_sound()] {
+        if let Some(path) = media.and_then(|media| media.path.as_ref()) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// What an album may hold.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AlbumKind {
+    Image,
+    Video,
+}
+
+fn album_kind(path: &Path) -> Option<AlbumKind> {
+    let mime = mime_guess2::from_path(path).first_or_octet_stream();
+    match mime.type_().as_str() {
+        "image" => Some(AlbumKind::Image),
+        "video" => Some(AlbumKind::Video),
+        _ => None,
+    }
+}
+
+/// Pictures and clips going out together as one album. The album is told of
+/// as its first member goes, with those still coming then, so one stopped or
+/// failed before that is not waited for, and one left alone goes as itself.
+#[derive(Clone)]
+struct AlbumGoing {
+    parent: String,
+    state: Arc<std::sync::Mutex<AlbumState>>,
+}
+
+struct AlbumState {
+    images: u32,
+    videos: u32,
+    announced: bool,
+}
+
+impl AlbumGoing {
+    /// The album `paths` make, named by `id`, or `None` when they make none.
+    fn of(paths: &[PathBuf], id: impl FnOnce() -> String) -> Option<Self> {
+        let kinds: Vec<_> = paths
+            .iter()
+            .map(|path| album_kind(path))
+            .collect::<Option<_>>()?;
+        let videos = kinds
+            .iter()
+            .filter(|kind| **kind == AlbumKind::Video)
+            .count();
+        (kinds.len() > 1).then(|| Self {
+            parent: id(),
+            state: Arc::new(std::sync::Mutex::new(AlbumState {
+                images: (kinds.len() - videos) as u32,
+                videos: videos as u32,
+                announced: false,
+            })),
+        })
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, AlbumState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A member, a clip if `video`, will not go.
+    fn leave(&self, video: bool) {
+        let mut state = self.state();
+        let count = if video {
+            &mut state.videos
+        } else {
+            &mut state.images
+        };
+        *count = count.saturating_sub(1);
+    }
+
+    /// The parent the next member to go names, telling `chat` of the album
+    /// before the first. `None` for one left alone.
+    fn join(
+        &self,
+        commands: &tokio::sync::mpsc::UnboundedSender<Command>,
+        chat: &str,
+    ) -> Option<String> {
+        let mut state = self.state();
+        if !state.announced {
+            if state.images + state.videos < 2 {
+                return None;
+            }
+            state.announced = true;
+            let _ = commands.send(Command::AnnounceAlbum {
+                chat: chat.to_owned(),
+                parent: self.parent.clone(),
+                images: state.images,
+                videos: state.videos,
+            });
+        }
+        Some(self.parent.clone())
     }
 }
 
@@ -14549,6 +14743,10 @@ struct CountingReader {
 
 impl std::io::Read for CountingReader {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        // The library reads on a thread of its own, which nothing else ends.
+        if self.reporter.stopped() {
+            return Err(std::io::Error::other("the upload was stopped"));
+        }
         let read = std::io::Read::read(&mut self.inner, buffer)?;
         self.sent += read as u64;
         if self.reported.elapsed() >= UPLOAD_REPORT_INTERVAL || self.sent >= self.total {
@@ -18297,6 +18495,89 @@ mod tests {
         assert!(worker.hd_upgrades.is_empty());
     }
 
+    /// One stopped before it went ends its work, and is dropped if it was
+    /// already on its way to the archive, with the copy made of its file.
+    #[tokio::test]
+    async fn an_attachment_stopped_before_it_goes_is_never_sent() {
+        const PEER: &str = super::receipt_tests::PEER;
+        let (mut worker, events, _inbox, _) = receipt_tests::worker();
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("copy.jpg");
+        std::fs::write(&copy, b"fixture").unwrap();
+        let reporter = worker.follow(PEER, Some(7));
+        let stop = || Command::CancelUpload {
+            chat: PEER.into(),
+            upload: 7,
+        };
+        worker.handle_command(stop()).await;
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::UploadCancelled { upload: 7, .. })
+        ));
+        assert!(follow_upload(reporter, async {}).await.is_none());
+
+        let mut row = receipt_tests::own_message("stopped", 1);
+        row.content = Content::Image {
+            caption: None,
+            media: Media {
+                mime: "image/jpeg".into(),
+                size: 7,
+                width: None,
+                height: None,
+                album: None,
+                path: Some(copy.clone()),
+                state: crate::model::MediaState::Idle,
+            },
+            motion: None,
+        };
+        worker
+            .handle_command(Command::Outbound {
+                chat: PEER.into(),
+                row: Box::new(row),
+                raw: Vec::new(),
+                upload: Some(7),
+            })
+            .await;
+        worker.handle_command(stop()).await;
+        assert!(events.try_recv().is_err(), "nothing more is said of it");
+        assert!(worker.archive.message(PEER, "stopped").unwrap().is_none());
+        assert!(!copy.exists());
+    }
+
+    /// An album is told of once, with those still coming then, and one left
+    /// alone goes as itself.
+    #[test]
+    fn an_album_counts_only_those_still_coming() {
+        const PEER: &str = super::receipt_tests::PEER;
+        let (commands, mut inbox) = tokio::sync::mpsc::unbounded_channel();
+        let album = |names: &[&str]| {
+            let paths: Vec<_> = names.iter().map(PathBuf::from).collect();
+            AlbumGoing::of(&paths, || "parent".to_owned())
+        };
+        let three = album(&["a.jpg", "b.jpg", "c.mp4"]).unwrap();
+        three.leave(false);
+        assert_eq!(three.join(&commands, PEER).as_deref(), Some("parent"));
+        let Ok(Command::AnnounceAlbum {
+            parent,
+            images,
+            videos,
+            ..
+        }) = inbox.try_recv()
+        else {
+            panic!("the album is told of before its first member goes");
+        };
+        assert_eq!((parent.as_str(), images, videos), ("parent", 1, 1));
+        assert_eq!(three.join(&commands, PEER).as_deref(), Some("parent"));
+
+        let pair = album(&["a.jpg", "b.jpg"]).unwrap();
+        pair.leave(false);
+        assert_eq!(pair.join(&commands, PEER), None);
+        assert!(inbox.try_recv().is_err());
+
+        assert!(album(&["a.jpg"]).is_none());
+        assert!(album(&["a.jpg", "notes.pdf"]).is_none());
+    }
+
     #[tokio::test]
     async fn newsletter_sends_are_rejected_before_reaching_the_client() {
         let (mut worker, events, _, _) = receipt_tests::worker();
@@ -21503,6 +21784,8 @@ mod receipt_tests {
             older_ids_match: false,
             interactive_sending: HashMap::new(),
             awaiting_ack: HashMap::new(),
+            send_turns: HashMap::new(),
+            uploading: HashMap::new(),
             early_acks: HashMap::new(),
             account_session: 0,
             link_previews_disabled: false,
@@ -24716,6 +24999,80 @@ mod receipt_tests {
         );
         worker.server_ack(&ack("other", "receipt", 90));
         assert_eq!(stamp(&worker, "other"), 300);
+    }
+
+    /// Two messages sent in one second, our clock five seconds behind: the
+    /// window is told of each move in an order that never shows the second
+    /// above the first, and one sent after that still goes below both.
+    #[test]
+    fn messages_sent_together_keep_their_order_as_the_server_answers() {
+        let (mut worker, events, _inbox, _wa) = worker();
+        let send = |worker: &mut Worker, id: &str, at: i64| {
+            worker.store_message(
+                Message {
+                    status: Delivery::Pending,
+                    ..own_message(id, at)
+                },
+                None,
+                None,
+            );
+        };
+        let answer = |worker: &mut Worker, id: &str, at: i64| {
+            worker.server_ack(
+                &wa_events::ServerAck::builder()
+                    .id(id.to_owned())
+                    .class("message".to_owned())
+                    .timestamp(whatsapp_rust::wacore::time::from_secs(at).unwrap())
+                    .build(),
+            );
+        };
+        send(&mut worker, "first", 100);
+        send(&mut worker, "second", 100);
+        while events.try_recv().is_ok() {}
+        answer(&mut worker, "first", 105);
+        let moves: Vec<(String, i64)> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter_map(|event| match event {
+                Event::MessageUpdated(message) => Some((message.id.clone(), message.timestamp)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            moves,
+            [("second".to_owned(), 105), ("first".to_owned(), 105)]
+        );
+        send(&mut worker, "third", 101);
+        answer(&mut worker, "second", 105);
+        answer(&mut worker, "third", 106);
+        let order: Vec<String> = worker
+            .archive
+            .messages(PEER, None, 10)
+            .unwrap()
+            .into_iter()
+            .map(|message| message.id)
+            .collect();
+        assert_eq!(order, ["first", "second", "third"]);
+    }
+
+    /// A chat's messages go out one after the other; another chat's do not
+    /// wait for them, and one that ends without sending lets the next go.
+    #[tokio::test]
+    async fn a_chats_messages_go_out_in_turn() {
+        let (mut worker, _events, _inbox, _wa) = worker();
+        let mut first = worker.send_turn(PEER);
+        let mut second = worker.send_turn(PEER);
+        let mut elsewhere = worker.send_turn("15550009999@s.whatsapp.net");
+        first.come().await;
+        elsewhere.come().await;
+        let (went, mut seen) = mpsc::unbounded_channel();
+        let next = tokio::spawn(async move {
+            second.come().await;
+            let _ = went.send(());
+        });
+        tokio::task::yield_now().await;
+        assert!(seen.try_recv().is_err(), "the second waits for the first");
+        drop(first);
+        assert_eq!(seen.recv().await, Some(()));
+        next.await.unwrap();
     }
 
     #[test]

@@ -151,6 +151,17 @@ pub fn create(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     });
 }
 
+/// Room above an answer's words in its row, and between the words and their
+/// bar: close enough that the bar reads as that answer's.
+const ANSWER_PAD: f32 = 6.0;
+/// How thick an answer's bar is.
+const ANSWER_BAR: f32 = 6.0;
+/// Room under an answer's bar, more than above it, so each bar stands with
+/// the answer over it rather than the one below.
+const ANSWER_FOOT: f32 = theme::SPACE_S;
+/// How tall the Show votes button is, down to the bubble's edge.
+const RESULTS_HEIGHT: f32 = 44.0;
+
 #[allow(clippy::too_many_arguments)]
 pub fn ballot(
     ui: &mut egui::Ui,
@@ -206,10 +217,10 @@ pub fn ballot(
                     (width - 58.0).max(50.0),
                     3,
                 );
-                // The ink of a short answer sits below the line box the row used
-                // to size itself from, and a click on the word missed the row.
+                // The whole row takes the click, the words and their bar too.
+                let words = label.size().y.max(18.0);
                 let (rect, response) = ui.allocate_exact_size(
-                    vec2(width, label.size().y.max(18.0) + 50.0),
+                    vec2(width, 2.0 * ANSWER_PAD + words + ANSWER_BAR + ANSWER_FOOT),
                     if enabled && state.can_vote && !pending {
                         Sense::click()
                     } else {
@@ -239,7 +250,11 @@ pub fn ballot(
                             Stroke::new(1.5, palette.secondary),
                         );
                     }
-                    label.paint(ui, pos2(rect.left() + 25.0, rect.top() + 6.0), palette.text);
+                    label.paint(
+                        ui,
+                        pos2(rect.left() + 25.0, rect.top() + ANSWER_PAD),
+                        palette.text,
+                    );
                     let count = state.counts.get(index).copied().unwrap_or_default();
                     ui.painter().text(
                         pos2(rect.right() - 5.0, center.y),
@@ -249,8 +264,8 @@ pub fn ballot(
                         palette.secondary,
                     );
                     let track = egui::Rect::from_min_size(
-                        pos2(rect.left() + 25.0, rect.bottom() - 12.0),
-                        vec2((width - 30.0).max(0.0), 6.0),
+                        pos2(rect.left() + 25.0, rect.top() + 2.0 * ANSWER_PAD + words),
+                        vec2((width - 30.0).max(0.0), ANSWER_BAR),
                     );
                     ui.painter()
                         .rect_filled(track, 3.0, palette.text.gamma_multiply(0.10));
@@ -363,9 +378,13 @@ pub fn results_button(
         return;
     };
     let enabled = state.voters > 0;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 39.0), Sense::hover());
-    let rect = rect.expand2(vec2(10.0, 0.0));
-    let rect = egui::Rect::from_min_max(rect.min, rect.max + vec2(0.0, 5.0));
+    // It reaches the bubble's own edges, past the room around its contents.
+    let margin = super::conversation::text_bubble_margin(palette);
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(width, RESULTS_HEIGHT - f32::from(margin.bottom)),
+        Sense::hover(),
+    );
+    let rect = rect + egui::Margin { top: 0, ..margin };
     let response = ui.interact(
         rect,
         super::conversation::bubble_id(&message.chat, &message.id).with("poll-results"),
@@ -389,8 +408,8 @@ pub fn results_button(
         ui.painter().rect_filled(
             rect,
             egui::CornerRadius {
-                sw: 10,
-                se: 10,
+                sw: super::conversation::bubble_radius(palette),
+                se: super::conversation::bubble_radius(palette),
                 ..Default::default()
             },
             palette.text.gamma_multiply(0.04),

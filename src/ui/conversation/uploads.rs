@@ -18,7 +18,8 @@ pub(super) const UPLOAD_FOOTER: f32 = 4.0 + 15.0;
 /// How a transcript's uploads are drawn: in `palette`'s style, in a bubble
 /// that may grow `bubble` wide, the caption's mentions named by `names`,
 /// with a row for the time where its message keeps one inside (`footer`),
-/// and flying from where they were staged when `fly`.
+/// and flying from where they were staged when `fly`. The one whose X was
+/// clicked is put in `cancelled`.
 #[derive(Clone, Copy)]
 pub(super) struct UploadLook<'a> {
     pub(super) palette: &'a Palette,
@@ -26,6 +27,8 @@ pub(super) struct UploadLook<'a> {
     pub(super) names: &'a dyn Fn(&str) -> String,
     pub(super) footer: bool,
     pub(super) fly: bool,
+    pub(super) locale: crate::i18n::Locale,
+    pub(super) cancelled: &'a std::cell::Cell<Option<crate::model::UploadId>>,
 }
 
 /// Attachments on their way, as your own messages at the end of the chat,
@@ -35,7 +38,8 @@ pub(super) struct UploadLook<'a> {
 /// whose icon is ringed by its progress, the caption under the one that
 /// carries it as its message shows it. One sent from the composer or a chat
 /// bubble flies there from its tile when `fly`; else it rises into place.
-/// Its message takes its place once it is in the archive.
+/// Its message takes its place once it is in the archive. Answers with the
+/// one the person asked to stop, if they did.
 pub(super) fn upload_rows(
     ui: &mut egui::Ui,
     palette: &Palette,
@@ -43,10 +47,10 @@ pub(super) fn upload_rows(
     names: &dyn Fn(&str) -> String,
     footer: bool,
     fly: bool,
-) {
-    let Some(first) = uploads.first() else {
-        return;
-    };
+    locale: crate::i18n::Locale,
+) -> Option<crate::model::UploadId> {
+    let first = uploads.first()?;
+    let cancelled = std::cell::Cell::new(None);
     // The ring turns while anything is on its way.
     ui.ctx().request_repaint();
     // Its message, once it arrives, takes its place without popping in.
@@ -59,6 +63,8 @@ pub(super) fn upload_rows(
         names,
         footer,
         fly,
+        locale,
+        cancelled: &cancelled,
     };
     let mut rest = uploads;
     while let Some(upload) = rest.first() {
@@ -68,18 +74,55 @@ pub(super) fn upload_rows(
         });
         let (run, after) = rest.split_at(members.max(1));
         rest = after;
-        ui.add_space(RUN_GAP);
+        ui.add_space(run_gap(look.palette));
         if run.len() > 1 {
             upload_album(ui, look, run);
         } else {
             upload_row(ui, look, upload);
         }
     }
+    cancelled.get()
+}
+
+/// Makes the disc an upload's ring turns on, `reach` across, the button that
+/// stops it, with its X. Answers how lit the pointer has made it.
+fn cancel_target(
+    ui: &egui::Ui,
+    look: UploadLook<'_>,
+    upload: &crate::model::Upload,
+    center: egui::Pos2,
+    reach: f32,
+) -> f32 {
+    let label = crate::i18n::gettext(look.locale, "Cancel sending");
+    let id = ui.id().with(("upload-cancel", upload.id));
+    let response = ui.interact(
+        Rect::from_center_size(center, Vec2::splat(reach)),
+        id,
+        Sense::click(),
+    );
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, id, response.rect, reach / 2.0);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), label.as_ref())
+    });
+    let lit = theme::animate(
+        ui.ctx(),
+        id.with("hover"),
+        response.hovered() || response.has_focus(),
+        theme::MOTION_QUICK,
+    );
+    if response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(label.as_ref())
+        .clicked()
+    {
+        look.cancelled.set(Some(upload.id));
+    }
+    lit
 }
 
 /// One attachment on its way, on its own.
 pub(super) fn upload_row(ui: &mut egui::Ui, look: UploadLook<'_>, upload: &crate::model::Upload) {
-    let palette = look.palette;
     let id = ui.id().with(("upload", upload.id));
     let shown =
         ui.ctx()
@@ -88,7 +131,7 @@ pub(super) fn upload_row(ui: &mut egui::Ui, look: UploadLook<'_>, upload: &crate
     if upload.kind == crate::model::UploadKind::Sticker
         && let Some(crate::model::UploadPreview::File(path)) = &upload.preview
     {
-        upload_sticker(ui, palette, upload, path);
+        upload_sticker(ui, look, upload, path);
         return;
     }
     let now = ui.input(|input| input.time);
@@ -192,7 +235,7 @@ pub(super) fn upload_album(
             Vec2::splat(side),
         );
         let fraction = upload_fraction(ui, member);
-        paint_upload_media(ui, palette, member, tile, corners, fraction, eased);
+        paint_upload_media(ui, look, member, tile, corners, fraction, eased);
         if let Some((from, started)) = flight {
             fly_from_composer(ui, start, &member.chat, from, tile, now - started);
         }
@@ -261,7 +304,7 @@ pub(super) fn upload_texture(
 }
 
 /// The side of the "sending" chip under a sticker on its way.
-pub(super) const STICKER_CHIP: f32 = 22.0;
+pub(super) const STICKER_CHIP: f32 = 28.0;
 /// How much a sticker on its way is faded, until its message arrives.
 pub(super) const STICKER_WAITING_FADE: f32 = 0.25;
 /// How long after a sticker on its way was last drawn its message may take
@@ -311,15 +354,17 @@ pub(super) fn sticker_texture(
 }
 
 /// A sticker on its way: drawn where its message will be, at the right edge
-/// without a bubble, faded a little with a turning ring beside it. It pops
+/// without a bubble, faded a little with a turning ring beside it, whose X
+/// stops it. It pops
 /// out of its bottom right corner as a sent bubble does, once; its message
 /// carries that pop on when it takes the sticker's place.
 pub(super) fn upload_sticker(
     ui: &mut egui::Ui,
-    palette: &Palette,
+    look: UploadLook<'_>,
     upload: &crate::model::Upload,
     path: &Path,
 ) {
+    let palette = look.palette;
     let square = Vec2::splat(STICKER_SIDE);
     let texture = sticker_texture(ui, path, Rect::from_min_size(ui.cursor().min, square));
     let size = texture.map_or(square, |(_, natural)| fit_sticker(natural.x, natural.y));
@@ -374,16 +419,24 @@ pub(super) fn upload_sticker(
             rect.right_bottom() - Vec2::splat(STICKER_CHIP + 4.0),
             Vec2::splat(STICKER_CHIP),
         );
+        let lit = cancel_target(ui, look, upload, chip.center(), STICKER_CHIP);
         painter.circle_filled(
             chip.center(),
             STICKER_CHIP / 2.0,
-            Color32::from_black_alpha((120.0 * opacity) as u8),
+            Color32::from_black_alpha(((120.0 + 60.0 * lit) * opacity) as u8),
         );
         progress_ring(
             ui,
             chip.center(),
-            STICKER_CHIP / 2.0 - 5.0,
+            STICKER_CHIP / 2.0 - 3.0,
             None,
+            Color32::WHITE.gamma_multiply(opacity),
+        );
+        theme::paint_icon(
+            ui,
+            Icon::X,
+            Rect::from_center_size(chip.center(), Vec2::splat(13.0)),
+            13.0,
             Color32::WHITE.gamma_multiply(opacity),
         );
     }
@@ -446,7 +499,7 @@ pub(super) fn upload_picture(
     let picture = Rect::from_min_size(frame.min + Vec2::splat(rim), size);
     let corner = own_picture_corner(palette, captioned, video).round() as u8;
     let corners = CornerRadius::same(corner);
-    paint_upload_media(ui, palette, upload, picture, corners, fraction, eased);
+    paint_upload_media(ui, look, upload, picture, corners, fraction, eased);
     if let Some(caption) = caption {
         let at = pos2(
             frame.left() + f32::from(text.left),
@@ -506,6 +559,7 @@ pub(super) fn upload_caption(
         color: colours.text,
         secondary: colours.secondary,
         link: colours.link,
+        emoji: markup::emoji_sizes(BODY_SIZE),
         mention: colours.accent,
     };
     let mentions: Vec<markup::Mention> = upload
@@ -523,11 +577,11 @@ pub(super) fn upload_caption(
     })
 }
 
-/// An upload's picture in `rect`, dimmed, under its progress ring and an
-/// arrow, with how much has gone in its corner.
+/// An upload's picture in `rect`, dimmed, under its progress ring and the X
+/// that stops it, with how much has gone in its corner.
 pub(super) fn paint_upload_media(
     ui: &egui::Ui,
-    palette: &Palette,
+    look: UploadLook<'_>,
     upload: &crate::model::Upload,
     rect: Rect,
     corners: CornerRadius,
@@ -552,9 +606,9 @@ pub(super) fn paint_upload_media(
             } else {
                 Icon::Image
             };
-            painter.rect_filled(rect, corners, palette.surface);
+            painter.rect_filled(rect, corners, look.palette.surface);
             let place = Rect::from_center_size(rect.center(), Vec2::splat(28.0));
-            theme::paint_icon(ui, icon, place, 28.0, palette.secondary);
+            theme::paint_icon(ui, icon, place, 28.0, look.palette.secondary);
         }
     }
     // One already in the archive waits for the rest of its album, done.
@@ -567,10 +621,11 @@ pub(super) fn paint_upload_media(
         Color32::from_black_alpha((90.0 * eased) as u8),
     );
     let ring = Rect::from_center_size(rect.center(), Vec2::splat(UPLOAD_RING * 2.0 + 12.0));
+    let lit = cancel_target(ui, look, upload, ring.center(), ring.width());
     painter.circle_filled(
         ring.center(),
         UPLOAD_RING + 6.0,
-        Color32::from_black_alpha((110.0 * eased) as u8),
+        Color32::from_black_alpha(((110.0 + 60.0 * lit) * eased) as u8),
     );
     progress_ring(
         ui,
@@ -581,9 +636,9 @@ pub(super) fn paint_upload_media(
     );
     theme::paint_icon(
         ui,
-        Icon::ArrowUp,
-        Rect::from_center_size(ring.center(), Vec2::splat(18.0)),
-        18.0,
+        Icon::X,
+        Rect::from_center_size(ring.center(), Vec2::splat(20.0)),
+        20.0,
         Color32::WHITE.gamma_multiply(eased),
     );
     if let Some(fraction) = fraction {
@@ -608,9 +663,10 @@ pub(super) fn paint_upload_media(
 }
 
 /// A file or a sound on its way, laid out as its message will be: the file
-/// card, or the sound's player, as wide as its message's card, with its
-/// icon ringed by the progress and how much has gone, and the caption under
-/// it. Answers where the card or the player is drawn.
+/// card, or the sound's player, as wide as its message's card, with the X
+/// that stops it ringed by the progress where its icon will be, how much has
+/// gone, and the caption under it. Answers where the card or the player is
+/// drawn.
 pub(super) fn upload_card(
     ui: &mut egui::Ui,
     look: UploadLook<'_>,
@@ -667,10 +723,11 @@ pub(super) fn upload_card(
         card.shrink2(attachment_insets(palette).1)
     };
     let disc = pos2(content.left() + ATTACHMENT_DISC / 2.0, content.center().y);
+    let lit = cancel_target(ui, look, upload, disc, ATTACHMENT_DISC);
     painter.circle_filled(
         disc,
         ATTACHMENT_DISC / 2.0,
-        colours.accent.gamma_multiply(0.25 * eased),
+        colours.accent.gamma_multiply((0.25 + 0.15 * lit) * eased),
     );
     progress_ring(
         ui,
@@ -679,18 +736,9 @@ pub(super) fn upload_card(
         fraction,
         colours.accent.gamma_multiply(eased),
     );
-    // A sound's play button turns into its arrow while it goes; its own
-    // disc stands after the track.
-    let icon = match upload.kind {
-        crate::model::UploadKind::Image => Icon::Image,
-        crate::model::UploadKind::Video => Icon::Video,
-        crate::model::UploadKind::Audio => Icon::ArrowUp,
-        crate::model::UploadKind::Document => Icon::FileText,
-        crate::model::UploadKind::Sticker => Icon::Sticker,
-    };
     theme::paint_icon(
         ui,
-        icon,
+        Icon::X,
         Rect::from_center_size(disc, Vec2::splat(18.0)),
         18.0,
         colours.accent.gamma_multiply(eased),
@@ -944,13 +992,14 @@ pub(crate) fn pending_picture_size(ctx: &egui::Context, path: &std::path::Path) 
 /// style; [`WHATSAPP_WIDTH_SHARE`] and [`MESSAGES_WIDTH_SHARE`] are the
 /// others'.
 pub(super) const NOTHING_WIDTH_SHARE: f32 = 0.70;
-/// The widest our own bubble grows, however wide the transcript.
+/// The widest a bubble grows, however wide the transcript. Messages has no
+/// such limit: on the Mac its share of the width is the only one.
 pub(super) const OWN_BUBBLE_WIDEST: f32 = 560.0;
 
 /// How wide our own bubble may grow in a transcript `width` wide.
 pub(super) fn own_bubble_width(palette: &Palette, width: f32) -> f32 {
     let share = match palette.bubbles {
-        theme::BubbleStyle::Messages => MESSAGES_WIDTH_SHARE,
+        theme::BubbleStyle::Messages => return width * MESSAGES_WIDTH_SHARE,
         theme::BubbleStyle::Nothing => NOTHING_WIDTH_SHARE,
         theme::BubbleStyle::WhatsApp => WHATSAPP_WIDTH_SHARE,
     };
@@ -1046,7 +1095,7 @@ pub(super) fn own_album_margin(palette: &Palette, captioned: bool, _video: bool)
         theme::BubbleStyle::Messages | theme::BubbleStyle::WhatsApp if !captioned => Margin::ZERO,
         theme::BubbleStyle::Messages => MESSAGES_BUBBLE_MARGIN,
         theme::BubbleStyle::Nothing if captioned => NOTHING_TEXT_MARGIN,
-        theme::BubbleStyle::Nothing => Margin::same(NOTHING_ATTACHMENT_RIM),
+        theme::BubbleStyle::Nothing => Margin::same(ATTACHMENT_RIM),
         theme::BubbleStyle::WhatsApp => WHATSAPP_TEXT_MARGIN,
     }
 }
@@ -1055,8 +1104,7 @@ pub(super) fn own_album_margin(palette: &Palette, captioned: bool, _video: bool)
 /// [`bubble_margin`] gives it.
 pub(super) fn own_file_margin(palette: &Palette) -> Margin {
     match palette.bubbles {
-        theme::BubbleStyle::Messages => MESSAGES_BUBBLE_MARGIN,
-        theme::BubbleStyle::Nothing => Margin::same(NOTHING_ATTACHMENT_RIM),
+        theme::BubbleStyle::Messages | theme::BubbleStyle::Nothing => Margin::same(ATTACHMENT_RIM),
         theme::BubbleStyle::WhatsApp => WHATSAPP_TEXT_MARGIN,
     }
 }

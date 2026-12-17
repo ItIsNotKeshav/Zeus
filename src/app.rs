@@ -145,10 +145,24 @@ impl ScrollRoute {
     /// Picks the gesture's pane and takes its scrolling from elsewhere.
     /// `moved` is whether wheel input arrived this frame, `lifted` whether
     /// the fingers left the trackpad, and `gliding` whether fastframe-scroll's
-    /// glide is still adding to the scroll.
-    fn route(&mut self, ctx: &egui::Context, moved: bool, lifted: bool, gliding: bool) {
+    /// glide is still adding to the scroll. `covered` is whether a dialog, a
+    /// menu or a viewer lies over the panes: a gesture that was under way
+    /// when it opened ends there, rather than moving the pane behind it.
+    fn route(
+        &mut self,
+        ctx: &egui::Context,
+        moved: bool,
+        lifted: bool,
+        gliding: bool,
+        covered: bool,
+    ) {
         self.placed = std::mem::take(self.placing.get_mut().unwrap_or_else(|p| p.into_inner()));
         self.carry = None;
+        if covered {
+            self.owner = None;
+            self.last_input = None;
+            return;
+        }
         let now = ctx.input(|input| input.time);
         // Floating layers, such as menus and dialogs, are no pane.
         let under = ctx
@@ -801,7 +815,8 @@ pub struct App {
     /// wherever the pointer rests.
     #[cfg(any(test, feature = "demo"))]
     pub demo_carry: Option<String>,
-    /// Demo/test: hold a popup open for a screenshot: `title-menu` (the
+    /// Demo/test: hold a popup open for a screenshot: `edit-message` (our
+    /// newest text, edited in its bubble), `title-menu` (the
     /// chat list's title menu) or `accent-picker` (Appearance's colour
     /// wheel).
     #[cfg(any(test, feature = "demo"))]
@@ -2418,7 +2433,7 @@ impl App {
             color,
             // Messages draws its conversations on a plain background.
             doodles: self.settings.show_wallpaper
-                && self.palette.bubbles != crate::theme::BubbleStyle::Messages,
+                && self.palette.look != crate::theme::BubbleStyle::Messages,
             style: self.settings.doodle_style,
             intensity: self.settings.doodle_intensity,
             density: self.settings.doodle_density,
@@ -4654,6 +4669,18 @@ impl App {
                 upload,
                 message,
             } => self.end_upload(&chat, upload, message),
+            Event::UploadCancelled { chat, upload } => {
+                let caption = self
+                    .uploads
+                    .iter_mut()
+                    .find(|entry| entry.id == upload && entry.chat == chat)
+                    .and_then(|entry| entry.caption.take());
+                self.end_upload(&chat, upload, None);
+                // What was typed is not lost with the picture it went with.
+                if let Some(caption) = caption {
+                    self.restore_text(&chat, caption);
+                }
+            }
             Event::Typing {
                 chat,
                 sender,
@@ -8448,6 +8475,9 @@ impl App {
                     self.close_split_pane(&open, ctx);
                 }
             }
+            Action::CancelUpload { chat, upload } => {
+                self.backend.send(Command::CancelUpload { chat, upload });
+            }
             Action::CloseChat => {
                 self.close_info();
                 // A narrow window's Back from a picked call returns to the
@@ -10666,6 +10696,11 @@ impl App {
                 self.mark_settings_dirty();
                 ctx.request_repaint();
             }
+            Action::SetImessageStyle(on) => {
+                self.settings.imessage_style = on;
+                self.mark_settings_dirty();
+                self.apply_theme(ctx);
+            }
             Action::SetMotion(preference) => {
                 self.settings.motion_preference = preference;
                 crate::motion::set_preference(preference);
@@ -12686,13 +12721,8 @@ impl App {
         } else {
             self.scrolling.apply(ctx);
             self.route_scroll(ctx);
-            // Over a dialog, a menu or the image preview, the rows beneath
-            // must not follow the fingers.
-            let covered = self.dialog.is_some()
-                || self.image_preview.is_some()
-                || self.pdf_viewer.is_some()
-                || self.markdown_viewer.is_some()
-                || egui::Popup::is_any_open(ctx);
+            // The rows beneath must not follow the fingers.
+            let covered = self.panes_covered(ctx);
             crate::ui::swipe::update(ctx, covered);
             Self::paste_shift_insert(ctx);
             self.take_drops_and_pastes(ctx);
@@ -13155,6 +13185,16 @@ impl App {
         }
     }
 
+    /// Whether a dialog, a menu, the image preview or a document viewer lies
+    /// over the chat list and the messages.
+    fn panes_covered(&self, ctx: &egui::Context) -> bool {
+        self.dialog.is_some()
+            || self.image_preview.is_some()
+            || self.pdf_viewer.is_some()
+            || self.markdown_viewer.is_some()
+            || egui::Popup::is_any_open(ctx)
+    }
+
     /// Keeps this frame's scrolling with the pane its gesture began over,
     /// after fastframe-scroll's axis lock and glide have had their say.
     fn route_scroll(&mut self, ctx: &egui::Context) {
@@ -13171,7 +13211,9 @@ impl App {
                 })
         });
         let gliding = self.scrolling.gliding();
-        self.scroll_route.route(ctx, moved, lifted, gliding);
+        let covered = self.panes_covered(ctx);
+        self.scroll_route
+            .route(ctx, moved, lifted, gliding, covered);
     }
 
     pub fn save_state(&mut self) {

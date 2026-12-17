@@ -15,6 +15,8 @@ use egui::text::LayoutJob;
 use egui::{Pos2, Rect, TextFormat};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod large;
+
 pub use fastframe_emoji::{PLACEHOLDER, only_emoji};
 
 /// Noto Color Emoji, behind the platform's font.
@@ -31,6 +33,10 @@ static IN_FRAME: AtomicBool = AtomicBool::new(cfg!(test));
 /// first emoji is laid out.
 pub fn draw_in_frame() {
     IN_FRAME.store(true, Ordering::Relaxed);
+}
+
+fn drawn_in_frame() -> bool {
+    IN_FRAME.load(Ordering::Relaxed)
 }
 
 /// The newest emoji version the bundled font draws in full (Noto Color
@@ -62,7 +68,7 @@ fn setup() {
     ONCE.call_once(|| {
         fastframe_emoji::EmojiSetup::default()
             .bundled(BUNDLED)
-            .synchronous(IN_FRAME.load(Ordering::Relaxed))
+            .synchronous(drawn_in_frame())
             .install();
     });
 }
@@ -110,7 +116,9 @@ pub fn append(
 /// Paints one emoji over `rect`, or its text when no font draws it.
 pub fn paint_cluster(ui: &egui::Ui, cluster: &str, rect: Rect) {
     setup();
-    fastframe_emoji::paint_cluster(ui, cluster, rect);
+    if !large::paint(ui, cluster, rect) {
+        fastframe_emoji::paint_cluster(ui, cluster, rect);
+    }
 }
 
 /// Builds an editor layout without changing character offsets. Emoji glyphs
@@ -125,8 +133,13 @@ pub fn editor_job(
 
 /// Paints the emoji over a galley's placeholders.
 pub fn paint(ui: &egui::Ui, galley: &egui::Galley, origin: Pos2, placements: &[String]) {
+    if placements.is_empty() {
+        return;
+    }
     setup();
-    fastframe_emoji::paint(ui, galley, origin, placements);
+    for (rect, cluster) in fastframe_emoji::placeholder_rects(galley).zip(placements) {
+        paint_cluster(ui, cluster, rect.translate(origin.to_vec2()));
+    }
 }
 
 #[cfg(test)]

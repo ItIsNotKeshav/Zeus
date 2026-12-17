@@ -96,6 +96,25 @@ fn search_card_layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Foreground, egui::Id::new("chat-search-card"))
 }
 
+/// Keeps the panels open over the chat above a layer of the chat's own that
+/// appears after them.
+pub(super) fn raise_open(ctx: &egui::Context) {
+    for layer in [
+        search_card_layer(),
+        egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("chat-search-overlay"),
+        ),
+    ]
+    .into_iter()
+    .chain(super::info::layers())
+    {
+        if ctx.memory(|memory| memory.areas().visible_last_frame(&layer)) {
+            ctx.move_to_top(layer);
+        }
+    }
+}
+
 /// How wide a card over the chat is: the info card's and the search's.
 pub(super) const CARD_WIDTH: f32 = 400.0;
 

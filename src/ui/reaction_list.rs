@@ -1,6 +1,6 @@
 //! Who reacted to a message, and with what: opened from its reaction pill.
 
-use egui::{Align, Layout, Sense, vec2};
+use egui::{Sense, vec2};
 
 use super::conversation::{own_reaction, reaction_choice};
 use super::widgets;
@@ -11,10 +11,13 @@ use crate::theme::{self, Icon};
 
 const ROW: f32 = 42.0;
 /// People shown before the list scrolls.
-const MAX_ROWS: usize = 3;
+const MAX_ROWS: usize = 6;
 /// Width of the popup's content, and its frame's margin.
 const WIDTH: f32 = 270.0;
 const MARGIN: i8 = 16;
+/// Height of the count and one row of chips over the people, with the space
+/// between them.
+const HEAD: f32 = 72.0;
 
 /// The distinct emoji of `message`'s reactions, most used first.
 pub(crate) fn tally(message: &Message) -> Vec<(String, u32)> {
@@ -47,31 +50,17 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str) {
     };
     let counts = tally(&message);
     let total = message.reactions.len();
-    ui.horizontal(|ui| {
-        theme::text(
-            ui,
-            format!(
-                "{total} {}",
-                gettext(locale, if total == 1 { "reaction" } else { "reactions" })
-            ),
-            theme::semibold(theme::TEXT_CAPTION),
-            palette.text,
-        );
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if theme::icon_button(
-                ui,
-                Icon::X,
-                16.0,
-                palette.secondary,
-                palette.text,
-                &gettext(locale, "Close"),
-            )
-            .clicked()
-            {
-                app.actions.push(Action::CloseDialog);
-            }
-        });
-    });
+    // No Close button: a click outside the popup or Escape closes it, and
+    // nothing in it waits to be confirmed.
+    theme::text(
+        ui,
+        format!(
+            "{total} {}",
+            gettext(locale, if total == 1 { "reaction" } else { "reactions" })
+        ),
+        theme::semibold(theme::TEXT_CAPTION),
+        palette.text,
+    );
     ui.add_space(4.0);
     let own = own_reaction(&message).map(str::to_owned);
     ui.horizontal_wrapped(|ui| {
@@ -105,6 +94,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, chat: &str, id: &str) {
         .min_scrolled_height(height)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            // The rows carry their own room, and [`list_height`] counts
+            // nothing between them.
+            ui.spacing_mut().item_spacing.y = 0.0;
             for reaction in &message.reactions {
                 let name = app.display_name_or(&reaction.sender, None);
                 let picture = app.avatar(&reaction.sender);
@@ -280,7 +272,7 @@ fn tab(
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Height of the people list: up to three rows, then it scrolls. It eases
+/// Height of the people list: up to [`MAX_ROWS`], then it scrolls. It eases
 /// when reactions come or go.
 fn list_height(ctx: &egui::Context, rows: usize) -> f32 {
     let target = rows.clamp(1, MAX_ROWS) as f32 * ROW;
@@ -311,7 +303,7 @@ pub fn popup(app: &mut App, ctx: &egui::Context, chat: &str, id: &str) {
         .and_then(|c| c.message(id))
         .map_or(0, |message| message.reactions.len());
     let outer_width = WIDTH + f32::from(MARGIN) * 2.0;
-    let outer_height = 92.0 + list_height(ctx, rows) + f32::from(MARGIN) * 2.0;
+    let outer_height = HEAD + list_height(ctx, rows) + f32::from(MARGIN) * 2.0;
     let anchor = ctx.data(|data| {
         data.get_temp::<egui::Rect>(super::conversation::bubble_id(chat, id).with("pill-rect"))
     });
@@ -361,5 +353,21 @@ pub fn popup(app: &mut App, ctx: &egui::Context, chat: &str, id: &str) {
     if clicked_outside || escape {
         ctx.data_mut(|data| data.insert_temp(area_id.with("shown"), false));
         app.actions.push(Action::CloseDialog);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The list has room for whole rows, so none is cut at its foot, and
+    /// scrolls past [`MAX_ROWS`].
+    #[test]
+    fn the_list_is_as_tall_as_its_rows() {
+        for (rows, shown) in [(0, 1), (1, 1), (4, 4), (MAX_ROWS, MAX_ROWS), (40, MAX_ROWS)] {
+            // A fresh context: the height eases between changes.
+            let ctx = egui::Context::default();
+            assert_eq!(list_height(&ctx, rows), shown as f32 * ROW, "{rows}");
+        }
     }
 }

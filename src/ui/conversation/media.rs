@@ -49,17 +49,25 @@ pub(super) const ATTACHMENT_LINE_GAP: f32 = 2.0;
 /// How wide a file card's open or download action is.
 pub(super) const ATTACHMENT_ACTION: f32 = 20.0;
 
+/// Whether `palette`'s style holds a file card with the even rim it gives a
+/// photo, as Zeus and Messages do.
+fn rimmed(palette: &Palette) -> bool {
+    palette.bubbles != theme::BubbleStyle::WhatsApp
+}
+
 /// The room around a file card inside its bubble, and inside the card around
-/// its contents. A Nothing bubble holds the card with the even rim it gives a
+/// its contents. A rimmed bubble holds the card with the even rim it gives a
 /// photo, and the card keeps the room a text bubble gives its text, so a file
 /// lines up with the messages around it.
 pub(super) fn attachment_insets(palette: &Palette) -> (Vec2, Vec2) {
-    if palette.bubbles == theme::BubbleStyle::Nothing {
+    if rimmed(palette) {
+        let text = text_bubble_margin(palette);
+        let rim = f32::from(ATTACHMENT_RIM);
         (
-            vec2(NOTHING_ATTACHMENT_RIM.into(), NOTHING_ATTACHMENT_RIM.into()),
+            Vec2::splat(rim),
             vec2(
-                f32::from(NOTHING_TEXT_MARGIN.left) - f32::from(NOTHING_ATTACHMENT_RIM),
-                f32::from(NOTHING_TEXT_MARGIN.top),
+                f32::from(text.left) - rim,
+                f32::from(text.top).max(f32::from(NOTHING_TEXT_MARGIN.top)),
             ),
         )
     } else {
@@ -68,27 +76,28 @@ pub(super) fn attachment_insets(palette: &Palette) -> (Vec2, Vec2) {
     }
 }
 
-/// How round a file card's corners are: inside a Nothing bubble, its
+/// How round a file card's corners are: inside a rimmed bubble, its
 /// corners less the rim, so the two curves run together.
 pub(super) fn attachment_radius(palette: &Palette) -> f32 {
-    if palette.bubbles == theme::BubbleStyle::Nothing {
-        f32::from(widgets::NOTHING_BUBBLE_RADIUS) - f32::from(NOTHING_ATTACHMENT_RIM)
+    if rimmed(palette) {
+        f32::from(bubble_radius(palette)) - f32::from(ATTACHMENT_RIM)
     } else {
         8.0
     }
 }
 
 /// The room a file bubble's text (the sender's name over the card and the
-/// caption under it) takes beyond the bubble's own. A Nothing bubble keeps
+/// caption under it) takes beyond the bubble's own. A rimmed bubble keeps
 /// only the thin rim round its card, so without this the words sat against
 /// the bubble's edge, left of the card's icon and of every text bubble's
 /// words. With it they start where the card's contents start.
 pub(super) fn attachment_text_margin(palette: &Palette, message: &Message) -> Margin {
-    if palette.bubbles != theme::BubbleStyle::Nothing || !compact_attachment_message(message) {
+    if !rimmed(palette) || !compact_attachment_message(message) {
         return Margin::ZERO;
     }
-    let side = NOTHING_TEXT_MARGIN.left - NOTHING_ATTACHMENT_RIM;
-    let end = NOTHING_TEXT_MARGIN.bottom - NOTHING_ATTACHMENT_RIM;
+    let text = text_bubble_margin(palette);
+    let side = text.left - ATTACHMENT_RIM;
+    let end = text.bottom - ATTACHMENT_RIM;
     Margin {
         left: side,
         right: side,
@@ -97,5 +106,5 @@ pub(super) fn attachment_text_margin(palette: &Palette, message: &Message) -> Ma
     }
 }
 
-/// The even rim of a Nothing bubble around a file card, as around a photo.
-pub(super) const NOTHING_ATTACHMENT_RIM: i8 = 6;
+/// The even rim of a bubble around a file card, as around a photo.
+pub(super) const ATTACHMENT_RIM: i8 = 6;

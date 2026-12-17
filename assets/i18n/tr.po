@@ -584,6 +584,44 @@ msgstr "Yanıtla"
 msgid "Reply privately"
 msgstr "Özel olarak yanıtla"
 
+#: src/ui/conversation/composer.rs
+#, rust-format
+msgid "Replying to {name}"
+msgstr "Yanıtlanan: {name}"
+
+#: src/ui/conversation/composer.rs
+msgid "Cancel reply (Esc)"
+msgstr "Yanıtı iptal et (Esc)"
+
+#: src/ui/conversation.rs src/ui/conversation/bubble.rs
+msgid "Editing message"
+msgstr "Mesaj düzenleniyor"
+
+#: src/ui/conversation.rs
+msgid "Stop editing (Esc)"
+msgstr "Düzenlemeyi bırak (Esc)"
+
+#: src/ui/conversation/uploads.rs
+msgid "Cancel sending"
+msgstr "Göndermeyi iptal et"
+
+#: src/ui/image_preview.rs
+#, rust-format
+msgid "{current} of {count}"
+msgstr "{current} / {count}"
+
+#: src/ui/settings/appearance.rs
+msgid "iMessage style"
+msgstr "iMessage stili"
+
+#: src/ui/settings/appearance.rs
+msgid "Tailed bubbles, a centred header and threaded replies, in this theme's colours."
+msgstr "Kuyruklu balonlar, ortalanmış başlık ve bağlantılı yanıtlar, bu temanın renkleriyle."
+
+#: src/ui/settings/appearance.rs
+msgid "The Messages theme always uses it."
+msgstr "Messages teması bunu her zaman kullanır."
+
 #: src/ui/conversation.rs:5642 src/ui/conversation.rs:5982
 msgid "Star"
 msgstr "Yıldızla"

@@ -1354,6 +1354,7 @@ mod tests {
                         secondary: Color32::GRAY,
                         link: Color32::LIGHT_BLUE,
                         mention: Color32::GREEN,
+                        emoji: crate::markup::emoji_sizes(14.5),
                     };
                     let laid = crate::markup::layout(ui, text, &[], &style, width);
                     *galley.borrow_mut() = Some(laid.galley);
@@ -1385,6 +1386,7 @@ mod tests {
                         secondary: Color32::GRAY,
                         link: Color32::LIGHT_BLUE,
                         mention: Color32::GREEN,
+                        emoji: crate::markup::emoji_sizes(14.5),
                     };
                     for text in crate::demo::RTL_SELF_CHAT {
                         let laid = crate::markup::layout(ui, text, &[], &style, 400.0);
