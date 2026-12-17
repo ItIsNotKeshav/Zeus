@@ -301,6 +301,32 @@ async fn push_favorite(client: &Client, push: FavoritePush) -> Result<Vec<u8>, S
 
 /// A chat sticker's content hash, so copies from different messages count
 /// once, or its path when the message carries no hash.
+/// A listed sticker's sound that has not been downloaded: WhatsApp fetches a
+/// sound sticker's track only when it is played, so a received one can sit
+/// in Recent or Received without it.
+pub(super) struct UnfetchedSound {
+    chat: ChatId,
+    id: String,
+    audio: wa::message::AudioMessage,
+}
+
+/// The sound a listed sticker's message carries but its file lacks.
+fn unfetched_sound(sticker: &crate::archive::ArchivedSticker) -> Option<UnfetchedSound> {
+    if super::super::sticker_store::sound_for(&sticker.path).is_some() {
+        return None;
+    }
+    let message = wa::Message::decode_from_slice(sticker.raw.as_deref()?).ok()?;
+    let audio = super::sticker_audio_of(message.base_message())?;
+    if attachment_is_too_large(audio.file_length) {
+        return None;
+    }
+    Some(UnfetchedSound {
+        chat: sticker.chat.clone(),
+        id: sticker.id.clone(),
+        audio: audio.clone(),
+    })
+}
+
 fn archived_hash(sticker: &crate::archive::ArchivedSticker) -> String {
     sticker
         .raw
@@ -338,11 +364,15 @@ impl Worker {
                 }
             }
         }
+        let mut unfetched = HashMap::new();
         match self.archive.recent_stickers(80, true) {
             Ok(rows) => {
                 for sticker in rows {
                     let hash = archived_hash(&sticker);
                     if !hidden(&hash, sticker.last_used) && seen.insert(hash.clone()) {
+                        if let Some(sound) = unfetched_sound(&sticker) {
+                            unfetched.insert(sticker.path.clone(), sound);
+                        }
                         list.push((sticker.last_used, sticker.path, hash));
                     }
                 }
@@ -373,8 +403,13 @@ impl Worker {
                 Ok(rows) => rows
                     .into_iter()
                     .filter(|sticker| seen.insert(archived_hash(sticker)))
-                    .map(|sticker| sticker.path)
                     .take(RECEIVED_SHELF)
+                    .map(|sticker| {
+                        if let Some(sound) = unfetched_sound(&sticker) {
+                            unfetched.insert(sticker.path.clone(), sound);
+                        }
+                        sticker.path
+                    })
                     .collect(),
                 Err(error) => {
                     log::warn!("could not list received stickers: {error}");
@@ -390,12 +425,58 @@ impl Worker {
             .cloned()
             .collect();
         let emojis = self.sticker_emojis(&listed);
+        let sounds = listed
+            .into_iter()
+            .filter(|path| {
+                unfetched.contains_key(path)
+                    || super::super::sticker_store::sound_for(path).is_some()
+            })
+            .collect();
+        self.unfetched_sounds = unfetched;
         self.emit(Event::Stickers {
             favorites,
             packs,
             recent,
             received,
             emojis,
+            sounds,
+        });
+    }
+
+    /// Runs `then`, a send, save or filing of the sticker at `path`, once
+    /// the sound its message carries is downloaded beside it, so the
+    /// sticker goes with its sound. Without a sound to fetch it runs at once.
+    /// A sound that fails to arrive is left out, and the reader is told.
+    pub(super) fn with_sticker_sound(&mut self, path: &Path, then: Command) {
+        let sound = self.unfetched_sounds.remove(path);
+        let (Some(sound), Some(client)) = (sound, self.client.clone()) else {
+            let _ = self.commands.send(then);
+            return;
+        };
+        let Some(target) = super::super::sticker_store::downloaded_sound_path(path) else {
+            let _ = self.commands.send(then);
+            return;
+        };
+        let dir = self.dirs.media_cache_dir();
+        let commands = self.commands.clone();
+        let events = self.events.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let UnfetchedSound { chat, id, audio } = sound;
+            let result = with_attachment_deadline(
+                attachment_deadline(audio.file_length),
+                download_attachment(&client, &audio, &dir, &target, ATTACHMENT_DOWNLOAD_LIMIT),
+            )
+            .await;
+            if let Err(error) = &result {
+                log::warn!("could not fetch a sticker's sound: {error}");
+                let _ = events.send(Event::Info(
+                    "The sticker's sound could not be downloaded, so it goes without it".to_owned(),
+                ));
+                waker.wake();
+            }
+            let _ = commands.send(Command::StickerSoundDownloaded { chat, id, result });
+            let _ = commands.send(then);
         });
     }
 
@@ -1701,6 +1782,98 @@ mod tests {
             .insert_message(&message, Some(&raw))
             .expect("inserted");
         path
+    }
+
+    /// Archives a sound sticker someone sent, its picture downloaded and its
+    /// sound not, as a sound sticker is until it is played.
+    fn receive_sound_sticker(worker: &Worker, root: &Path, chat: &str, id: &str) -> PathBuf {
+        let path = receive_sticker(worker, root, chat, id, 40, &sticker_bytes(id));
+        let raw = {
+            let mut audio = wa::message::AudioMessage::default();
+            audio.mimetype = Some("audio/ogg; codecs=opus".to_owned());
+            audio.file_length = Some(4_096);
+            audio.media_key = Some(vec![7; 32]);
+            audio.direct_path = Some("/v/sound".to_owned());
+            let mut proto = wa::Message::default();
+            proto.sticker_message = MessageField::some({
+                let mut proto = wa::message::StickerMessage::default();
+                proto.file_sha256 =
+                    Some(<sha2::Sha256 as sha2::Digest>::digest(id.as_bytes()).to_vec());
+                proto.audio = Some(wa::message::sticker_message::Audio::AudioMessage(Box::new(
+                    audio,
+                )));
+                proto
+            });
+            proto
+        }
+        .encode_to_vec();
+        let message = worker
+            .archive
+            .message(chat, id)
+            .expect("reads")
+            .expect("kept");
+        worker
+            .archive
+            .insert_message(&message, Some(&raw))
+            .expect("replaced");
+        path
+    }
+
+    fn sounds_listed(events: &std::sync::mpsc::Receiver<Event>) -> Option<HashSet<PathBuf>> {
+        events
+            .try_iter()
+            .filter_map(|event| match event {
+                Event::Stickers { sounds, .. } => Some(sounds),
+                _ => None,
+            })
+            .last()
+    }
+
+    #[test]
+    fn a_received_sound_sticker_is_listed_as_one_before_its_sound_downloads() {
+        let (mut worker, root, events, _commands) = sticker_worker();
+        let chat = "a@s.whatsapp.net";
+        worker.archive.ensure_chat(chat, "A").expect("chat");
+        let silent = receive_sticker(
+            &worker,
+            root.path(),
+            chat,
+            "plain",
+            10,
+            &sticker_bytes("plain"),
+        );
+        let loud = receive_sound_sticker(&worker, root.path(), chat, "horn");
+
+        worker.emit_stickers();
+
+        assert_eq!(sounds_listed(&events), Some([loud.clone()].into()));
+        assert!(worker.unfetched_sounds.contains_key(&loud));
+        assert!(!worker.unfetched_sounds.contains_key(&silent));
+
+        // Once its sound is beside it, there is nothing left to fetch.
+        let track = crate::backend::sticker_store::downloaded_sound_path(&loud).expect("names");
+        std::fs::write(&track, b"OggS").expect("writes");
+        worker.emit_stickers();
+        assert_eq!(sounds_listed(&events), Some([loud.clone()].into()));
+        assert!(worker.unfetched_sounds.is_empty());
+    }
+
+    #[test]
+    fn saving_a_sound_sticker_offline_still_saves_it() {
+        let (mut worker, root, _events, mut commands) = sticker_worker();
+        let chat = "a@s.whatsapp.net";
+        worker.archive.ensure_chat(chat, "A").expect("chat");
+        let loud = receive_sound_sticker(&worker, root.path(), chat, "horn");
+        worker.emit_stickers();
+        worker.client = None;
+
+        worker.with_sticker_sound(&loud, Command::SaveSticker { path: loud.clone() });
+
+        assert!(worker.unfetched_sounds.is_empty(), "asked for once");
+        assert!(
+            matches!(commands.try_recv(), Ok(Command::SaveSticker { path }) if path == loud),
+            "with no connection the save goes ahead without the sound"
+        );
     }
 
     fn received_listed(events: &std::sync::mpsc::Receiver<Event>) -> Option<Vec<PathBuf>> {

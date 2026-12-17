@@ -910,6 +910,8 @@ pub struct App {
     pub sticker_search: String,
     /// Emojis each listed sticker is tagged with.
     pub sticker_emojis: std::collections::HashMap<PathBuf, Vec<String>>,
+    /// Listed stickers that play a sound, its track downloaded or not.
+    pub sticker_sounds: std::collections::HashSet<PathBuf>,
     /// Text in the "New pack" field.
     pub sticker_pack_name: String,
     /// The picture being made into a sticker.
@@ -1887,6 +1889,7 @@ impl App {
             sticker_shelf: StickerShelf::default(),
             sticker_search: String::new(),
             sticker_emojis: std::collections::HashMap::new(),
+            sticker_sounds: std::collections::HashSet::new(),
             sticker_pack_name: String::new(),
             sticker_pack_created: None,
             sticker_preview: None,
@@ -4719,6 +4722,7 @@ impl App {
                 recent,
                 received,
                 emojis,
+                sounds,
             } => {
                 self.stickers_saved = favorites;
                 self.sticker_packs = packs;
@@ -4731,6 +4735,7 @@ impl App {
                     return;
                 }
                 self.sticker_emojis = emojis;
+                self.sticker_sounds = sounds;
                 // Show a pack made here as soon as it exists. Packs list
                 // newest first, so the first match is the new one.
                 if let Some(name) = self.sticker_pack_created.take() {

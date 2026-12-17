@@ -64,6 +64,9 @@ pub struct ArchivedSticker {
     pub last_used: i64,
     pub path: std::path::PathBuf,
     pub raw: Option<Vec<u8>>,
+    /// The chat and id of the message the file was last seen in.
+    pub chat: String,
+    pub id: String,
 }
 
 pub struct Archive {
@@ -2028,7 +2031,7 @@ impl Archive {
     /// `rowid` beside `MAX` comes from the row holding the maximum).
     pub fn recent_stickers(&self, limit: usize, from_me: bool) -> Result<Vec<ArchivedSticker>> {
         let mut statement = self.connection.prepare(
-            "SELECT latest.path, latest.used, messages.raw
+            "SELECT latest.path, latest.used, messages.raw, messages.chat, messages.id
              FROM (
                  SELECT json_extract(content, '$.media.path') AS path,
                         MAX(timestamp) AS used, rowid AS winner
@@ -2049,6 +2052,8 @@ impl Archive {
                 last_used: row.get(1)?,
                 path: std::path::PathBuf::from(row.get::<_, String>(0)?),
                 raw: row.get(2)?,
+                chat: row.get(3)?,
+                id: row.get(4)?,
             })
         })?;
         Ok(rows

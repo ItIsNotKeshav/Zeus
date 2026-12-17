@@ -3235,6 +3235,7 @@ fn stickers_event(packs: Vec<StickerPack>) -> Event {
         recent: Vec::new(),
         received: Vec::new(),
         emojis: std::collections::HashMap::new(),
+        sounds: std::collections::HashSet::new(),
     }
 }
 
