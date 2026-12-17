@@ -403,6 +403,8 @@ impl App {
                 | Action::Download { .. }
                 | Action::DownloadMotion { .. }
                 | Action::OpenUrl(_)
+                | Action::ReadLink(_)
+                | Action::OpenInReader(_)
                 | Action::CopyText(_)
                 | Action::OpenFile(_)
                 | Action::ViewDocument { .. }

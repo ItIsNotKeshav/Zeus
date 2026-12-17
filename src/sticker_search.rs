@@ -2,7 +2,8 @@
 //!
 //! Stickers carry the emojis they express in their metadata. Typing 😂 finds
 //! stickers tagged 😂, typing "laugh" finds them through the emoji's name, and
-//! typing part of a pack's name lists that pack.
+//! typing part of a pack's name lists that pack. "sound" (or 🔊) finds sound
+//! stickers, alone or with other words.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -43,6 +44,15 @@ pub struct Library<'a> {
     pub packs: &'a [StickerPack],
     pub received: &'a [PathBuf],
     pub emojis: &'a HashMap<PathBuf, Vec<String>>,
+    /// The stickers that play a sound.
+    pub sounds: &'a HashSet<PathBuf>,
+}
+
+/// Whether a search word asks for sound stickers.
+fn asks_for_sound(word: &str) -> bool {
+    let word = word.to_lowercase();
+    matches!(word.as_str(), "sound" | "sounds")
+        || ["🔊", "🔉", "🔈"].contains(&plain(&word).as_str())
 }
 
 /// Stickers matching `query`, favorites and recent ones first, received ones
@@ -53,9 +63,14 @@ pub fn search(library: &Library<'_>, query: &str) -> Vec<PathBuf> {
         return Vec::new();
     }
     use unicode_segmentation::UnicodeSegmentation;
-    // Every word or emoji in the query must be matched by the sticker.
-    let terms: Vec<HashSet<String>> = query
+    let (sound, words): (Vec<&str>, Vec<&str>) = query
         .split_whitespace()
+        .partition(|word| asks_for_sound(word));
+    let sound = !sound.is_empty();
+    // Every word or emoji in the query must be matched by the sticker.
+    let terms: Vec<HashSet<String>> = words
+        .iter()
+        .copied()
         .flat_map(|word| {
             if emojis::get(word).is_some() || word.chars().all(|c| !c.is_alphanumeric()) {
                 word.graphemes(true).map(named_emojis).collect::<Vec<_>>()
@@ -72,11 +87,15 @@ pub fn search(library: &Library<'_>, query: &str) -> Vec<PathBuf> {
             .flatten()
             .map(|emoji| plain(emoji))
             .collect();
-        !emojis.is_empty()
-            && !terms.is_empty()
-            && terms
-                .iter()
-                .all(|term| term.iter().any(|emoji| emojis.contains(emoji)))
+        let named = terms
+            .iter()
+            .all(|term| term.iter().any(|emoji| emojis.contains(emoji)));
+        if sound {
+            // "sound" alone lists every sound sticker.
+            library.sounds.contains(path) && named
+        } else {
+            !emojis.is_empty() && !terms.is_empty() && named
+        }
     };
     let needle = query.to_lowercase();
     let mut seen = HashSet::new();
@@ -95,7 +114,7 @@ pub fn search(library: &Library<'_>, query: &str) -> Vec<PathBuf> {
     for pack in library.packs {
         if pack.name.to_lowercase().contains(&needle) {
             for path in &pack.stickers {
-                if seen.insert(path.clone()) {
+                if (!sound || library.sounds.contains(path)) && seen.insert(path.clone()) {
                     found.push(path.clone());
                 }
             }
@@ -146,6 +165,10 @@ mod tests {
             pack("Bom dia", &["/packs/Bom dia/1.webp"]),
         ];
         let received = [PathBuf::from("/received/cat.webp")];
+        let sounds: HashSet<PathBuf> = ["/packs/Ducks/1.webp", "/received/cat.webp"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
         search(
             &Library {
                 recent: &recent,
@@ -153,6 +176,7 @@ mod tests {
                 packs: &packs,
                 received: &received,
                 emojis: &emojis,
+                sounds: &sounds,
             },
             query,
         )
@@ -190,5 +214,18 @@ mod tests {
     #[test]
     fn a_sticker_only_in_received_is_found() {
         assert_eq!(library_search("🐱"), vec!["/received/cat.webp"]);
+    }
+
+    #[test]
+    fn sound_finds_the_sound_stickers_alone_or_with_other_words() {
+        assert_eq!(
+            library_search("sound"),
+            vec!["/packs/Ducks/1.webp", "/received/cat.webp"]
+        );
+        assert_eq!(library_search("Sounds"), library_search("🔊"));
+        // With an emoji or a word, only the sound stickers that match both.
+        assert_eq!(library_search("😂 sound"), vec!["/packs/Ducks/1.webp"]);
+        assert_eq!(library_search("sound cat"), vec!["/received/cat.webp"]);
+        assert!(library_search("sound frog").is_empty());
     }
 }

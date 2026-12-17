@@ -419,7 +419,7 @@ mod platform {
             return false;
         };
         let hwnd = HWND(handle.hwnd.get() as *mut _);
-        // The title bar is the system's, and stays solid: Glass moves the
+        // The system's title bar (`ZEUS_SYSTEM_FRAME`) stays solid: Glass moves the
         // window's material and nothing here, so the bar is the same colour
         // at every setting instead of turning the grey of Mica.
         let caption = colorref(palette.titlebar());
@@ -476,16 +476,17 @@ mod platform {
                 size_of_val(&backdrop) as u32,
             );
             // The backdrop shows only where the frame extends over the
-            // client area; all of it, while wanted. The custom title bar
-            // leaves the frame alone: without decorations the window has no
-            // caption for DWM to draw, and the buttons ZapFast draws sit in
-            // the client area over the same Mica.
-            let inset = if wanted { -1 } else { 0 };
+            // client area; all of it, while wanted. Where Zeus draws the title bar it
+            // comes up from the bottom edge, past any window's height: a frame
+            // extended from the top has DWM paint the system's own caption
+            // buttons in it, behind Zeus's.
+            let own_bar = fastframe_titlebar::enabled();
+            let inset = if wanted && !own_bar { -1 } else { 0 };
             let margins = MARGINS {
                 cxLeftWidth: inset,
                 cxRightWidth: inset,
                 cyTopHeight: inset,
-                cyBottomHeight: inset,
+                cyBottomHeight: if wanted && own_bar { 1 << 15 } else { inset },
             };
             let extended = DwmExtendFrameIntoClientArea(hwnd, &margins);
             wanted && set.is_ok() && extended.is_ok()

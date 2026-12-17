@@ -660,6 +660,9 @@ msgstr "Auswählen"
 msgid "Copy text"
 msgstr "Text kopieren"
 
+msgid "Open in Reader"
+msgstr "Im Reader öffnen"
+
 #: src/ui/conversation.rs:5650 src/ui/conversation.rs:6097
 msgid "Edit"
 msgstr "Bearbeiten"
@@ -696,6 +699,12 @@ msgstr "Speichern unter…"
 #: src/ui/conversation.rs:5658 src/ui/conversation.rs:6182
 msgid "Show in folder"
 msgstr "Im Ordner anzeigen"
+
+msgid "Open in new window"
+msgstr "In neuem Fenster öffnen"
+
+msgid "Open in default app"
+msgstr "In Standard-App öffnen"
 
 #: src/ui/conversation.rs:5659 src/ui/conversation.rs:6195
 msgid "Downloading…"

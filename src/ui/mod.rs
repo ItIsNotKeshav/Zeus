@@ -15,6 +15,7 @@ pub mod closing;
 pub mod controls;
 pub mod conversation;
 pub mod dialogs;
+pub mod documents;
 pub(crate) mod focus;
 pub mod frame;
 pub mod glass;
@@ -27,6 +28,7 @@ pub(crate) mod leaving;
 pub mod locations;
 pub mod lock;
 pub mod login;
+pub mod markdown;
 pub mod message_info;
 pub mod new_group;
 pub(crate) mod overscroll;
@@ -37,6 +39,7 @@ pub mod picker;
 pub mod polls;
 pub mod rail;
 pub mod reaction_list;
+pub mod reader;
 mod room;
 pub(crate) mod rounded_clip;
 pub mod scheduled;
@@ -92,6 +95,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         && app.recording.is_none()
         && app.image_preview.is_none()
         && app.pdf_viewer.is_none()
+        && app.markdown_viewer.is_none()
+        && app.reader.is_none()
         && app.picture_edit.is_none()
         && app.photo_crop.is_none()
         && app.sticker_view.is_none()
@@ -159,6 +164,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     image_preview::show(app, ctx);
     image_preview::show_sticker(app, ctx);
     pdf::show(app, ctx);
+    markdown::show(app, ctx);
+    reader::show(app, ctx);
     call::show(app, ctx);
     image_editor::show(app, ctx);
     if app.picture_edit.is_some() {
@@ -170,6 +177,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
     carry::show(app, ctx);
     split::drag(app, ctx);
     split::pop_out(app, ctx);
+    documents::show(app, ctx);
     bubbles::show(app, ctx);
     call_pip::show(app, ctx);
     focus_ring(app, ctx);
@@ -238,6 +246,9 @@ fn main_view(app: &mut App, ui: &mut egui::Ui, list_only: bool) {
         } else {
             chats::show(app, ui);
         }
+    }
+    if !narrow(ui.ctx()) {
+        frame::strip_beside_list(app, ui);
     }
     let search_overlay = pane::show(app, ui);
     // Captured after the list and a docked search pane, before the
@@ -549,6 +560,8 @@ fn central_frame(app: &App) -> Frame {
 fn history_buttons(app: &mut App, ctx: &egui::Context) {
     if app.image_preview.is_some()
         || app.pdf_viewer.is_some()
+        || app.markdown_viewer.is_some()
+        || app.reader.is_some()
         || app.dialog.is_some()
         || app.show_update
         || app.picker.is_some()

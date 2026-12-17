@@ -648,6 +648,9 @@ msgstr "选择"
 msgid "Copy text"
 msgstr "复制文本"
 
+msgid "Open in Reader"
+msgstr "在阅读器中打开"
+
 #: src/ui/conversation.rs:5650 src/ui/conversation.rs:6097
 msgid "Edit"
 msgstr "编辑"
@@ -684,6 +687,12 @@ msgstr "另存为…"
 #: src/ui/conversation.rs:5658 src/ui/conversation.rs:6182
 msgid "Show in folder"
 msgstr "在文件夹中显示"
+
+msgid "Open in new window"
+msgstr "在新窗口中打开"
+
+msgid "Open in default app"
+msgstr "在默认应用中打开"
 
 #: src/ui/conversation.rs:5659 src/ui/conversation.rs:6195
 msgid "Downloading…"

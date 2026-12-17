@@ -372,8 +372,8 @@ fn run() -> eframe::Result<()> {
     // GNOME under Wayland gives the window no frame, and winit's stand-in has
     // square corners and a grey bar: Zeus draws its own (`ui::frame`), with
     // the desktop's button layout read once, before the first window. On
-    // Windows it does so while Frameless window is on.
-    if zeus::ui::frame::wanted(settings.frameless_window) {
+    // Windows the title bar is Zeus's own too.
+    if zeus::ui::frame::wanted() {
         fastframe_titlebar::init();
         fastframe_titlebar::set_enabled(true);
     }
@@ -552,6 +552,8 @@ fn run() -> eframe::Result<()> {
                         taskbar: Default::default(),
                         #[cfg(target_os = "macos")]
                         pacer: zeus::pacing::for_display(),
+                        #[cfg(target_os = "macos")]
+                        control_click: Default::default(),
                         #[cfg(feature = "demo")]
                         shot,
                         #[cfg(feature = "demo")]
@@ -741,8 +743,8 @@ fn native_options(
         // Transparent where the Messages theme can show the desktop through
         // its sidebar; every other theme paints the window opaque.
         .with_transparent(transparent)
-        // No desktop frame where Zeus draws its own (`ui::frame`: GNOME, or
-        // Windows with Frameless window on).
+        // No desktop frame where Zeus draws its own (`ui::frame`: GNOME and
+        // Windows).
         .with_decorations(!fastframe_titlebar::enabled())
         .with_titlebar_shown(false)
         .with_title_shown(false);
@@ -799,6 +801,9 @@ struct Shell {
     /// wait for it (macOS 13 and later).
     #[cfg(target_os = "macos")]
     pacer: Option<zeus::pacing::Pacer<zeus::pacing::DisplayLink>>,
+    /// Sends a Control-click on as a right click, as Mac apps take it.
+    #[cfg(target_os = "macos")]
+    control_click: zeus::control_click::ControlClick,
     #[cfg(feature = "demo")]
     shot: Option<Shot>,
     #[cfg(feature = "demo")]
@@ -872,6 +877,8 @@ impl eframe::App for Shell {
         if let Some(pacer) = &mut self.pacer {
             pacer.hold();
         }
+        #[cfg(target_os = "macos")]
+        self.control_click.apply(input);
         // A maximized Windows window hides its sizing frame, which leaves the
         // interface that much closer to a shorter title bar: start it lower.
         let inset = zeus::window_inset::top(input);

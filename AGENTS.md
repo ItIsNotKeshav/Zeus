@@ -725,11 +725,12 @@ reading files blindly:
   in a draggable strip (`Slide`) or alone (`Overlay`), and the headers' tops
   drag the window
   (`frame::drags_headers`). Windows and macOS work the same way. On Windows
-  the setting itself decides the frame (`frame::wanted`, `apply_choice` sends
-  `ViewportCommand::Decorations` on a change): on, the window is made
-  undecorated and transparent and gets the same frame and round buttons at
-  the right (`frame::round_corners` keeps DWM from clipping it, or rounds a
-  window made opaque before the change); off, the system's frame. On macOS
+  the window is always made undecorated (`frame::wanted`), opaque, with DWM
+  rounding it and drawing its shadow (`frame::round_corners`). Square caption
+  buttons sit in a strip above the chat card (`frame::strip_beside_list`),
+  the list running to the window's top, and across a window without the list.
+  `frame::caption` draws them over every modal, so a screen that fills the
+  window lays itself out in `frame::under_caption`. On macOS
   `macos::traffic_lights` hides AppKit's traffic lights
   (`frame::traffic_lights_hidden`) and Slide down's strip centres them
   (`frame::traffic_lights_bar`). `theme::chrome_in_headers` is

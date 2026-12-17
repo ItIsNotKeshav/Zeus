@@ -52,13 +52,15 @@ use early_events::WaitingReaction;
 mod favorite_chats;
 mod group_admin;
 mod interactive;
-mod link_preview;
+pub(crate) mod link_preview;
 mod link_preview_setting;
 mod link_watch;
 mod new_group;
 mod phone_labels;
 mod photo_crop;
 pub(crate) use phone_labels::PhoneAnswer;
+#[cfg(test)]
+mod chat_open_bench;
 mod poll_history;
 mod polls;
 mod prefetch;
@@ -66,6 +68,7 @@ mod scheduled;
 mod star_recovery;
 mod sticker_pace;
 mod stickers;
+use stickers::UnfetchedSound;
 #[cfg(test)]
 mod write_batching;
 
@@ -340,6 +343,17 @@ async fn fetch_attachment_checked(
     }
 }
 
+/// Lets a sticker just written to the media cache `dir` share its bytes with
+/// the copies other messages hold. One that cannot stays a copy.
+async fn share_sticker(dir: &Path, path: &Path) {
+    let (dir, path) = (dir.to_path_buf(), path.to_path_buf());
+    let shared =
+        tokio::task::spawn_blocking(move || super::sticker_store::share_copy(&dir, &path)).await;
+    if let Ok(Err(error)) = shared {
+        log::debug!("a sticker keeps a copy of its own: {:?}", error.kind());
+    }
+}
+
 /// Publishes a complete attachment only after its download has been verified.
 async fn publish_attachment(temporary: &Path, path: &Path) -> Result<(), String> {
     // Windows does not replace an existing destination during rename. A stale
@@ -463,7 +477,7 @@ impl Drop for Staged {
 pub(crate) fn measure_media(dir: &Path) -> io::Result<crate::model::StorageStats> {
     let mut stats = crate::model::StorageStats::default();
     walk_media(dir, &mut |path, metadata| {
-        stats.add(path, metadata.len());
+        stats.add(path, super::sticker_store::disk_share(path, metadata.len()));
         Ok(())
     })?;
     Ok(stats)
@@ -502,7 +516,8 @@ pub(crate) fn prune_media(
         let used = metadata
             .accessed()
             .map_or(modified, |accessed| accessed.max(modified));
-        files.push((used, metadata.len(), path.to_path_buf()));
+        let len = super::sticker_store::disk_share(path, metadata.len());
+        files.push((used, len, path.to_path_buf()));
         Ok(())
     })?;
     // Oldest first.
@@ -701,8 +716,16 @@ async fn receipts_allowed(
     }
 }
 
-/// A sticker file's size and modification time, with the emojis read from it.
-type EmojiStamp = ((u64, Option<std::time::SystemTime>), Vec<String>);
+/// A sticker file's size and modification time, with what was read from it.
+type StickerStamp = ((u64, Option<std::time::SystemTime>), StickerTags);
+
+/// What the picker reads from a sticker's file.
+#[derive(Clone, Default)]
+struct StickerTags {
+    emojis: Vec<String>,
+    /// The picture alone, which two files tagged differently can share.
+    picture: Option<[u8; 32]>,
+}
 
 /// Downloadable recent sticker from the phone.
 struct PhoneSticker(wa::StickerMetadata);
@@ -787,6 +810,7 @@ pub async fn run(
     events: std::sync::mpsc::Sender<Event>,
     commands: mpsc::UnboundedSender<Command>,
     mut inbox: mpsc::UnboundedReceiver<Command>,
+    opens: Arc<super::ChatOpens>,
     waker: Waker,
 ) {
     let launched = Instant::now();
@@ -980,9 +1004,11 @@ pub async fn run(
         sticker_fetches: HashSet::new(),
         sticker_downloads: HashSet::new(),
         recent_hashes: HashMap::new(),
-        emoji_cache: HashMap::new(),
+        sticker_tags: HashMap::new(),
+        unfetched_sounds: HashMap::new(),
         favorite_fetches: HashSet::new(),
         sticker_pace: Default::default(),
+        favorites_unsearched: false,
         sticker_failed: HashSet::new(),
         sticker_download_failed: HashSet::new(),
         sticker_resume: false,
@@ -1030,19 +1056,28 @@ pub async fn run(
         recovering_since: None,
         last_watch: None,
         forward_queue: None,
+        opens,
     };
     worker.load_state();
-    worker.backfill();
-    worker.backfill_lottie_stickers();
-    worker.backfill_sound_stickers();
-    worker.backfill_extended_polls();
-    worker.backfill_media_albums();
-    worker.backfill_video_notes();
-    worker.backfill_view_once();
-    worker.backfill_motion_photos();
-    worker.backfill_hd_copies();
-    worker.backfill_group_status_mentions();
-    worker.backfill_interactive();
+    // The chat list is on screen from here, so a chat clicked while the rest
+    // of the launch runs is answered between its steps.
+    for backfill in [
+        Worker::backfill,
+        Worker::backfill_lottie_stickers,
+        Worker::backfill_sound_stickers,
+        Worker::backfill_extended_polls,
+        Worker::backfill_media_albums,
+        Worker::backfill_video_notes,
+        Worker::backfill_view_once,
+        Worker::backfill_motion_photos,
+        Worker::backfill_hd_copies,
+        Worker::backfill_group_status_mentions,
+        Worker::backfill_interactive,
+    ] {
+        worker.serve_chat_opens();
+        backfill(&mut worker);
+    }
+    worker.serve_chat_opens();
     // Checked a page at a time once the loop runs, so a chat opens at once.
     worker.start_media_sweep();
     discard_attachment_staging(&worker.dirs.media_cache_dir());
@@ -1051,15 +1086,40 @@ pub async fn run(
     // file never is: a favourite fetched when the process died would
     // otherwise stay there forever, this folder having no other sweep.
     discard_attachment_staging(&worker.dirs.saved_sticker_dir());
+    // Every message used to keep a copy of its own of the same sticker.
+    let media = worker.dirs.media_cache_dir();
+    std::thread::spawn(move || {
+        let (copies, freed) = super::sticker_store::share_copies(&media);
+        if copies > 0 {
+            log::info!(
+                "{copies} copies of stickers now share one file each, freeing {} MB",
+                freed / 1_000_000
+            );
+        }
+    });
     // The backfills and the media walk above read the archive end to end.
     worker.archive.release_memory();
     worker.start_bot().await;
-    // Nothing the interface asks for, opening a chat included, is answered
-    // before this point.
+    // Nothing the interface asks for but opening a chat is answered before
+    // this point.
     log::info!("worker ready in {:.1?} after launch", launched.elapsed());
-    let mut wa_events = wa_events;
+    serve(worker, inbox, wa_events).await;
+}
+
+/// The worker's loop: commands from the interface, protocol events and the
+/// timers, until a shutdown. A chat being opened goes ahead of all of them
+/// (see [`ChatOpens`]).
+async fn serve(
+    mut worker: Worker,
+    mut inbox: mpsc::UnboundedReceiver<Command>,
+    mut wa_events: mpsc::UnboundedReceiver<RuntimeEvent>,
+) {
+    let opens = worker.opens.clone();
     let mut tick = tokio::time::interval(link_watch::CHECK_INTERVAL);
     loop {
+        // Before anything else waiting: a reader clicked a chat and looks
+        // at its empty transcript until this answers.
+        worker.serve_chat_opens();
         let deadline = worker.sync_deadline;
         let scheduled_wait = worker.scheduled_wait();
         // Cloned before the select so its branches never borrow the worker: a live call is the only
@@ -1071,6 +1131,7 @@ pub async fn run(
             .and_then(|runtime| runtime.frames.clone());
         let mut ticked = false;
         tokio::select! {
+            () = opens.ready.notified() => {}
             command = inbox.recv() => {
                 match command {
                     Some(Command::Shutdown) | None => break,
@@ -1161,7 +1222,42 @@ pub async fn run(
     worker.stop_bot().await;
 }
 
+/// A chat open that waited this long behind other work is logged.
+const SLOW_CHAT_OPEN: Duration = Duration::from_millis(250);
+
 impl Worker {
+    /// Waits for `work`, which runs off this thread, answering the chats the
+    /// reader opens meanwhile. A large history chunk takes seconds to parse,
+    /// and nothing about that keeps the archive from being read.
+    async fn serving_chat_opens<T>(&mut self, work: impl Future<Output = T>) -> T {
+        let opens = self.opens.clone();
+        let mut work = std::pin::pin!(work);
+        loop {
+            tokio::select! {
+                done = &mut work => return done,
+                () = opens.ready.notified() => self.serve_chat_opens(),
+            }
+        }
+    }
+
+    /// Answers the chats the reader is opening, oldest first. Called at the
+    /// top of every turn of the loop and between the items of long work
+    /// (a batch of events, a history chunk's chats), so a click is answered
+    /// in about the time one item takes, however long the backlog.
+    fn serve_chat_opens(&mut self) {
+        while let Some((command, asked)) = self.opens.pop() {
+            let waited = asked.elapsed();
+            match command {
+                Command::LoadChat { chat, before } => self.load_chat(chat, before),
+                Command::LoadPins(chat) => self.emit_pins(&chat),
+                other => log::warn!("not a chat open: {other:?}"),
+            }
+            if waited >= SLOW_CHAT_OPEN {
+                log::info!("a chat open waited {waited:.1?} for the worker");
+            }
+        }
+    }
+
     /// Handles `first` and the events already waiting behind it, up to
     /// `EVENT_BATCH` or `EVENT_BATCH_TIME`, with their archive writes
     /// committed together. A first sync brings thousands of deletions and
@@ -1174,6 +1270,7 @@ impl Worker {
     ) {
         let batched = self.open_batch();
         self.runtime_event(first).await;
+        self.serve_chat_opens();
         let started = Instant::now();
         for _ in 1..EVENT_BATCH {
             if started.elapsed() >= EVENT_BATCH_TIME {
@@ -1183,6 +1280,7 @@ impl Worker {
                 break;
             };
             self.runtime_event(event).await;
+            self.serve_chat_opens();
         }
         self.close_batch(batched);
     }
@@ -1661,14 +1759,21 @@ struct Worker {
     sticker_fetches: HashSet<String>,
     /// Active chat-sticker downloads by chat and message id.
     sticker_downloads: HashSet<(ChatId, String)>,
-    /// Content hashes of the stickers last listed in Recent, by file.
-    recent_hashes: HashMap<PathBuf, String>,
-    /// Sticker emojis by file, with the size and time they were read at.
-    emoji_cache: HashMap<PathBuf, EmojiStamp>,
+    /// Content hashes of the stickers last listed in Recent, by file: its own
+    /// and those of the same picture left out beside it.
+    recent_hashes: HashMap<PathBuf, Vec<String>>,
+    /// Sticker emojis and pictures by file, with the size and time they were
+    /// read at.
+    sticker_tags: HashMap<PathBuf, StickerStamp>,
+    /// Listed stickers whose message carries a sound not downloaded yet, by
+    /// file: fetched once the sticker is sent, saved or filed in a pack.
+    unfetched_sounds: HashMap<PathBuf, UnfetchedSound>,
     /// Favorite stickers being fetched from the phone's list, by hash.
     favorite_fetches: HashSet<String>,
     /// Favorites waiting for their turn, and the pause the server asked for.
     sticker_pace: sticker_pace::Pace,
+    /// The phone replayed its favorites; the next tick looks for their files.
+    favorites_unsearched: bool,
     /// Recent stickers whose download failed this session, not asked again.
     sticker_failed: HashSet<String>,
     /// Chat stickers whose picker download failed this session, not asked
@@ -1715,6 +1820,8 @@ struct Worker {
     avatar_gate: Arc<tokio::sync::Semaphore>,
     /// Serial forward in flight. The next send waits for the running one.
     forward_queue: Option<ForwardQueue<ForwardJob>>,
+    /// Chats the reader is opening, answered before anything else waiting.
+    opens: Arc<super::ChatOpens>,
     call: Option<calls::CallRuntime>,
     /// Group calls ringing on the phone that this device does not join while group calls are off
     /// (`calls::GROUP_CALLS_ENABLED`): kept only so each is filed in its group as it ends, as a
@@ -2264,6 +2371,7 @@ impl Worker {
             if !path.starts_with(&cache) {
                 continue;
             }
+            super::sticker_store::release_share(&cache, &path);
             if let Err(error) = std::fs::remove_file(path)
                 && error.kind() != std::io::ErrorKind::NotFound
             {
@@ -6507,7 +6615,8 @@ impl Worker {
                 self.answer_older(filed, session.as_deref());
             }
         } else {
-            let parsed = tokio::task::spawn_blocking(move || parse_history(&compressed)).await;
+            let parsing = tokio::task::spawn_blocking(move || parse_history(&compressed));
+            let parsed = self.serving_chat_opens(parsing).await;
             match parsed {
                 Ok(Ok(mut parsed)) => {
                     if !on_demand {
@@ -6576,8 +6685,8 @@ impl Worker {
         C: AsRef<[u8]> + Clone + Send + 'static,
     {
         let first = compressed.clone();
-        let prelude =
-            tokio::task::spawn_blocking(move || parse_history_prelude(first.as_ref())).await;
+        let parsing = tokio::task::spawn_blocking(move || parse_history_prelude(first.as_ref()));
+        let prelude = self.serving_chat_opens(parsing).await;
         let (prelude, pairs) = match prelude {
             Ok(Ok(prelude)) => prelude,
             Ok(Err(error)) => {
@@ -6600,7 +6709,7 @@ impl Worker {
         let mut filed = Vec::new();
         let (mut received, mut messages, mut votes) = (0, 0, 0);
         let mut deferred = 0;
-        while let Some(chat) = chats.recv().await {
+        while let Some(chat) = self.serving_chat_opens(chats.recv()).await {
             // An archived chat waits until the main chats are filed (see
             // `archived_sync`); the prelude already learned its ids.
             let chat = if on_demand {
@@ -6621,6 +6730,7 @@ impl Worker {
                 log_history_chat(&chat);
             }
             filed.extend(self.apply_history_chat(chat, !on_demand, &mut media_changed_in));
+            self.serve_chat_opens();
         }
         self.resume_search_index(paused);
         // The first pass read the same bytes through, so the second does not
@@ -6750,6 +6860,7 @@ impl Worker {
         let mut filed = Vec::new();
         for chat in parsed.chats {
             filed.extend(self.apply_history_chat(chat, metadata, &mut media_changed_in));
+            self.serve_chat_opens();
         }
         self.finish_history(&filed, media_changed_in);
         filed
@@ -8189,8 +8300,27 @@ impl Worker {
                 path,
                 quoting,
                 upload,
-            } => self.send_sticker(chat, path, quoting, upload),
-            Command::SaveSticker { path } => self.favorite_sticker(&path),
+            } => {
+                if self.unfetched_sounds.contains_key(&path) {
+                    let at = path.clone();
+                    let then = Command::SendSticker {
+                        chat,
+                        path,
+                        quoting,
+                        upload,
+                    };
+                    self.with_sticker_sound(&at, then);
+                } else {
+                    self.send_sticker(chat, path, quoting, upload)
+                }
+            }
+            Command::SaveSticker { path } => {
+                if self.unfetched_sounds.contains_key(&path) {
+                    self.with_sticker_sound(&path.clone(), Command::SaveSticker { path });
+                } else {
+                    self.favorite_sticker(&path)
+                }
+            }
             Command::RemoveRecentSticker { path } => self.remove_recent_sticker(&path),
             Command::ForgetSticker { path } => self.unfavorite_sticker(&path),
             Command::FavoritePushed {
@@ -9097,7 +9227,15 @@ impl Worker {
             } => {
                 // Restrict changes to folders in the pack directory.
                 let root = self.packs_dir();
-                if pack.starts_with(&root) && pack != root {
+                if member && self.unfetched_sounds.contains_key(&sticker) {
+                    let at = sticker.clone();
+                    let then = Command::SetStickerPack {
+                        pack,
+                        sticker,
+                        member,
+                    };
+                    self.with_sticker_sound(&at, then);
+                } else if pack.starts_with(&root) && pack != root {
                     if let Err(error) = super::sticker_store::set_member(&pack, &sticker, member) {
                         log::warn!("could not file a sticker in its pack: {error}");
                     }
@@ -10751,8 +10889,8 @@ impl Worker {
         if before.is_none()
             && ChatKind::from_id(&chat) == ChatKind::Direct
             && chat != self.me()
-            && self.presence_subscribed.insert(chat.clone())
             && let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(&chat))
+            && self.presence_subscribed.insert(chat.clone())
         {
             tokio::spawn(async move {
                 if let Err(error) = client.presence().subscribe(jid).await {
@@ -11077,6 +11215,12 @@ impl Worker {
                 }
             })
             .await;
+            // The reader's own folder is theirs: its files stay apart.
+            if let Ok(path) = &result
+                && !own_folder
+            {
+                share_sticker(&dir, path).await;
+            }
             let _ = commands.send(Command::Downloaded {
                 card,
                 chat,
@@ -11204,6 +11348,9 @@ impl Worker {
                 download_attachment(&client, &audio, &dir, &path, ATTACHMENT_DOWNLOAD_LIMIT),
             )
             .await;
+            if let Ok(path) = &result {
+                share_sticker(&dir, path).await;
+            }
             let _ = commands.send(Command::StickerSoundDownloaded { chat, id, result });
         });
     }
@@ -12617,6 +12764,9 @@ impl Worker {
                 let (mut row, raw) =
                     quoted_outbound(&client, &chat, &me, &dir, prepared, None, Vec::new(), quote)
                         .await?;
+                if let Some(path) = row.content.media().and_then(|media| media.path.as_ref()) {
+                    share_sticker(&dir, path).await;
+                }
                 // Kept beside the sent sticker, so it plays at once and goes
                 // with the message.
                 if let Some(sound) = sound
@@ -21671,9 +21821,11 @@ mod receipt_tests {
             sticker_fetches: HashSet::new(),
             sticker_downloads: HashSet::new(),
             recent_hashes: HashMap::new(),
-            emoji_cache: HashMap::new(),
+            sticker_tags: HashMap::new(),
+            unfetched_sounds: HashMap::new(),
             favorite_fetches: HashSet::new(),
             sticker_pace: Default::default(),
+            favorites_unsearched: false,
             sticker_failed: HashSet::new(),
             sticker_download_failed: HashSet::new(),
             sticker_resume: false,
@@ -21722,6 +21874,7 @@ mod receipt_tests {
             recovering_since: None,
             last_watch: None,
             forward_queue: None,
+            opens: Default::default(),
         };
         worker.archive.set_meta("me_pn", ME).unwrap();
         (worker, events_rx, inbox, wa_events)

@@ -611,18 +611,13 @@ impl Palette {
             } else {
                 MESSAGES_BLUE_LIGHT
             };
-            // An accent of your own replaces the blue, and is the deeper end.
+            // An accent of your own replaces the blue. Its deeper end comes
+            // from the bubble's colour alone: inside a bubble (`on_bubble`)
+            // the accent is the text's ink, which shaded every bubble to grey.
             let bottom = if self.bubble_out == blue[0] {
                 blue[1]
             } else {
-                // The deeper end holds the text the top carries too.
-                let on = self.messages_own_text();
-                let behind = if on == Color32::WHITE {
-                    Color32::BLACK
-                } else {
-                    Color32::WHITE
-                };
-                readable_on(on, self.accent, behind, 4.5)
+                deeper_shade(self.bubble_out, self.messages_own_text())
             };
             (self.bubble_out, bottom)
         })
@@ -2812,6 +2807,32 @@ pub fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
+/// The deeper end of a bubble's gradient from `top`, as Messages runs cyan
+/// into blue: a little darker and richer, its hue leaning to the nearest of
+/// red, green and blue, which are darker than the hues between them (yellow
+/// runs to amber, purple to blue). Never toward grey, and only as far as
+/// `text` still reads on it at 4.5:1.
+fn deeper_shade(top: Color32, text: Color32) -> Color32 {
+    const LEAN: f32 = 9.0 / 360.0;
+    let part = |value: u8| f32::from(value) / 255.0;
+    // As the eye spaces them (gamma), where a small step stays small.
+    let (hue, saturation, value) =
+        egui::ecolor::hsv_from_rgb([part(top.r()), part(top.g()), part(top.b())]);
+    let nearest = (hue * 3.0).round() / 3.0;
+    let [r, g, b] = egui::ecolor::rgb_from_hsv((
+        (hue + (nearest - hue).clamp(-LEAN, LEAN)).rem_euclid(1.0),
+        (saturation * 1.2).min(1.0),
+        value * if text == Color32::WHITE { 0.85 } else { 0.97 },
+    ))
+    .map(|part| (part * 255.0).round() as u8);
+    let deep = Color32::from_rgb(r, g, b);
+    (0..=20)
+        .rev()
+        .map(|step| blend(top, deep, step as f32 / 20.0))
+        .find(|shade| contrast(*shade, text) >= 4.5)
+        .unwrap_or(top)
+}
+
 /// WCAG contrast ratio between two opaque colours, from 1 to 21.
 pub fn contrast(a: Color32, b: Color32) -> f32 {
     fn luminance(color: Color32) -> f32 {
@@ -3427,6 +3448,35 @@ mod tests {
             assert!(white(inside.text), "dark {}: text", palette.dark);
             assert!(white(inside.link), "dark {}: link", palette.dark);
             assert_eq!(inside.accent, Color32::WHITE);
+        }
+    }
+
+    /// An accent of your own shades your Messages bubbles to a deeper tone of
+    /// itself, the same inside a bubble, where the palette's accent is the
+    /// text's ink: yellow used to run to grey down the view.
+    #[test]
+    fn messages_accents_shade_to_a_deeper_tone_not_to_grey() {
+        use crate::chat_themes::{Accent, ChatTheme};
+        let spread = |c: Color32| {
+            let [r, g, b, _] = c.to_array();
+            f32::from(r.max(g).max(b) - r.min(g).min(b))
+        };
+        for dark in [true, false] {
+            for accent in Accent::ALL {
+                let palette = ChatTheme::Messages.palette(dark, accent);
+                let name = format!("dark={dark} {accent:?}");
+                let (top, bottom) = palette.bubble_out_gradient().expect("a gradient");
+                let inside = palette.on_bubble(true);
+                assert_eq!(inside.bubble_out_gradient(), Some((top, bottom)), "{name}");
+                if palette.apple_blue() {
+                    continue;
+                }
+                assert!(
+                    spread(bottom) >= spread(top) * 0.9 - 2.0,
+                    "{name}: {top:?} fades to {bottom:?}"
+                );
+                assert!(contrast(inside.text, bottom) >= 4.5, "{name}: text");
+            }
         }
     }
 

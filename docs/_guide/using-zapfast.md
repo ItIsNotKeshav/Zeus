@@ -188,7 +188,8 @@ you click it in its chat, which asks your phone for it again.
 
 **Received** holds the stickers people sent you that are already
 downloaded, newest first, each once. Stickers already in Recent or
-Favorites, and stickers from locked chats, stay out of it.
+Favorites, and stickers from locked chats, stay out of it. The same picture
+saved under two pack names shows once in Recent and Received.
 
 Right-click a sticker in a chat or the picker to add it to your
 **Favorites**. Favorites stay in sync with your phone: a sticker you favorite
@@ -681,6 +682,27 @@ numbers keeps the Calls tab open on the other number's calls. In a narrow
 window the list takes the whole window with the tab bar under it, and a picked call's
 chat opens over both, with a Back button. Group calls show up in the history
 under their group, named by who called; they are started on the phone.
+
+## Reading links
+
+A web link in a message opens in your browser when you click it. To read it in
+Zeus instead, Alt-click it (Option-click on macOS), or right-click the message
+and choose **Open in Reader**; the media panel's links have it too. The Reader
+shows only the page's article: its title, site, date, author, reading time,
+text and pictures, without menus, ads, sharing bars or comments. Links inside
+it open in the Reader too, and **Back** (or `Alt+Left`) returns. **Copy link**,
+**Open in browser** and Escape are in its header. **Settings > Chats > Always
+open links in Reader** makes a plain click open the Reader; then Ctrl-click
+(Command-click on macOS) opens the browser.
+
+The Reader is not a browser: nothing on the page runs. Zeus downloads the page
+itself, with no cookies, no referrer and a generic browser name, through the
+proxy set in Settings if there is one, and reads its text. It never fetches an
+address on your own computer or network, stops after 12 seconds, 3 MB or 8
+redirects, and fetches a page's pictures only as you scroll near them (12 MB
+each at most). A page that is not an article, such as a video, an app that
+needs scripts, a PDF or an error, shows what it says about itself with a button
+to open it in your browser.
 
 ## Copying
 

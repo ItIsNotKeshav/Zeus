@@ -29,11 +29,17 @@
 //! ([`FramelessWindow::Overlay`]). The headers' tops drag the window
 //! meanwhile.
 //!
-//! Windows and macOS work the same way. On Windows the system's frame stays
-//! unless Frameless window is on: then the window is made without it (or
-//! loses it at once when the choice changes, keeping square corners until
-//! the next start, see `round_corners`) and gets this frame, its buttons at
-//! the right as Windows places them. On macOS the traffic lights are
+//! On Windows the window is made without the system's title bar, and the
+//! buttons look as Windows draws them: square, flush with the window's top
+//! right corner, close turning red. They sit in a strip in the window's own
+//! colour above the chat card, while the list beside it runs to the window's
+//! top ([`strip_beside_list`]); a window without that list has the strip all
+//! the way across. DWM still rounds the corners and draws the shadow
+//! (`round_corners`). The strip stays usable over a dialog or a viewer, as a
+//! system title bar would: screens that fill the window lay themselves out
+//! under it ([`under_caption`]).
+//!
+//! Frameless window works the same on all three. On macOS the traffic lights are
 //! AppKit's own: Frameless window hides them (`traffic_lights_hidden`,
 //! applied by `macos::traffic_lights`) until the pointer reaches the top,
 //! and Slide down brings the same strip with them centred in it
@@ -46,7 +52,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use eframe::egui_glow;
 use eframe::glow::{self, HasContext};
-use egui::{Id, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use egui::{Color32, Id, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use fastframe_titlebar::Button;
 
 use crate::app::App;
@@ -55,8 +61,8 @@ use crate::theme::{self, Icon};
 
 /// A round button's diameter, as GNOME's.
 const BUTTON: f32 = 28.0;
-/// The space between two buttons.
-const SPACING: f32 = 8.0;
+/// The space between two buttons: Windows' touch.
+const SPACING: f32 = if cfg!(windows) { 0.0 } else { 8.0 };
 /// From the window's side edge to the nearest button.
 const EDGE: f32 = 14.0;
 /// Between the last button on the left and a header's title.
@@ -65,10 +71,17 @@ const AFTER: f32 = 12.0;
 /// the right, sliding down over the window for hidden ones. Tall enough that
 /// a button as far from the side as from the top stays inside the window's
 /// rounded corner (see the test below).
-const STRIP: f32 = 42.0;
+const STRIP: f32 = if cfg!(windows) { 36.0 } else { 42.0 };
 /// A button in that strip: GNOME's own size, a little smaller than on the
-/// title line.
-const STRIP_BUTTON: f32 = 24.0;
+/// title line; on Windows as wide as its caption buttons and as tall as the
+/// strip.
+const STRIP_BUTTON: egui::Vec2 = if cfg!(windows) {
+    vec2(46.0, STRIP)
+} else {
+    vec2(24.0, 24.0)
+};
+/// The close button under the pointer, as Windows colours it.
+const CLOSE_HOVER: Color32 = Color32::from_rgb(0xc4, 0x2b, 0x1c);
 /// How far round the buttons the pointer still counts as near them, for the
 /// frameless window's reveal.
 const NEAR: f32 = 16.0;
@@ -86,27 +99,20 @@ fn system_frame_forced() -> bool {
 }
 
 /// Whether this process should draw its own frame: on GNOME under Wayland
-/// always, on Windows while Frameless window (`choice`) is on, unless
-/// `ZEUS_SYSTEM_FRAME` asks for the system's. Decided before the first window
-/// is made; on Windows [`apply_choice`] follows a later change.
-pub fn wanted(choice: FramelessWindow) -> bool {
+/// and on Windows always, unless `ZEUS_SYSTEM_FRAME` asks for the system's.
+/// Decided before the first window is made.
+pub fn wanted() -> bool {
     if system_frame_forced() {
         return false;
     }
     #[cfg(target_os = "linux")]
     {
-        let _ = choice;
         let wayland = env_set("WAYLAND_DISPLAY") || env_set("WAYLAND_SOCKET");
         wayland && fastframe_desktop::is_gnome()
     }
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     {
-        choice != FramelessWindow::Off
-    }
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        let _ = choice;
-        false
+        cfg!(windows)
     }
 }
 
@@ -120,23 +126,10 @@ pub fn offered() -> bool {
     }
 }
 
-/// Follows a new Frameless window choice. On Windows the system frame goes
-/// or comes back at once; elsewhere the frame was settled at startup and
-/// only the buttons' reveal changes.
-pub fn apply_choice(ctx: &egui::Context, choice: FramelessWindow) {
-    #[cfg(windows)]
-    if !system_frame_forced() {
-        let on = choice != FramelessWindow::Off;
-        fastframe_titlebar::set_enabled(on);
-        ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!on));
-    }
-    let _ = (ctx, choice);
-}
-
 /// Whether the window must be made transparent for the frame, so Zeus can
-/// round its corners: wherever it draws the frame.
+/// round its corners: on GNOME. DWM rounds them on Windows.
 pub fn needs_transparency() -> bool {
-    cfg!(any(target_os = "linux", windows)) && fastframe_titlebar::enabled()
+    cfg!(target_os = "linux") && fastframe_titlebar::enabled()
 }
 
 /// Whether Zeus draws this window's frame now: chosen, on Linux or Windows,
@@ -173,11 +166,12 @@ pub fn in_headers(ctx: &egui::Context) -> bool {
 }
 
 /// Whether the headers' tops drag the window: wherever the buttons are on
-/// the title line, and whenever they hide, so the window can be moved
-/// without bringing them out.
+/// the title line, whenever they hide, so the window can be moved without
+/// bringing them out, and on Windows, where the list runs to the window's top.
 pub fn drags_headers(ctx: &egui::Context) -> bool {
     drawn(ctx)
-        && (fastframe_titlebar::layout().right.is_empty()
+        && (cfg!(windows)
+            || fastframe_titlebar::layout().right.is_empty()
             || state(ctx).mode != FramelessWindow::Off)
 }
 
@@ -236,14 +230,17 @@ pub fn begin(app: &App, ctx: &egui::Context) {
             .is_some_and(|pointer| zones.iter().any(|zone| zone.contains(pointer)));
         theme::animate(ctx, state_id().with("reveal"), near, theme::MOTION_QUICK)
     };
-    let covered = app.dialog.is_some()
-        || app.image_preview.is_some()
-        || app.pdf_viewer.is_some()
-        || app.picture_edit.is_some()
-        || app.sticker_view.is_some()
-        // The call screen has no close or minimize of its own, and on macOS
-        // it leaves the traffic lights their corner.
-        || (!cfg!(target_os = "macos") && app.call.is_some() && !app.call_surface_hidden);
+    // Windows' buttons in view stay over everything, each screen laid out
+    // under them (`under_caption`).
+    let covered = !(cfg!(windows) && mode == FramelessWindow::Off)
+        && (app.dialog.is_some()
+            || app.image_preview.is_some()
+            || app.pdf_viewer.is_some()
+            || app.picture_edit.is_some()
+            || app.sticker_view.is_some()
+            // The call screen has no close or minimize of its own, and on
+            // macOS it leaves the traffic lights their corner.
+            || (!cfg!(target_os = "macos") && app.call.is_some() && !app.call_surface_hidden));
     ctx.data_mut(|data| {
         data.insert_temp(
             state_id(),
@@ -314,11 +311,22 @@ pub fn strip_height(ctx: &egui::Context) -> f32 {
     if layout_strip { STRIP } else { 0.0 }
 }
 
-/// A button's diameter where the buttons are now: GNOME's title-line size,
-/// or the strip's.
-fn button_size(ctx: &egui::Context) -> f32 {
+/// `screen` without the strip Windows' caption buttons stay in, for a screen
+/// that fills the window: its own controls go below them. All of it where
+/// the buttons hide for such a screen instead.
+pub fn under_caption(ctx: &egui::Context, screen: Rect) -> Rect {
+    if cfg!(windows) {
+        screen.with_min_y(screen.top() + strip_height(ctx))
+    } else {
+        screen
+    }
+}
+
+/// A button's size where the buttons are now: GNOME's title-line size, or
+/// the strip's.
+fn button_size(ctx: &egui::Context) -> egui::Vec2 {
     if in_headers(ctx) {
-        BUTTON
+        vec2(BUTTON, BUTTON)
     } else {
         STRIP_BUTTON
     }
@@ -341,7 +349,7 @@ fn rows(ctx: &egui::Context, shown: f32) -> [(Rect, &'static [Button]); 2] {
     let edge = if in_headers(ctx) {
         EDGE
     } else {
-        (STRIP - size) / 2.0
+        (STRIP - size.y) / 2.0
     };
     let centre = window.top()
         + if in_headers(ctx) {
@@ -350,13 +358,13 @@ fn rows(ctx: &egui::Context, shown: f32) -> [(Rect, &'static [Button]); 2] {
             STRIP * shown - STRIP / 2.0
         };
     let left = Rect::from_min_size(
-        pos2(window.left() + edge, centre - size / 2.0),
-        vec2(row_width(layout.left.len(), size), size),
+        pos2(window.left() + edge, centre - size.y / 2.0),
+        vec2(row_width(layout.left.len(), size.x), size.y),
     );
-    let right_width = row_width(layout.right.len(), size);
+    let right_width = row_width(layout.right.len(), size.x);
     let right = Rect::from_min_size(
-        pos2(window.right() - edge - right_width, centre - size / 2.0),
-        vec2(right_width, size),
+        pos2(window.right() - edge - right_width, centre - size.y / 2.0),
+        vec2(right_width, size.y),
     );
     [(left, &layout.left), (right, &layout.right)]
 }
@@ -407,8 +415,15 @@ fn reveal_zones(ctx: &egui::Context, mode: FramelessWindow, out: bool) -> Vec<Re
 /// Returns whether it did anything.
 pub fn top(app: &App, ui: &mut egui::Ui) -> bool {
     let strip = strip_height(ui.ctx());
+    let linked = app.is_linked() && !app.app_lock.is_locked();
     if strip > 0.0 {
-        let linked = app.is_linked() && !app.app_lock.is_locked();
+        if cfg!(windows) {
+            set_caption(ui);
+            if linked && !super::narrow(ui.ctx()) {
+                // Beside the list instead, once that is laid out.
+                return false;
+            }
+        }
         let fill = if linked {
             app.palette.column()
         } else {
@@ -421,7 +436,7 @@ pub fn top(app: &App, ui: &mut egui::Ui) -> bool {
             .show(ui, |ui| super::titlebar_drag(ui, ui.max_rect()));
         return true;
     }
-    if drags_headers(ui.ctx()) && !(app.is_linked() && !app.app_lock.is_locked()) {
+    if drags_headers(ui.ctx()) && !linked {
         let window = ui.ctx().content_rect();
         let band = Rect::from_min_size(
             window.min,
@@ -431,6 +446,53 @@ pub fn top(app: &App, ui: &mut egui::Ui) -> bool {
         return true;
     }
     false
+}
+
+/// On Windows, the strip for the caption buttons above what is left of the
+/// window once the list column is laid out. The chat card's own gap makes up
+/// the rest of the strip's height, so the card begins where the buttons end.
+pub fn strip_beside_list(app: &App, ui: &mut egui::Ui) {
+    let strip = strip_height(ui.ctx());
+    if !cfg!(windows) || strip <= 0.0 {
+        return;
+    }
+    set_caption(ui);
+    egui::Panel::top("window-caption")
+        .exact_size(strip - super::chats::CARD_GAP)
+        .show_separator_line(false)
+        .frame(egui::Frame::new().fill(app.palette.column()))
+        .show(ui, |_| {});
+}
+
+/// Records where Windows' caption strip runs: across the top of what `ui`
+/// has left.
+fn set_caption(ui: &egui::Ui) {
+    let rest = ui.available_rect_before_wrap();
+    let caption = rest.with_max_y(rest.top() + STRIP);
+    ui.ctx()
+        .data_mut(|data| data.insert_temp(state_id().with("caption"), caption));
+}
+
+/// Windows' caption strip: it drags the window and holds the buttons, above
+/// every dialog and viewer, so the window can always be moved, minimized and
+/// closed.
+fn caption(app: &App, ctx: &egui::Context) {
+    let Some(strip) = ctx.data(|data| data.get_temp::<Rect>(state_id().with("caption"))) else {
+        return;
+    };
+    let labels = Labels::new(app);
+    egui::Area::new(state_id().with("caption-area"))
+        .fixed_pos(strip.min)
+        // Above a modal's layer, which stops clicks on everything under it.
+        .order(egui::Order::Tooltip)
+        .constrain(false)
+        .show(ctx, |ui| {
+            ui.allocate_rect(strip, Sense::hover());
+            super::titlebar_drag(ui, strip);
+            for (rect, buttons) in rows(ctx, 1.0) {
+                draw_row(app, ui, rect, buttons, &labels);
+            }
+        });
 }
 
 /// Draws the buttons, lets the edges resize the window and rounds its
@@ -451,6 +513,8 @@ pub fn finish(app: &App, ui: &mut egui::Ui) {
     if !state.covered && state.shown > 0.01 {
         if state.mode == FramelessWindow::Slide {
             sliding_strip(app, ui.ctx(), state.shown, true);
+        } else if cfg!(windows) && state.mode == FramelessWindow::Off {
+            caption(app, ui.ctx());
         } else {
             buttons(app, ui.ctx(), state.shown);
         }
@@ -474,6 +538,10 @@ fn buttons(app: &App, ctx: &egui::Context, shown: f32) {
             .show(ctx, |ui| {
                 ui.set_opacity(shown);
                 ui.allocate_rect(rect, Sense::hover());
+                if cfg!(windows) {
+                    // Square buttons have no ground of their own to stand on.
+                    ui.painter().rect_filled(rect, 0.0, app.palette.column());
+                }
                 draw_row(app, ui, rect, buttons, &labels);
             });
     }
@@ -546,14 +614,20 @@ impl Labels {
 /// One end's buttons in `rect`, left to right, acting on their clicks.
 fn draw_row(app: &App, ui: &mut egui::Ui, rect: Rect, buttons: &[Button], labels: &Labels) {
     let palette = app.palette;
-    let size = rect.height();
+    let size = button_size(ui.ctx());
+    // Over a caller's picture, which is letterboxed in black in every theme.
+    let ink = if cfg!(windows) && app.call_remote_frame.is_some() && !app.call_surface_hidden {
+        Color32::WHITE
+    } else {
+        palette.text
+    };
     let maximized = ui
         .ctx()
         .input(|input| input.viewport().maximized.unwrap_or(false));
     for (index, &button) in buttons.iter().enumerate() {
         let at = Rect::from_min_size(
-            rect.min + vec2(index as f32 * (size + SPACING), 0.0),
-            vec2(size, size),
+            rect.min + vec2(index as f32 * (size.x + SPACING), 0.0),
+            size,
         );
         let (icon, label, command) = match button {
             Button::Minimize => (
@@ -576,6 +650,26 @@ fn draw_row(app: &App, ui: &mut egui::Ui, rect: Rect, buttons: &[Button], labels
         let response = ui.interact(at, ui.id().with(("button", index)), Sense::click());
         response
             .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &**label));
+        if cfg!(windows) {
+            let pressed = response.is_pointer_button_down_on();
+            let lit = pressed || response.hovered();
+            let close = button == Button::Close;
+            if lit {
+                let fill = match (close, pressed) {
+                    (true, true) => CLOSE_HOVER.gamma_multiply(0.9),
+                    (true, false) => CLOSE_HOVER,
+                    (false, true) => ink.gamma_multiply(0.05),
+                    (false, false) => ink.gamma_multiply(0.09),
+                };
+                ui.painter().rect_filled(at, 0.0, fill);
+            }
+            let ink = if lit && close { Color32::WHITE } else { ink };
+            caption_glyph(ui.painter(), button, maximized, at.center(), ink);
+            if response.on_hover_text(&**label).clicked() {
+                ui.ctx().send_viewport_cmd(command);
+            }
+            continue;
+        }
         // GNOME's buttons: a quiet disc that deepens under the pointer and
         // again while pressed.
         let fill = if response.is_pointer_button_down_on() {
@@ -585,10 +679,72 @@ fn draw_row(app: &App, ui: &mut egui::Ui, rect: Rect, buttons: &[Button], labels
         } else {
             palette.text.gamma_multiply(0.08)
         };
-        ui.painter().circle_filled(at.center(), size / 2.0, fill);
-        theme::paint_icon(ui, icon, at, size / 2.0, palette.text);
+        ui.painter().circle_filled(at.center(), size.y / 2.0, fill);
+        theme::paint_icon(ui, icon, at, size.y / 2.0, palette.text);
         if response.on_hover_text(&**label).clicked() {
             ui.ctx().send_viewport_cmd(command);
+        }
+    }
+}
+
+/// A Windows caption button's glyph. The icon set's line, square and cross
+/// fill their boxes to different extents, so beside each other the square
+/// looked the largest: these share one stroke on whole pixels, and the
+/// square and the cross are a little smaller than the line, so all three look
+/// alike.
+fn caption_glyph(
+    painter: &egui::Painter,
+    button: Button,
+    maximized: bool,
+    centre: egui::Pos2,
+    ink: Color32,
+) {
+    const LINE: f32 = 10.0;
+    const SHAPE: f32 = 9.0;
+    let ppp = painter.pixels_per_point();
+    let width = ppp.round().max(1.0) / ppp;
+    let stroke = Stroke::new(width, ink);
+    // A box of whole pixels round the centre.
+    let boxed = |size: f32| {
+        let side = (size * ppp).round() / ppp;
+        let min = centre - vec2(side, side) / 2.0;
+        let snap = |value: f32| (value * ppp).round() / ppp;
+        Rect::from_min_size(pos2(snap(min.x), snap(min.y)), vec2(side, side))
+    };
+    match button {
+        Button::Minimize => {
+            let line = boxed(LINE);
+            let top = ((centre.y - width / 2.0) * ppp).round() / ppp;
+            painter.rect_filled(
+                Rect::from_min_size(pos2(line.left(), top), vec2(line.width(), width)),
+                0.0,
+                ink,
+            );
+        }
+        Button::Maximize if maximized => {
+            // Two windows, the one behind showing at the top right.
+            let all = boxed(LINE);
+            let step = (2.0 * ppp).round() / ppp;
+            let front = Rect::from_min_max(all.min + vec2(0.0, step), all.max - vec2(step, 0.0));
+            painter.rect_stroke(front, 1.5, stroke, StrokeKind::Inside);
+            let half = width / 2.0;
+            painter.line(
+                vec![
+                    pos2(all.left() + step + half, all.top() + half),
+                    pos2(all.right() - half, all.top() + half),
+                    pos2(all.right() - half, all.bottom() - step - half),
+                ],
+                stroke,
+            );
+        }
+        Button::Maximize => {
+            painter.rect_stroke(boxed(SHAPE), 1.5, stroke, StrokeKind::Inside);
+        }
+        Button::Close => {
+            // The diagonals' ends reach past the box by part of the stroke.
+            let cross = boxed(SHAPE).shrink(width * 0.35);
+            painter.line_segment([cross.left_top(), cross.right_bottom()], stroke);
+            painter.line_segment([cross.right_top(), cross.left_bottom()], stroke);
         }
     }
 }
@@ -596,7 +752,7 @@ fn draw_row(app: &App, ui: &mut egui::Ui, rect: Rect, buttons: &[Button], labels
 /// Rounds the window's corners and draws its hairline, unless it fills the
 /// screen or its work area.
 fn corners(app: &App, ctx: &egui::Context) {
-    if !crate::backdrop::window_is_transparent() {
+    if cfg!(windows) || !crate::backdrop::window_is_transparent() {
         return;
     }
     let (maximized, fullscreen) = ctx.input(|input| {
@@ -737,43 +893,37 @@ impl Mask {
     }
 }
 
-/// Settles who rounds a Windows window's corners. Zeus rounds a transparent
-/// window it draws the frame of itself (`corners`), so DWM must not clip it
-/// too; one that lost the system frame after it was made opaque (Frameless
-/// window turned on since the start) gets Windows 11's own rounding until the
-/// next start. Windows 10 ignores both. Cheap to call every frame: it asks
-/// only when the window or the choice changes.
+/// Has Windows 11 round the corners of the window Zeus draws the title bar
+/// of, as it rounds any other; left alone it gives one without a system frame
+/// square corners. Windows 10 ignores it. Cheap to call every frame: it asks
+/// once for each window.
 #[cfg(windows)]
 pub fn round_corners(frame: &eframe::Frame) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::Graphics::Dwm::{
-        DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT,
-        DWMWCP_DONOTROUND, DWMWCP_ROUND, DwmSetWindowAttribute,
+        DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DwmSetWindowAttribute,
     };
 
-    static APPLIED: Mutex<Option<(isize, bool)>> = Mutex::new(None);
+    static APPLIED: Mutex<Option<isize>> = Mutex::new(None);
+    if !fastframe_titlebar::enabled() {
+        return;
+    }
     let Ok(handle) = frame.window_handle() else {
         return;
     };
     let RawWindowHandle::Win32(handle) = handle.as_raw() else {
         return;
     };
-    let own = fastframe_titlebar::enabled();
-    let key = (handle.hwnd.get(), own);
-    // (Transparency is fixed for a window's life, so the handle covers it.)
+    let key = handle.hwnd.get();
     let mut applied = APPLIED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if *applied == Some(key) {
         return;
     }
-    let preference: DWM_WINDOW_CORNER_PREFERENCE =
-        match (own, crate::backdrop::window_is_transparent()) {
-            (true, true) => DWMWCP_DONOTROUND,
-            (true, false) => DWMWCP_ROUND,
-            (false, _) => DWMWCP_DEFAULT,
-        };
+    let preference: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
     // SAFETY: eframe supplies a live window handle on its own thread, and the
     // attribute's value is the size DWM expects.
     unsafe {
@@ -816,19 +966,28 @@ mod tests {
         assert_eq!(row_width(0, BUTTON), 0.0);
         assert_eq!(row_width(1, BUTTON), BUTTON);
         assert_eq!(
-            row_width(3, STRIP_BUTTON),
-            3.0 * STRIP_BUTTON + 2.0 * SPACING
+            row_width(3, STRIP_BUTTON.x),
+            3.0 * STRIP_BUTTON.x + 2.0 * SPACING
         );
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_always_gets_the_title_bar_zeus_draws() {
+        assert!(system_frame_forced() || wanted());
+        // Nothing is made see-through for it: DWM rounds the corners.
+        assert!(!needs_transparency());
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn a_corner_button_in_the_strip_stays_inside_the_rounded_corner() {
         // The button's centre, as far from the side as from the top, must
         // lie within the corner's arc by more than the button's radius.
-        let padding = (STRIP - STRIP_BUTTON) / 2.0;
-        let centre = padding + STRIP_BUTTON / 2.0;
+        let padding = (STRIP - STRIP_BUTTON.y) / 2.0;
+        let centre = padding + STRIP_BUTTON.y / 2.0;
         let from_arc_centre = (RADIUS - centre) * std::f32::consts::SQRT_2;
-        assert!(from_arc_centre + STRIP_BUTTON / 2.0 < RADIUS - 2.0);
+        assert!(from_arc_centre + STRIP_BUTTON.y / 2.0 < RADIUS - 2.0);
     }
 
     #[test]

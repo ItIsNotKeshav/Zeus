@@ -1046,6 +1046,10 @@ pub struct Settings {
     /// Hide the call buttons and call entries in chat headers. A call already
     /// in this chat still shows its hang-up button.
     pub hide_call_buttons: bool,
+    /// Open web links from chats in the link reader, which shows only the
+    /// page's article. Off, a click opens the browser and Alt+click (Option)
+    /// or the message menu opens the reader.
+    pub open_links_in_reader: bool,
     /// The hint bar under the composer, hidden with its × and shown again
     /// from the Keyboard shortcuts dialog.
     pub show_shortcut_hints: bool,
@@ -1245,6 +1249,7 @@ impl Default for Settings {
             last_chat: None,
             restore_last_chat: false,
             hide_call_buttons: false,
+            open_links_in_reader: false,
             show_shortcut_hints: true,
             picker_mode: crate::model::PickerTab::default(),
             recent_emoji: Vec::new(),

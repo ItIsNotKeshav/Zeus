@@ -1266,6 +1266,9 @@ pub struct Viewer {
     pub restore: Option<Vec2>,
     /// Until the view first draws it, so its flight starts from the message.
     pub fresh: bool,
+    /// Set when the viewer shows in a window of its own, to keep its view
+    /// state apart from the same document's card.
+    pub window: Option<u64>,
 }
 
 impl Viewer {
@@ -1319,6 +1322,7 @@ impl Viewer {
             offset: Vec2::ZERO,
             restore: None,
             fresh: true,
+            window: None,
         }
     }
 

@@ -112,6 +112,9 @@ tokio-websockets = { version = "0.13.3", default-features = false, features = ["
 http = "1"
 # Encodes HTTP proxy credentials. Already included through several crates.
 base64 = "0.23"
+# Parses Markdown documents for the in-app reader (CommonMark plus GitHub's
+# tables, task lists, strikethrough, footnotes and alerts). Pure Rust.
+pulldown-cmark = { version = "0.13", default-features = false }
 # SQLCipher encrypts the archive; the device store shares the same library.
 # Bundle OpenSSL so all release platforms use the same encryption provider.
 rusqlite = { version = "0.42", features = ["bundled-sqlcipher-vendored-openssl"] }
@@ -357,7 +360,7 @@ windows-native-keyring-store = { version = "1.1", default-features = false }
 # Locale calls, the benchmark's readings of its window's process (memory,
 # CPU time, the GPU Engine counters) and of the computer, and the working set
 # for the opt-in memory probe.
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_System_Performance", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_System_Performance", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 # Accesses the native window handle for the Messages theme's Mica backdrop.
 raw-window-handle = "0.6"
 # The camera for video calls, through Media Foundation.

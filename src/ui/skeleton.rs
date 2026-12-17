@@ -104,7 +104,11 @@ pub fn window(app: &App, ui: &mut Ui, label: &str) {
             let response = ui.allocate_rect(rect, Sense::hover());
             response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, label));
-            paint_window(ui.painter(), rect, app, opacity, shimmer(&ctx));
+            // Under the title bar Zeus draws too, which the chat list will
+            // run up into.
+            let window = ctx.content_rect();
+            let painter = ui.painter().with_clip_rect(window);
+            paint_window(&painter, window, app, opacity, shimmer(&ctx));
         });
 }
 
@@ -131,6 +135,7 @@ fn paint_window(painter: &Painter, rect: Rect, app: &App, opacity: f32, shimmer:
         left: rect.left(),
     };
     let narrow = rect.width() < NARROW;
+    let strip = super::frame::strip_height(painter.ctx());
 
     // The list column from the window's edge, with no rail before it: its
     // title, search field, filter chips and rows, and the tab bar floating
@@ -144,7 +149,7 @@ fn paint_window(painter: &Painter, rect: Rect, app: &App, opacity: f32, shimmer:
     painter.rect_filled(list, 0, look.fill(palette.column()));
     let left = list.left() + LIST_INSET;
     let right = list.right() - LIST_INSET;
-    let top = rect.top() + chats::HEADER_DROP;
+    let top = rect.top() + chats::HEADER_DROP + if narrow { strip } else { 0.0 };
     look.bar(
         painter,
         Rect::from_min_size(pos2(left, top + 16.0), vec2(96.0, 20.0)),
@@ -182,7 +187,10 @@ fn paint_window(painter: &Painter, rect: Rect, app: &App, opacity: f32, shimmer:
     // The conversation card: a header, a few bubbles either side, and the
     // composer.
     let card = Rect::from_min_max(
-        pos2(list.right() + chats::CARD_GAP, rect.top() + chats::CARD_GAP),
+        pos2(
+            list.right() + chats::CARD_GAP,
+            rect.top() + strip.max(chats::CARD_GAP),
+        ),
         pos2(
             rect.right() - chats::CARD_GAP,
             rect.bottom() - chats::CARD_GAP,
@@ -317,4 +325,74 @@ pub fn list(ui: &mut Ui, palette: &Palette, label: &str, detail: &str) {
     ui.vertical_centered(|ui| {
         theme::text(ui, detail, theme::regular(12.0), palette.dim);
     });
+}
+
+/// How long a chat's first page may take before its transcript shows
+/// placeholders. Most chats answer well within it, and a flash of bubbles
+/// that leave at once reads as flicker.
+pub const TRANSCRIPT_DELAY: f64 = 0.12;
+
+/// A transcript as placeholders, bubbles on either side from the bottom of
+/// `rect` up, while a chat's newest messages are read. `opacity` takes them
+/// in and out; drawn over the transcript, so they fade out over the
+/// messages that replace them, as the window's placeholders do.
+pub fn transcript(
+    ctx: &egui::Context,
+    painter: &Painter,
+    palette: &Palette,
+    rect: Rect,
+    opacity: f32,
+) {
+    if opacity <= 0.0 || rect.width() < 120.0 || rect.height() < 60.0 {
+        return;
+    }
+    let look = Look {
+        palette,
+        opacity,
+        shimmer: shimmer(ctx),
+        width: rect.width(),
+        left: rect.left(),
+    };
+    // Theirs and ours, short and long, one or two lines, so the column reads
+    // as a conversation rather than a pattern.
+    let bubbles = [
+        (false, 0.46, 40.0),
+        (true, 0.32, 40.0),
+        (true, 0.52, 58.0),
+        (false, 0.28, 40.0),
+        (false, 0.56, 58.0),
+        (true, 0.38, 40.0),
+        (false, 0.34, 40.0),
+        (true, 0.44, 58.0),
+    ];
+    let inset = 24.0;
+    let mut bottom = rect.bottom() - 16.0;
+    let mut index = 0;
+    loop {
+        let (own, share, height) = bubbles[index % bubbles.len()];
+        let top = bottom - height;
+        if top < rect.top() + 8.0 {
+            break;
+        }
+        // As wide as real bubbles get on a wide panel, not wider.
+        let width = ((rect.width() - 2.0 * inset) * share).clamp(80.0, 520.0 * share / 0.56);
+        let left = if own {
+            rect.right() - inset - width
+        } else {
+            rect.left() + inset
+        };
+        let bubble = Rect::from_min_size(pos2(left, top), vec2(width, height));
+        // Solid underneath, as a real bubble is, so the wallpaper's doodles
+        // do not show through the placeholder.
+        painter.rect_filled(
+            bubble,
+            CornerRadius::same(super::widgets::BUBBLE_RADIUS),
+            look.fill(palette.panel),
+        );
+        look.block(painter, bubble, super::widgets::BUBBLE_RADIUS);
+        // A run of one side sits closer together than a change of side.
+        let next_own = bubbles[(index + 1) % bubbles.len()].0;
+        bottom = top - if next_own == own { 6.0 } else { 14.0 };
+        index += 1;
+    }
 }

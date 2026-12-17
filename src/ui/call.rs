@@ -85,7 +85,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                 }
             }
-            let inner = screen.shrink(PADDING);
+            let inner = super::frame::under_caption(ctx, screen).shrink(PADDING);
             ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                 let picture = picture.as_deref();
                 let who = Who {

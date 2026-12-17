@@ -221,6 +221,167 @@ const SAMPLES: &[Sample] = &[
     },
 ];
 
+/// A made-up storm article open in the link reader; with `kind` "loading",
+/// still on its way, and with "fallback", a video page that has no article.
+fn reader_sample(app: &mut App, kind: &str) {
+    use crate::reader::{Article, Block, Marker, Page, Reason, Span, State, Style, Summary};
+    let plain = |text: &str| Span {
+        text: text.to_owned(),
+        style: Style::default(),
+        link: None,
+    };
+    let styled = |text: &str, bold: bool, italic: bool| Span {
+        text: text.to_owned(),
+        style: Style {
+            bold,
+            italic,
+            code: false,
+        },
+        link: None,
+    };
+    let link = |text: &str, link: u32| Span {
+        text: text.to_owned(),
+        style: Style::default(),
+        link: Some(link),
+    };
+    // A stormy sky, drawn rather than shipped.
+    let sky = |width: usize, height: usize, warm: bool| {
+        let mut pixels = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let v = y as f32 / height as f32;
+                let u = x as f32 / width as f32;
+                let glow = (-(((u - 0.62) * 3.2).powi(2) + ((v - 0.35) * 4.0).powi(2))).exp();
+                let (r, g, b) = if warm {
+                    (40.0 + 180.0 * glow, 34.0 + 120.0 * glow, 60.0 + 40.0 * v)
+                } else {
+                    (
+                        22.0 + 140.0 * glow,
+                        30.0 + 150.0 * glow,
+                        58.0 + 170.0 * glow + 40.0 * v,
+                    )
+                };
+                pixels.push(egui::Color32::from_rgb(
+                    r.min(255.0) as u8,
+                    g.min(255.0) as u8,
+                    b.min(255.0) as u8,
+                ));
+            }
+        }
+        egui::ColorImage::new([width, height], pixels)
+    };
+    let url = if kind == "fallback" {
+        "https://clips.example/storm-timelapse"
+    } else {
+        "https://dailybolt.example/science/why-storms-smell-like-rain"
+    };
+    match kind {
+        "loading" => {
+            crate::reader::seed(url, State::Loading);
+        }
+        "fallback" => {
+            let image = "https://clips.example/storm/still.jpg";
+            crate::reader::seed_picture(image, sky(960, 540, true));
+            crate::reader::seed(
+                url,
+                State::Ready(std::sync::Arc::new(Page::Unreadable {
+                    reason: Reason::NoArticle,
+                    summary: Summary {
+                        title: Some("Twelve hours of thunder over the bay, in four minutes".into()),
+                        site: Some("Clips".into()),
+                        description: Some(
+                            "Pip Tumbleweed's time-lapse of Saturday's storm, from the lighthouse roof."
+                                .into(),
+                        ),
+                        image: Some(image.into()),
+                    },
+                })),
+            );
+        }
+        _ => {
+            let lead = "https://dailybolt.example/img/bay-storm.jpg";
+            let inline = "https://dailybolt.example/img/rain-gauge.jpg";
+            crate::reader::seed_picture(lead, sky(1280, 720, false));
+            crate::reader::seed_picture(inline, sky(1280, 640, true));
+            let article = Article {
+                title: "Why a storm smells like rain before the first drop falls".into(),
+                site: "The Daily Bolt".into(),
+                byline: Some("Ada Lightning".into()),
+                published: Some("11 Dec 2026".into()),
+                lead_image: Some(lead.into()),
+                blocks: vec![
+                    Block::Paragraph(vec![
+                        plain("That sharp, clean smell on the wind before a storm has a name: "),
+                        styled("ozone", true, false),
+                        plain(
+                            ". Lightning splits oxygen in the air, and the pieces join up again in threes. Downdrafts carry it to the ground, often ",
+                        ),
+                        styled("minutes", false, true),
+                        plain(" before the rain arrives."),
+                    ]),
+                    Block::Paragraph(vec![
+                        plain(
+                            "Once the rain starts, a second smell takes over. Drops hitting dry soil throw up tiny bubbles of oils that plants make in dry weather, a scent chemists call ",
+                        ),
+                        link("petrichor", 0),
+                        plain("."),
+                    ]),
+                    Block::Heading {
+                        level: 2,
+                        text: "What you can smell, and when".into(),
+                    },
+                    Block::Item {
+                        marker: Marker::Number(1),
+                        depth: 0,
+                        spans: vec![plain("Ozone, carried ahead of the storm on cold air.")],
+                    },
+                    Block::Item {
+                        marker: Marker::Number(2),
+                        depth: 0,
+                        spans: vec![plain("Petrichor, as the first drops land on warm ground.")],
+                    },
+                    Block::Item {
+                        marker: Marker::Number(3),
+                        depth: 0,
+                        spans: vec![plain(
+                            "Geosmin, the earthy note soil bacteria leave behind.",
+                        )],
+                    },
+                    Block::Image {
+                        src: inline.into(),
+                        caption: Some(
+                            "The rain gauge on Gus Barnacle's pier, minutes before the downpour."
+                                .into(),
+                        ),
+                        alt: String::new(),
+                    },
+                    Block::Quote(vec![plain(
+                        "You smell the storm before you hear it. My grandmother used to close the windows on the smell alone.",
+                    )]),
+                    Block::Paragraph(vec![
+                        plain(
+                            "Forecasters say the nose is a surprisingly good early warning. If the air suddenly smells like a swimming pool, ",
+                        ),
+                        link("head indoors", 1),
+                        plain(": the lightning that made it is rarely far away."),
+                    ]),
+                ],
+                links: vec![
+                    "https://dailybolt.example/glossary/petrichor".into(),
+                    "https://dailybolt.example/safety/lightning".into(),
+                ],
+                words: 900,
+                text_chars: 900,
+            };
+            crate::reader::seed(
+                url,
+                State::Ready(std::sync::Arc::new(Page::Article(article))),
+            );
+        }
+    }
+    app.reader = Some(crate::reader::ReaderView::new(url.to_owned(), -10.0));
+}
+
 /// A made-up report sent in the open chat as a PDF, opened in the viewer;
 /// with `select`, two and a half lines of its first paragraph selected.
 fn pdf_sample(app: &mut App, search: bool, select: bool, open: bool) {
@@ -277,9 +438,102 @@ fn pdf_sample(app: &mut App, search: bool, select: bool, open: bool) {
     app.actions.push(crate::model::Action::ViewDocument {
         path,
         title: "Quarterly mission report.pdf".into(),
+        mime: "application/pdf".into(),
         chat,
         message: "demo-pdf".into(),
     });
+}
+
+/// A made-up launch checklist, every kind of block the reader draws.
+const MARKDOWN_SAMPLE: &str = r#"# Launch day checklist
+
+Everything the crew needs before **Zephyr 2** leaves the pad. Times are *local*,
+and anything marked ~~tentative~~ is now confirmed.
+
+> [!NOTE]
+> The weather window opens at `09:40` and closes at `11:15`.
+
+## Before fuelling
+
+1. Walk the pad and clear the flame trench.
+2. Check the umbilical seals, then the [range safety link](https://example.com/range).
+3. Brief the recovery boat.
+
+- [x] Batteries charged to 100%
+- [x] Telemetry ground station online
+- [ ] Final go from the flight director
+
+## Fuel and pressure
+
+| Stage | Propellant | Load (kg) | Status |
+|:------|:-----------|----------:|:------:|
+| First | Kerosene / LOX | 18,400 | Ready |
+| Second | Methalox | 3,150 | Loading |
+| Kick | Hydrazine | 42 | Ready |
+
+```rust
+fn countdown(from: u32) {
+    for second in (1..=from).rev() {
+        println!("T-{second}"); // one tick a second
+    }
+}
+```
+
+> Fly safe, come home, and bring back the camera.[^crew]
+
+---
+
+[^crew]: Signed by the whole crew, including the cat.
+"#;
+
+/// A Markdown file sent in the open chat, opened in the reader.
+fn markdown_sample(app: &mut App, source: bool, window: bool) {
+    let chat = app.open_chat.clone().expect("demo chat");
+    let name = "Launch checklist.md";
+    let path = app.dirs.media_cache_dir().join(name);
+    let _ = std::fs::create_dir_all(app.dirs.media_cache_dir());
+    if let Err(error) = std::fs::write(&path, MARKDOWN_SAMPLE) {
+        log::warn!("demo: could not write the sample Markdown: {error}");
+        return;
+    }
+    let mut attachment = media("text/markdown", MARKDOWN_SAMPLE.len() as u64, None, None);
+    attachment.path = Some(path.clone());
+    let row = message(
+        &chat,
+        "demo-markdown",
+        false,
+        crate::util::now(),
+        Content::Document {
+            media: attachment,
+            file_name: name.into(),
+            caption: None,
+            pages: None,
+        },
+    );
+    if let Some(conversation) = app.conversations.get_mut(&chat) {
+        conversation.messages.push(row);
+    }
+    app.scroll_to_bottom = true;
+    if window {
+        app.actions.push(crate::model::Action::OpenDocumentWindow {
+            path,
+            title: name.into(),
+            mime: "text/markdown".into(),
+            chat,
+            message: "demo-markdown".into(),
+        });
+        return;
+    }
+    app.actions.push(crate::model::Action::ViewDocument {
+        path,
+        title: name.into(),
+        mime: "text/markdown".into(),
+        chat,
+        message: "demo-markdown".into(),
+    });
+    if source {
+        app.actions.push(crate::model::Action::ToggleMarkdownSource);
+    }
 }
 
 /// Builds synthetic attachment metadata for media-state and album regression tests.
@@ -1210,6 +1464,16 @@ fn sticker_sample(app: &mut App, shelf: crate::model::StickerShelf, search: &str
     for path in app.stickers_saved.iter().take(1).chain(app.stickers.get(1)) {
         let _ = std::fs::write(crate::backend::sticker_store::sound_path_for(path), b"OggS");
     }
+    // A third came from someone else, its sound not downloaded yet: the
+    // listing still names it a sound sticker.
+    app.sticker_sounds = app
+        .stickers_saved
+        .iter()
+        .take(1)
+        .chain(app.stickers.get(1))
+        .chain(app.stickers_received.first())
+        .cloned()
+        .collect();
     app.stickers_pending = false;
     app.sticker_shelf = shelf;
     app.sticker_search = search.to_owned();
@@ -4218,6 +4482,35 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             // The same PDF in the chat, its card showing its first page.
             "pdf-card" => pdf_sample(app, false, false, false),
+            // A Markdown file sent in the demo chat, open in the reader; with
+            // `markdown-source`, showing its source.
+            "markdown" | "markdown-source" => {
+                markdown_sample(app, part == "markdown-source", false)
+            }
+            // The sample PDF and Markdown file, each popped out into a
+            // window of its own (run with `--demo`, not a shot).
+            "document-windows" => {
+                pdf_sample(app, false, false, false);
+                if let Some(chat) = app.open_chat.clone() {
+                    let path = app
+                        .dirs
+                        .media_cache_dir()
+                        .join("Quarterly mission report.pdf");
+                    app.actions.push(crate::model::Action::OpenDocumentWindow {
+                        path,
+                        title: "Quarterly mission report.pdf".into(),
+                        mime: "application/pdf".into(),
+                        chat,
+                        message: "demo-pdf".into(),
+                    });
+                }
+                markdown_sample(app, false, true);
+            }
+            // A link open in the link reader: an article, one still loading,
+            // and a page that has no article.
+            "reader" => reader_sample(app, "article"),
+            "reader-loading" => reader_sample(app, "loading"),
+            "reader-fallback" => reader_sample(app, "fallback"),
             // Shows the native image preview over the demo chat.
             "preview" | "preview-album" => {
                 // Three photos with a text between the second and the third,
@@ -4515,6 +4808,8 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 sticker_sample(app, pack, "")
             }
             "sticker-search" => sticker_sample(app, crate::model::StickerShelf::Recent, "laugh"),
+            // Searching "sound" lists the sound stickers, wherever they are.
+            "sticker-sounds" => sticker_sample(app, crate::model::StickerShelf::Recent, "sound"),
             "sticker-animated" => animated_sticker_sample(app),
             "sticker-add" => sticker_sample(app, crate::model::StickerShelf::Add, ""),
             // A received sticker shown large, not yet a favorite.
@@ -7357,6 +7652,7 @@ mod tests {
             "sticker-received",
             "sticker-pack",
             "sticker-search",
+            "sticker-sounds",
             "sticker-animated",
             "sticker-add",
             "sticker-view",
@@ -7418,6 +7714,9 @@ mod tests {
             "pdf-search",
             "pdf-select",
             "pdf-card",
+            "reader",
+            "reader-loading",
+            "reader-fallback",
             "gifs",
             "gifs-badkey",
             "react-menu",
@@ -7645,6 +7944,32 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         copied
+    }
+
+    /// The PDF's right-click menu is as wide as its words, not as the viewer.
+    #[test]
+    fn the_pdf_menu_is_no_wider_than_its_labels_need() {
+        let (mut app, ctx, page) = open_pdf();
+        ctx.enable_accesskit();
+        let at = page.left_top() + egui::vec2(40.0, 120.0);
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            accessible_nodes(&mut app, &ctx, vec![egui::Event::PointerMoved(at), button]);
+        }
+        accessible_nodes(&mut app, &ctx, Vec::new());
+        let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
+        let (_, _, centre) = nodes
+            .iter()
+            .find(|(label, _, _)| label == "Select all")
+            .expect("the menu is open");
+        // The menu opens at the pointer, so a row's middle is half of it away.
+        let half = centre.x - at.x;
+        assert!((60.0..=120.0).contains(&half), "half the menu is {half}");
     }
 
     /// Dragging over a line of a PDF selects it, and Copy puts its text on
@@ -8246,6 +8571,47 @@ mod tests {
             render(&mut app, &ctx);
         }
         (app, ctx)
+    }
+
+    /// New chat and New call lay out the rows in view, not the whole contact
+    /// book: with thousands of contacts synced, every frame drew them all.
+    #[test]
+    fn a_large_contact_book_lays_out_only_the_rows_in_view() {
+        for page in ["new-chat", "new-call"] {
+            let mut app = app();
+            for n in 0..3_000 {
+                app.contacts.insert(Contact {
+                    id: format!("1555{n:07}@s.whatsapp.net"),
+                    full_name: Some(format!("Synthetic {n:04}")),
+                    ..Default::default()
+                });
+            }
+            let ctx = egui::Context::default();
+            ctx.enable_accesskit();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            for _ in 0..8 {
+                render(&mut app, &ctx);
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| app.frame_ui(ui),
+            );
+            output.textures_delta.clear();
+            let nodes = output
+                .platform_output
+                .accesskit_update
+                .expect("accessibility tree")
+                .nodes
+                .len();
+            assert!(nodes < 1_500, "{page} laid out {nodes} widgets");
+        }
     }
 
     fn press_member(app: &mut App, ctx: &egui::Context, id: &str) {
@@ -12147,6 +12513,77 @@ mod tests {
                 "a right-click beside {message} opens its menu"
             );
         }
+    }
+
+    /// Whether a Control-click on the draft's first word opens the
+    /// composer's spelling menu on it, with the clicks sent through
+    /// [`crate::control_click::ControlClick`] as the macOS window does, or
+    /// as winit reports them.
+    fn control_click_on_a_misspelled_word(remapped: bool) -> Option<crate::ui::spelling::Target> {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.composer = "Definately see you tomorow".to_owned();
+        // The dictionary is read on a thread of its own.
+        let language = crate::spelling::Spelling::resolve(app.settings.spelling);
+        for _ in 0..500 {
+            if !crate::spelling::misspelled(&ctx, language, &[], "Definately").is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        render(&mut app, &ctx);
+        let text = ctx
+            .data(|data| data.get_temp::<egui::Rect>(crate::ui::conversation::composer_text_id()))
+            .expect("the composer is on screen");
+        let on_word = egui::pos2(text.left() + 20.0, text.center().y);
+        let control = egui::Modifiers {
+            ctrl: true,
+            ..egui::Modifiers::NONE
+        };
+        let button = |pressed| egui::Event::PointerButton {
+            pos: on_word,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: control,
+        };
+        let mut remap = crate::control_click::ControlClick::default();
+        for events in [
+            vec![egui::Event::PointerMoved(on_word), button(true)],
+            vec![button(false)],
+            Vec::new(),
+        ] {
+            let mut input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            if remapped {
+                remap.apply(&mut input);
+            }
+            frame_with(&mut app, &ctx, input.events);
+        }
+        let composer = egui::Id::new("composer-text");
+        let open = egui::Popup::is_id_open(&ctx, composer.with("popup"));
+        let target = ctx.data(|data| {
+            data.get_temp::<crate::ui::spelling::Target>(composer.with("spelling-target"))
+        });
+        open.then_some(target).flatten()
+    }
+
+    /// On a Mac, Control-click is how a one-button mouse or a trackpad
+    /// right-clicks. winit reports it as a left click, which never opened
+    /// the spelling menu; the macOS window now sends it on as a right click.
+    #[test]
+    fn a_control_click_on_a_misspelled_word_opens_the_spelling_menu() {
+        assert!(control_click_on_a_misspelled_word(false).is_none());
+        let target = control_click_on_a_misspelled_word(true).expect("the spelling menu opens");
+        assert_eq!(target.word.text, "Definately");
+        assert!(target.misspelled);
+        assert!(
+            target.suggestions.iter().any(|word| word == "Definitely"),
+            "{:?}",
+            target.suggestions
+        );
     }
 
     #[test]
@@ -16772,6 +17209,160 @@ mod tests {
         assert!(
             lines[0].starts_with("Pinned message 1 of 3: "),
             "it names the newest pin and the count: {lines:?}"
+        );
+    }
+
+    /// A long group's history as loaded for a jump to an old message:
+    /// `count` text rows, all in memory, with the message to reach near the
+    /// top. Returns the chat and that message.
+    fn long_history(app: &mut App, count: usize) -> (String, String) {
+        let chat = SAMPLES[0].id.to_owned();
+        let base = crate::util::now() - 2 * 86_400;
+        let conversation = app.conversations.entry(chat.clone()).or_default();
+        conversation.messages = (0..count)
+            .map(|index| {
+                message(
+                    &chat,
+                    &format!("long-{index}"),
+                    index.is_multiple_of(3),
+                    base + index as i64 * 30,
+                    Content::text(format!(
+                        "Line {index} of a busy day, long enough to wrap in a narrow window"
+                    )),
+                )
+            })
+            .collect();
+        conversation.complete = true;
+        (chat, "long-5".to_owned())
+    }
+
+    /// How many of the chat's rows the last pass laid out.
+    fn rows_laid_out(app: &App, chat: &str) -> usize {
+        let rows = &app.conversations[chat].rows;
+        let newest = rows.values().filter_map(|row| row.pass).max();
+        rows.values()
+            .filter(|row| row.pass.is_some() && row.pass == newest)
+            .count()
+    }
+
+    /// One pass at the tests' window size, as one frame of the app.
+    fn one_pass(app: &mut App, ctx: &egui::Context) {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+    }
+
+    /// Whether the message's words are painted inside the transcript's clip.
+    fn shows_line(app: &mut App, ctx: &egui::Context, words: &str) -> bool {
+        frame_sized(app, ctx, 780.0, Vec::new())
+            .iter()
+            .any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(text)
+                if text.galley.text().contains(words)
+                    && shape.clip_rect.contains(text.pos + egui::vec2(1.0, 1.0)))
+            })
+    }
+
+    /// A jump across a long loaded history lays every row out on its first
+    /// frame only, to measure them, and glides the rest of the way laying out
+    /// just the rows near the screen. Laying out all of them on every frame
+    /// of the glide froze the window on a long group's pinned message.
+    #[test]
+    fn a_long_jump_lays_out_the_whole_history_once() {
+        let mut app = app();
+        let (chat, target) = long_history(&mut app, 1500);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        app.actions.push(crate::model::Action::OpenMessage {
+            chat: chat.clone(),
+            message: target,
+        });
+        one_pass(&mut app, &ctx);
+        assert_eq!(rows_laid_out(&app, &chat), 1500, "the first frame measures");
+        let mut frames = 0;
+        while app.scroll_anchor.is_some() && frames < 60 {
+            one_pass(&mut app, &ctx);
+            let laid = rows_laid_out(&app, &chat);
+            assert!(
+                laid < 200,
+                "frame {frames} of the glide laid out {laid} rows"
+            );
+            frames += 1;
+        }
+        assert!(app.scroll_anchor.is_none(), "the glide lands");
+        assert!(frames > 1, "and it glided rather than cut");
+        assert!(shows_line(&mut app, &ctx, "Line 5 of a busy day"));
+    }
+
+    /// The pinned line cuts straight to its message: no glide, so the jump
+    /// ends in the frame that measures the history.
+    #[test]
+    fn a_pinned_jump_cuts_straight_to_its_message() {
+        let mut app = app();
+        let (chat, target) = long_history(&mut app, 1500);
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        app.actions.push(crate::model::Action::OpenPinned {
+            chat: chat.clone(),
+            message: target.clone(),
+        });
+        one_pass(&mut app, &ctx);
+        assert!(app.scroll_anchor.is_none(), "landed in one frame");
+        assert!(
+            app.jump_highlight
+                .as_ref()
+                .is_some_and(|jump| jump.message == target && !jump.glide),
+            "and it still flashes"
+        );
+        one_pass(&mut app, &ctx);
+        assert!(rows_laid_out(&app, &chat) < 200);
+        assert!(shows_line(&mut app, &ctx, "Line 5 of a busy day"));
+    }
+
+    /// With more than one pin, the line's up arrow goes to the older pin and
+    /// the down arrow back to the newer one; down starts disabled on the
+    /// newest pin.
+    #[test]
+    fn the_pinned_line_arrows_step_between_pins() {
+        use egui::accesskit::Role;
+        let mut app = app();
+        apply_flags(&mut app, Some("pinned"));
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        app.attach(&ctx);
+        render(&mut app, &ctx);
+        let chat = SAMPLES[0].id;
+        let pins: Vec<String> = app.chat_pins[chat]
+            .iter()
+            .map(|row| row.id.clone())
+            .collect();
+        assert!(button_disabled(&mut app, &ctx, "Newer pinned message"));
+        assert!(!button_disabled(&mut app, &ctx, "Older pinned message"));
+        let jumped = |app: &App| app.jump_highlight.as_ref().map(|jump| jump.message.clone());
+        press_labelled(&mut app, &ctx, "Older pinned message", Role::Button);
+        assert_eq!(jumped(&app), Some(pins[1].clone()));
+        press_labelled(&mut app, &ctx, "Older pinned message", Role::Button);
+        assert_eq!(jumped(&app), Some(pins[2].clone()));
+        assert!(button_disabled(&mut app, &ctx, "Older pinned message"));
+        press_labelled(&mut app, &ctx, "Newer pinned message", Role::Button);
+        assert_eq!(jumped(&app), Some(pins[1].clone()));
+        assert!(
+            app.jump_highlight.as_ref().is_some_and(|jump| !jump.glide),
+            "an arrow cuts straight there, as the line does"
         );
     }
 

@@ -1378,6 +1378,7 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
         locale,
         animate: app.window_focused,
         local: &local,
+        sounds: &app.sticker_sounds,
     };
     let mut choices = StickerChoices::default();
     let mut delete_pack = None;
@@ -1390,6 +1391,7 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
                 packs: &app.sticker_packs,
                 received: &app.stickers_received,
                 emojis: &app.sticker_emojis,
+                sounds: &app.sticker_sounds,
             },
             &query,
         );
@@ -1717,6 +1719,8 @@ struct GridContext<'a> {
     animate: bool,
     /// Local packs a sticker can be filed into.
     local: &'a [StickerPack],
+    /// Stickers that play a sound, their track downloaded or not.
+    sounds: &'a std::collections::HashSet<PathBuf>,
 }
 
 /// Sticker tiles. Click sends; right-click saves, removes, or files the tile
@@ -1733,6 +1737,7 @@ fn sticker_grid(
     let remove_label = gettext(grid.locale, "Remove from favorites");
     let save_label = gettext(grid.locale, "Add to favorites");
     let unrecent_label = gettext(grid.locale, "Remove from recents");
+    let sound_label = gettext(grid.locale, "Sound sticker");
     let columns = 5;
     let gap = 6.0;
     let cell = (ui.available_width() - gap * (columns as f32 - 1.0)) / columns as f32;
@@ -1776,7 +1781,13 @@ fn sticker_grid(
                     ui.ctx()
                         .data_mut(|data| data.insert_temp(first_tile_id(), rect));
                 }
-                paint_tile(ui, palette, path, rect, response.hovered(), animate);
+                let sound = grid.sounds.contains(path);
+                paint_tile(ui, palette, path, rect, response.hovered(), animate, sound);
+                let response = if sound || has_sound(ui.ctx(), path) {
+                    sound_badge_hint(ui, &response, rect, &sound_label)
+                } else {
+                    response
+                };
                 if ui.is_rect_visible(rect) {
                     let shown = rect.shrink(4.0).size();
                     ui.ctx().data_mut(|data| {
@@ -1959,6 +1970,7 @@ fn paint_tile(
     rect: Rect,
     hovered: bool,
     animate: bool,
+    sound: bool,
 ) {
     if !ui.is_rect_visible(rect) {
         return;
@@ -1994,8 +2006,42 @@ fn paint_tile(
             sticker_picture(ui, path, shown);
         }
     }
-    if has_sound(ui.ctx(), path) {
+    // A received sound sticker's track downloads only when it is used, so
+    // the listing's word counts as much as a sound on disk.
+    if sound || has_sound(ui.ctx(), path) {
         paint_sound_badge(ui, path, shown);
+    }
+}
+
+/// Where a tile's sound badge sits, as [`paint_sound_badge`] draws it.
+fn sound_badge_rect(tile: Rect) -> Rect {
+    let shown = tile.shrink(4.0);
+    Rect::from_center_size(
+        pos2(shown.right() - 8.0, shown.bottom() - 8.0),
+        Vec2::splat(18.0),
+    )
+}
+
+/// Names a sound sticker for screen readers, and explains its badge when
+/// the pointer rests on it.
+fn sound_badge_hint(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    tile: Rect,
+    label: &str,
+) -> egui::Response {
+    let label = label.to_owned();
+    response.widget_info({
+        let label = label.clone();
+        move || egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label)
+    });
+    let on_badge = response
+        .hover_pos()
+        .is_some_and(|pointer| sound_badge_rect(tile).expand(2.0).contains(pointer));
+    if on_badge && ui.is_enabled() {
+        response.clone().on_hover_text(label)
+    } else {
+        response.clone()
     }
 }
 
@@ -2014,7 +2060,7 @@ pub fn sticker_preview_grid(
         ui.horizontal(|ui| {
             for path in row {
                 let (rect, response) = ui.allocate_exact_size(Vec2::splat(cell), Sense::hover());
-                paint_tile(ui, palette, path, rect, response.hovered(), animate);
+                paint_tile(ui, palette, path, rect, response.hovered(), animate, false);
             }
         });
     }
@@ -2364,5 +2410,31 @@ mod pack_tests {
             .expect("a result is drawn");
         frame(&mut app, &ctx, click(tile.center()));
         assert!(app.actions.contains(&Action::SendSticker(sticker)));
+    }
+
+    #[test]
+    fn a_sound_sticker_not_yet_downloaded_is_found_by_sound_and_sent() {
+        let directory = tempfile::tempdir().expect("creates a temporary directory");
+        let (mut app, _events) = App::headless(
+            crate::paths::AppDirs::under(directory.path()),
+            crate::settings::Settings::default(),
+        );
+        let quiet = directory.path().join("quiet.webp");
+        let loud = directory.path().join("loud.webp");
+        for sticker in [&quiet, &loud] {
+            std::fs::write(sticker, b"RIFF0000WEBP").expect("writes");
+        }
+        app.stickers_received = vec![quiet, loud.clone()];
+        // The listing says it has a sound, though none is on disk yet.
+        app.sticker_sounds = [loud.clone()].into();
+        app.sticker_search = "sound".into();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        frame(&mut app, &ctx, Vec::new());
+        let tile = ctx
+            .data(|data| data.get_temp::<egui::Rect>(first_tile_id()))
+            .expect("a result is drawn");
+        frame(&mut app, &ctx, click(tile.center()));
+        assert!(app.actions.contains(&Action::SendSticker(loud)));
     }
 }

@@ -28,6 +28,8 @@ On Linux:
 Back up the archive if you need its history. WhatsApp sends only recent
 history to a new device, although Zeus can request some older messages from
 the phone. Clearing the media cache makes Zeus download attachments again.
+A sticker sent or received many times takes its space in the cache only once,
+and stays until the last message that uses it is deleted.
 A message deleted for everyone, or deleted for you, takes its downloaded file
 out of the media cache, unless another message uses the same file; a deleted
 for everyone message also keeps no copy of its original in the archive. Files
@@ -352,11 +354,11 @@ the strip to drag the window. **Overlay** brings the buttons down alone. Either
 way they float over the window, and nothing in it moves. **Off** keeps them in view. With
 the buttons hidden, the headers' tops still drag the window.
 
-On Windows, turning it on takes away the system's title bar at once, and Zeus
-draws its own round buttons at the right, as on GNOME. Its rounded corners
-come with the next start; until then Windows 11 rounds the window a little.
-**Off** gives the system's title bar back. On macOS the traffic lights are
-hidden instead, and come back where they always sit (**Overlay**) or inside
+On Windows the title bar is part of Zeus's window: the buttons sit at the top
+right in the theme's own colour, and the chat list runs to the window's top.
+Drag the strip beside them, or the headers' tops, to move the window, and
+double-click to maximize. Frameless window hides those buttons too. On macOS
+the traffic lights are hidden instead, and come back where they always sit (**Overlay**) or inside
 the strip (**Slide down**).
 
 On GNOME under Wayland, which gives windows no frame of their own, Zeus draws
@@ -367,7 +369,8 @@ the right they sit in a slim strip across the top. Drag the window by the
 headers' tops (or the strip), double-click there to maximize, and drag the
 window's edges to resize it. GNOME draws no shadow round such a window. Start
 Zeus with `ZEUS_SYSTEM_FRAME=1` to keep the plain frame instead (on Windows
-and macOS it also takes Frameless window away). Other desktops
+it brings the system's title bar back, and on Windows and macOS it also takes
+Frameless window away). Other desktops
 and X11 sessions keep the desktop's own frame.
 
 **Scheduled messages (beta)** adds **Schedule message** to the composer's **+**

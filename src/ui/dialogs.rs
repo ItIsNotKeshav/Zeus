@@ -572,67 +572,105 @@ fn new_chat(app: &mut App, ui: &mut egui::Ui) {
     } else {
         contacts.len() + usize::from(offer_self)
     };
+    // New group, Add contact and ourselves come before the contacts.
+    let head = 2 + usize::from(offer_self);
     let rows = 2 + listed;
     let spacing = ui.spacing().item_spacing.y;
     let content_height = rows as f32 * theme::ROW_HEIGHT + (rows - 1) as f32 * spacing;
     let room = (ui.ctx().content_rect().height() - 280.0).clamp(100.0, 420.0);
     let list_height = content_height.min(room);
-    egui::ScrollArea::vertical()
+    let mut area = egui::ScrollArea::vertical()
         .id_salt("new-chat-contacts")
         .max_height(list_height)
-        .auto_shrink([false, true])
-        .show(ui, |ui| {
-            // New group and Add contact head the list, then "Message
-            // yourself", as on the phone.
-            let new_group = crate::i18n::gettext(app.locale, "New group");
-            if super::chats::action_row(app, ui, Icon::Users, &new_group).clicked() {
-                app.actions.push(Action::StartNewGroup);
+        .auto_shrink([false, true]);
+    // The first match is scrolled into view once each time it changes, so
+    // Enter never opens a chat the list has scrolled past. Scrolling again
+    // every frame would fight the reader. It is done here rather than by the
+    // row, which is not drawn while it is out of view.
+    let revealed = egui::Id::new("new-chat-revealed");
+    let first = contacts
+        .first()
+        .filter(|_| !needle.is_empty())
+        .map(|contact| contact.id.clone());
+    if ui.ctx().data(|data| data.get_temp::<String>(revealed)) != first {
+        if first.is_some() {
+            let middle = head as f32 * (theme::ROW_HEIGHT + spacing) + theme::ROW_HEIGHT / 2.0;
+            area = area.vertical_scroll_offset(
+                (middle - list_height / 2.0).clamp(0.0, (content_height - list_height).max(0.0)),
+            );
+        }
+        ui.ctx().data_mut(|data| match first {
+            Some(first) => {
+                data.insert_temp(revealed, first);
             }
-            let add_contact = crate::i18n::gettext(app.locale, "Add contact");
-            if super::chats::action_row(app, ui, Icon::Plus, &add_contact).clicked() {
-                app.actions.push(Action::ShowDialog(Dialog::NewContact));
-            }
-            if offer_self {
-                super::chats::self_row(app, ui);
-            }
-            if contacts.is_empty() && !offer_self {
-                // No row is drawn to forget the one scrolled into view last.
-                ui.ctx()
-                    .data_mut(|data| data.remove::<String>(super::chats::revealed_row_id()));
-                theme::text(
-                    ui,
-                    crate::i18n::gettext(app.locale, "No matching contacts"),
-                    theme::regular(theme::TEXT_CONTROL),
-                    palette.secondary,
-                );
-            }
-            for (index, contact) in contacts.into_iter().enumerate() {
-                let selected = index == 0 && !needle.is_empty();
-                ui.push_id(&contact.id, |ui| {
-                    super::chats::contact_row(app, ui, &contact, selected)
-                });
-            }
+            None => data.remove::<String>(revealed),
         });
+    }
+    // Only the rows in view are laid out: a contact book holds thousands.
+    area.show_rows(ui, theme::ROW_HEIGHT, rows, |ui, range| {
+        for row in range {
+            match row {
+                // New group and Add contact head the list, then "Message
+                // yourself", as on the phone.
+                0 => {
+                    let label = crate::i18n::gettext(app.locale, "New group");
+                    if super::chats::action_row(app, ui, Icon::Users, &label).clicked() {
+                        app.actions.push(Action::StartNewGroup);
+                    }
+                }
+                1 => {
+                    let label = crate::i18n::gettext(app.locale, "Add contact");
+                    if super::chats::action_row(app, ui, Icon::Plus, &label).clicked() {
+                        app.actions.push(Action::ShowDialog(Dialog::NewContact));
+                    }
+                }
+                2 if offer_self => super::chats::self_row(app, ui),
+                _ => {
+                    let Some(contact) = contacts.get(row - head) else {
+                        theme::text(
+                            ui,
+                            crate::i18n::gettext(app.locale, "No matching contacts"),
+                            theme::regular(theme::TEXT_CONTROL),
+                            palette.secondary,
+                        );
+                        continue;
+                    };
+                    let selected = row == head && !needle.is_empty();
+                    ui.push_id(&contact.id, |ui| {
+                        super::chats::contact_row(app, ui, contact, selected)
+                    });
+                }
+            }
+        }
+    });
 }
 
 /// The people New chat and New call offer, by name: the contacts and the
 /// one-to-one chats, without ourselves or a locked chat, matching `needle`
 /// (a `search_key`) by name or number.
 pub(super) fn contact_choices(app: &App, needle: &str) -> Vec<crate::model::Contact> {
+    // Gathered once: looking each contact up among the chats took contacts
+    // times chats steps, every frame.
+    let locked: std::collections::HashSet<&str> = app
+        .chats
+        .iter()
+        .filter(|chat| chat.locked)
+        .map(|chat| chat.id.as_str())
+        .collect();
+    // The name a person is found and sorted by, for those kept.
     let wanted = |contact: &crate::model::Contact| {
-        crate::model::phone_of(&contact.id).is_some()
-            && app.me.as_deref() != Some(contact.id.as_str())
-            && !app.chat(&contact.id).is_some_and(|chat| chat.locked)
-            && (needle.is_empty()
-                || crate::util::search_key(&app.display_name(&contact.id)).contains(needle)
-                || crate::model::phone_of(&contact.id).is_some_and(|phone| phone.contains(needle)))
+        let phone = crate::model::phone_of(&contact.id)?;
+        if app.me.as_deref() == Some(contact.id.as_str()) || locked.contains(contact.id.as_str()) {
+            return None;
+        }
+        let key = crate::util::search_key(&app.display_name(&contact.id));
+        (key.contains(needle) || phone.contains(needle)).then_some(key)
     };
     // Only the people kept are copied, not the whole contact book.
     let mut contacts: Vec<_> = app
         .contacts
         .values()
-        .filter(|contact| wanted(contact))
-        .cloned()
+        .filter_map(|contact| Some((wanted(contact)?, contact.clone())))
         .collect();
     for chat in &app.chats {
         if chat.kind == crate::model::ChatKind::Direct && !app.contacts.contains_key(&chat.id) {
@@ -641,13 +679,14 @@ pub(super) fn contact_choices(app: &App, needle: &str) -> Vec<crate::model::Cont
                 full_name: Some(app.chat_title(chat)),
                 ..Default::default()
             };
-            if wanted(&contact) {
-                contacts.push(contact);
+            if let Some(key) = wanted(&contact) {
+                contacts.push((key, contact));
             }
         }
     }
-    contacts.sort_by_cached_key(|contact| crate::util::search_key(&app.display_name(&contact.id)));
-    contacts
+    // People of one name keep one order: the contacts come from a hash set.
+    contacts.sort_unstable_by(|(a, one), (b, other)| (a, &one.id).cmp(&(b, &other.id)));
+    contacts.into_iter().map(|(_, contact)| contact).collect()
 }
 
 /// Draws recipient selection or, for two or more recipients, their

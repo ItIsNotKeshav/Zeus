@@ -864,17 +864,21 @@ fn title_menu(app: &mut App, ui: &mut egui::Ui, buttons: f32, _macos: bool) {
             .iter()
             .filter(|chat| chat.is_channel())
             .all(|chat| chat.muted(now));
-        response.context_menu(|ui| {
-            let (icon, label) = if all_muted {
-                (Icon::Bell, "Unmute all channels")
-            } else {
-                (Icon::BellOff, "Mute all channels")
-            };
-            if widgets::menu_item(ui, &palette, Some(icon), label) {
-                app.actions.push(Action::MuteAllChannels(!all_muted));
-                ui.close();
-            }
-        });
+        let (icon, label) = if all_muted {
+            (Icon::Bell, "Unmute all channels")
+        } else {
+            (Icon::BellOff, "Mute all channels")
+        };
+        let width = widgets::menu_width(ui, &[label], true).max(180.0);
+        egui::Popup::context_menu(&response)
+            .width(width)
+            .frame(widgets::menu_frame(&palette))
+            .show_frosted(ui.ctx(), |ui| {
+                if widgets::menu_item(ui, &palette, Some(icon), label) {
+                    app.actions.push(Action::MuteAllChannels(!all_muted));
+                    ui.close();
+                }
+            });
     }
     let entries = title_menu_rows(app);
     let labels: Vec<_> = entries
@@ -2666,11 +2670,6 @@ pub(super) fn self_row(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-/// The contact whose row New chat last scrolled into view as its first match.
-pub(super) fn revealed_row_id() -> egui::Id {
-    egui::Id::new("person-row-revealed")
-}
-
 /// A row that starts something, drawn like a person's: an icon on the
 /// accent colour where the photo would be. New chat's New group and Add
 /// contact.
@@ -2726,29 +2725,6 @@ fn person_row(
         Sense::click(),
     );
     theme::reveal_focus(&response);
-    // The highlighted row is scrolled into view once each time it changes, so
-    // Enter never opens a chat the list has scrolled past. Scrolling again
-    // every frame would fight the reader.
-    let revealed = revealed_row_id();
-    if selected {
-        if ui
-            .ctx()
-            .data(|data| data.get_temp::<String>(revealed))
-            .as_deref()
-            != Some(id)
-        {
-            response.scroll_to_me(Some(egui::Align::Center));
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(revealed, id.to_owned()));
-        }
-    } else if ui
-        .ctx()
-        .data(|data| data.get_temp::<String>(revealed))
-        .as_deref()
-        == Some(id)
-    {
-        ui.ctx().data_mut(|data| data.remove::<String>(revealed));
-    }
     if ui.is_rect_visible(rect) {
         if selected {
             widgets::selected_row(ui, &list, rect);

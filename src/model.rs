@@ -3297,6 +3297,11 @@ pub enum Action {
         chat: ChatId,
         message: String,
     },
+    /// Opens a chat at one of its pinned messages, cutting straight to it.
+    OpenPinned {
+        chat: ChatId,
+        message: String,
+    },
     /// Opens the search pane beside the open chat, or focuses its field.
     OpenChatSearch,
     /// Closes the pane and drops its query and day.
@@ -3493,10 +3498,31 @@ pub enum Action {
         path: PathBuf,
         /// The name the document was sent with.
         title: String,
+        /// The MIME type it was sent with, which names Markdown sent
+        /// without an extension.
+        mime: String,
         chat: ChatId,
         message: String,
     },
     ClosePdf,
+    /// Closes the Markdown reader's card.
+    CloseMarkdown,
+    /// Moves the document on the card (a PDF or Markdown) into a window of
+    /// its own, so several can be open at once.
+    PopOutDocument,
+    /// Opens a downloaded document from a chat straight in a window of its
+    /// own: a PDF or Markdown, anything else in its default app.
+    OpenDocumentWindow {
+        path: PathBuf,
+        title: String,
+        mime: String,
+        chat: ChatId,
+        message: String,
+    },
+    /// Closes a document's window, by its number.
+    CloseDocumentWindow(u64),
+    /// Switches the Markdown reader between the text and its source.
+    ToggleMarkdownSource,
     /// Opens the PDF viewer's search, or gives it the keyboard if open.
     FindInPdf,
     ClosePdfSearch,
@@ -3525,6 +3551,17 @@ pub enum Action {
         files: Vec<(PathBuf, String)>,
     },
     OpenUrl(String),
+    /// A web link clicked in a message: the browser, or the link reader when
+    /// Alt (Option) is held or Settings opens links there (then Ctrl or
+    /// Command picks the browser).
+    ReadLink(String),
+    /// Opens a web link in the link reader, as the message menu does.
+    OpenInReader(String),
+    /// Follows a link inside the reader, keeping the page it came from.
+    ReaderFollow(String),
+    /// Returns to the reader's previous page.
+    ReaderBack,
+    CloseReader,
     /// Joins a call link once its confirmation is accepted.
     JoinCallLink {
         token: String,

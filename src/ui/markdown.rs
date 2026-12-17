@@ -1,0 +1,1429 @@
+//! The Markdown reader: a card that flies out of the document's message, as
+//! the PDF viewer's does, with the document rendered (headings, lists, task
+//! lists, tables, quotes and GitHub's alerts, code with its colours, links,
+//! pictures, footnotes) under a frosted toolbar. The toolbar switches to the
+//! source, with line numbers and its own colours, copies it, saves it, opens
+//! it in its default app, or pops the reader out into a window of its own.
+//!
+//! Text is laid out once per width: each top-level block remembers where it
+//! starts, so a long document draws only the blocks on screen.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use egui::text::{LayoutJob, TextFormat};
+use egui::{
+    Align, Color32, CornerRadius, FontId, Galley, Layout, Rect, Sense, Stroke, UiBuilder, Vec2,
+    pos2, vec2,
+};
+
+use crate::app::App;
+use crate::markdown::{Alert, Align as Column, Block, Image, Inline, Reader, Style, Target, Token};
+use crate::model::Action;
+use crate::theme::{self, Icon, Palette};
+
+use super::pdf::HEADER;
+
+/// The reading column's widest, as a book's measure.
+const COLUMN: f32 = 760.0;
+/// Body text, and the room between blocks.
+const BODY: f32 = 15.0;
+const GAP: f32 = 14.0;
+/// Code and the source view.
+const CODE: f32 = 13.0;
+const SOURCE_ROW: f32 = 20.0;
+/// Points one arrow key scrolls.
+const LINE: f32 = 64.0;
+/// Room drawn beyond the screen's edges before a block is skipped.
+const AHEAD: f32 = 600.0;
+
+fn view_id(reader: &Reader) -> egui::Id {
+    egui::Id::new((
+        "md-view",
+        reader.path.as_path(),
+        reader.message.as_str(),
+        reader.window,
+    ))
+}
+
+fn layer() -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Foreground, egui::Id::new("md-reader"))
+}
+
+pub fn show(app: &mut App, ctx: &egui::Context) {
+    let now = ctx.input(|input| input.time);
+    let palette = app.palette;
+    let locale = app.locale;
+    if let Some((closed, retired)) = app.markdown_retired.as_mut() {
+        let mut ignored = Vec::new();
+        let landed = peek(ctx, retired, &palette, locale, false, now, &mut ignored);
+        if landed || now - *closed > 1.0 {
+            app.markdown_retired = None;
+        }
+    }
+    let Some(mut reader) = app.markdown_viewer.take() else {
+        return;
+    };
+    let mut actions = Vec::new();
+    peek(ctx, &mut reader, &palette, locale, true, now, &mut actions);
+    app.markdown_viewer = Some(reader);
+    app.actions.extend(actions);
+}
+
+fn peek(
+    ctx: &egui::Context,
+    reader: &mut Reader,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    open: bool,
+    now: f64,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let fresh = open && std::mem::take(&mut reader.fresh);
+    let flight = super::pdf::Flight {
+        layer: layer(),
+        spring: egui::Id::new("md-peek"),
+        source: super::pdf::source_rect(ctx, &reader.chat, &reader.message),
+    };
+    let landing = super::pdf::fly(ctx, flight, fresh, palette, open, |ui, card, radius| {
+        contents(
+            ui, reader, palette, locale, card, radius, false, now, actions,
+        );
+    });
+    if open && (landing.escape || landing.backdrop) {
+        actions.push(Action::CloseMarkdown);
+    }
+    landing.landed
+}
+
+/// Draws `reader` filling a window of its own, fading in as it opens.
+pub fn window(
+    ui: &mut egui::Ui,
+    reader: &mut Reader,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    now: f64,
+    actions: &mut Vec<Action>,
+) {
+    let rect = ui.max_rect();
+    ui.painter()
+        .rect_filled(rect, 0.0, palette.overlay.to_opaque());
+    let appear = theme::animate(
+        ui.ctx(),
+        view_id(reader).with("appear"),
+        true,
+        theme::MOTION_PANEL,
+    );
+    ui.set_opacity(appear);
+    let mut inner = ui.new_child(UiBuilder::new().max_rect(rect));
+    contents(
+        &mut inner, reader, palette, locale, rect, 0.0, true, now, actions,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn contents(
+    ui: &mut egui::Ui,
+    reader: &mut Reader,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    card: Rect,
+    radius: f32,
+    windowed: bool,
+    now: f64,
+    actions: &mut Vec<Action>,
+) {
+    let id = view_id(reader);
+    // Switching between the text and its source dips through nothing: the
+    // one leaving fades out, the one arriving fades in.
+    let mode = theme::animate(
+        ui.ctx(),
+        id.with("mode"),
+        reader.show_source,
+        theme::MOTION_PANEL,
+    );
+    let source = mode >= 0.5;
+    let fade = theme::ease_out((mode * 2.0 - 1.0).abs());
+    let mut body = ui.new_child(UiBuilder::new().max_rect(card));
+    body.set_opacity(fade);
+    if source {
+        source_view(&mut body, reader, palette, card, id);
+    } else {
+        reader_view(&mut body, reader, palette, locale, card, now, id, actions);
+    }
+    header(ui, reader, palette, locale, card, radius, windowed, actions);
+}
+
+/// The frosted bar across the top: the name and its size, then the switch
+/// between the text and its source, Copy, Save as, Open in default app,
+/// Pop out (on the card) and Close.
+#[allow(clippy::too_many_arguments)]
+fn header(
+    ui: &mut egui::Ui,
+    reader: &mut Reader,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    window: Rect,
+    radius: f32,
+    windowed: bool,
+    actions: &mut Vec<Action>,
+) {
+    let rect = Rect::from_min_max(window.min, pos2(window.right(), window.top() + HEADER));
+    let top = radius.round().clamp(0.0, 255.0) as u8;
+    let corners = CornerRadius {
+        nw: top,
+        ne: top,
+        sw: 0,
+        se: 0,
+    };
+    ui.painter().add(super::glass::rounded(rect, radius));
+    ui.painter()
+        .rect_filled(rect, corners, palette.menu_glass());
+    ui.painter()
+        .hline(rect.x_range(), rect.bottom() - 0.5, palette.glass_edge());
+    let mut bar = ui.new_child(
+        UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(14.0, 0.0)))
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    let gettext = |text| crate::i18n::gettext(locale, text);
+    if theme::icon_button(
+        &mut bar,
+        Icon::X,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext(if windowed {
+            "Close (Ctrl+W)"
+        } else {
+            "Close (Esc)"
+        }),
+    )
+    .clicked()
+    {
+        actions.push(Action::CloseMarkdown);
+    }
+    if !windowed
+        && theme::icon_button(
+            &mut bar,
+            Icon::PictureInPicture,
+            18.0,
+            palette.secondary,
+            palette.text,
+            &gettext("Pop out into its own window"),
+        )
+        .clicked()
+    {
+        actions.push(Action::PopOutDocument);
+    }
+    if theme::icon_button(
+        &mut bar,
+        Icon::ExternalLink,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext("Open in default app"),
+    )
+    .clicked()
+    {
+        if !windowed {
+            actions.push(Action::CloseMarkdown);
+        }
+        actions.push(Action::OpenFile(reader.path.clone()));
+    }
+    if theme::icon_button(
+        &mut bar,
+        Icon::Download,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext("Save as…"),
+    )
+    .clicked()
+    {
+        actions.push(Action::SaveAttachmentAs {
+            path: reader.path.clone(),
+            name: reader.title.clone(),
+        });
+    }
+    if theme::icon_button(
+        &mut bar,
+        Icon::Copy,
+        18.0,
+        palette.secondary,
+        palette.text,
+        &gettext("Copy Markdown"),
+    )
+    .clicked()
+    {
+        actions.push(Action::CopyText(reader.source.clone()));
+    }
+    bar.add_space(theme::SPACE_S);
+    let options = [(true, gettext("Source")), (false, gettext("Reader"))];
+    // The switch reads left to right whatever the bar's direction.
+    bar.allocate_ui_with_layout(
+        vec2(2.0 * 70.0 + 6.0, 36.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            let reversed = [options[1].clone(), options[0].clone()];
+            if let Some(source) = super::settings::segmented(
+                ui,
+                palette,
+                "md-mode",
+                &reversed,
+                Some(reader.show_source),
+                70.0,
+            ) {
+                reader.show_source = source;
+            }
+        },
+    );
+    bar.with_layout(Layout::left_to_right(Align::Center), |ui| {
+        let text = ui.available_width();
+        ui.allocate_ui_with_layout(vec2(text, 34.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_max_width(text);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&reader.title)
+                        .font(theme::semibold(theme::TEXT_BODY))
+                        .color(palette.text),
+                )
+                .truncate()
+                .selectable(false),
+            );
+            let lines = reader.line_count();
+            let detail = if lines == 1 {
+                gettext("Markdown · 1 line").into_owned()
+            } else {
+                gettext("Markdown · {count} lines").replace("{count}", &lines.to_string())
+            };
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(detail)
+                        .font(theme::regular(theme::TEXT_CAPTION))
+                        .color(palette.secondary),
+                )
+                .truncate()
+                .selectable(false),
+            );
+        });
+    });
+}
+
+/// The keys that move through the document while nothing typed takes them.
+fn key_scroll(ui: &egui::Ui, base: f32, screen: f32, height: f32) -> Option<f32> {
+    if ui.ctx().text_edit_focused() || !ui.is_enabled() {
+        return None;
+    }
+    ui.input_mut(|input| {
+        use egui::{Key, Modifiers};
+        let page = screen * 0.9;
+        let mut to = None;
+        if input.consume_key(Modifiers::NONE, Key::ArrowDown) {
+            to = Some(base + LINE);
+        }
+        if input.consume_key(Modifiers::NONE, Key::ArrowUp) {
+            to = Some(base - LINE);
+        }
+        if input.consume_key(Modifiers::NONE, Key::PageDown)
+            || input.consume_key(Modifiers::NONE, Key::Space)
+        {
+            to = Some(base + page);
+        }
+        if input.consume_key(Modifiers::NONE, Key::PageUp)
+            || input.consume_key(Modifiers::SHIFT, Key::Space)
+        {
+            to = Some(base - page);
+        }
+        if input.consume_key(Modifiers::NONE, Key::Home) {
+            to = Some(0.0);
+        }
+        if input.consume_key(Modifiers::NONE, Key::End) {
+            to = Some(height);
+        }
+        to
+    })
+}
+
+/// Where a glide toward a place has the scroll this frame, if one runs.
+fn glide(ui: &egui::Ui, reader: &mut Reader, now: f64) -> Option<f32> {
+    let (from, to, start) = reader.glide?;
+    let seconds = theme::motion_time(ui.ctx(), theme::MOTION_PANEL);
+    let t = if seconds > 0.0 {
+        ((now - start) as f32 / seconds).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    if t >= 1.0 {
+        reader.glide = None;
+    } else {
+        ui.ctx().request_repaint();
+    }
+    Some(from + (to - from) * theme::ease_out(t))
+}
+
+/// What drawing the blocks needs besides the blocks.
+struct Draw<'a> {
+    palette: &'a Palette,
+    folder: Option<&'a Path>,
+    /// A link clicked this frame.
+    clicked: Option<String>,
+    /// A code block's text, its Copy button pressed this frame.
+    copied: Option<String>,
+    /// Text size, smaller in footnotes.
+    size: f32,
+    depth: usize,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn reader_view(
+    ui: &mut egui::Ui,
+    reader: &mut Reader,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    area: Rect,
+    now: f64,
+    id: egui::Id,
+    actions: &mut Vec<Action>,
+) {
+    let pad = (area.width() * 0.06).clamp(20.0, 56.0);
+    let column = (area.width() - 2.0 * pad).clamp(120.0, COLUMN);
+    // A new width lays every block out again.
+    if (reader.laid_width - column).abs() > 0.5 {
+        reader.tops.clear();
+        reader.laid_width = column;
+    }
+    let screen = area.height() - HEADER;
+    let height = reader.tops.last().copied().unwrap_or(0.0);
+    let max_offset = (height - area.height()).max(0.0);
+    // An anchor clicked, once the blocks are measured: eased to.
+    if let Some(index) = reader.jump
+        && let Some(&top) = reader.tops.get(index)
+    {
+        reader.jump = None;
+        let to = (top - HEADER - 12.0).clamp(0.0, max_offset);
+        reader.glide = Some((reader.offset, to, now));
+    }
+    let base = reader.glide.map_or(reader.offset, |(_, to, _)| to);
+    if let Some(to) = key_scroll(ui, base, screen, height) {
+        reader.glide = Some((reader.offset, to.clamp(0.0, max_offset), now));
+    }
+    let mut scroll = egui::ScrollArea::vertical()
+        .id_salt(id.with("reader"))
+        .auto_shrink(false)
+        .scroll_bar_rect(Rect::from_min_max(
+            pos2(area.left(), area.top() + HEADER),
+            area.max,
+        ));
+    if let Some(offset) = glide(ui, reader, now) {
+        scroll = scroll.vertical_scroll_offset(offset.clamp(0.0, max_offset));
+    }
+    let blocks = &reader.document.blocks;
+    let mut draw = Draw {
+        palette,
+        folder: reader.path.parent(),
+        clicked: None,
+        copied: None,
+        size: BODY,
+        depth: 0,
+    };
+    let known = reader.tops.len() == blocks.len() + 1;
+    let tops = &reader.tops;
+    let mut stage = ui.new_child(UiBuilder::new().max_rect(area));
+    let output = scroll.show_viewport(&mut stage, |ui, viewport| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        ui.set_width(area.width());
+        let origin = ui.max_rect().top();
+        let left = ui.max_rect().left() + (area.width() - column) / 2.0;
+        ui.add_space(HEADER + 28.0);
+        let mut measured = Vec::with_capacity(blocks.len() + 1);
+        for (index, block) in blocks.iter().enumerate() {
+            let top = ui.cursor().top() - origin;
+            measured.push(top);
+            if known
+                && (tops[index + 1] < viewport.top() - AHEAD
+                    || tops[index] > viewport.bottom() + AHEAD)
+            {
+                ui.allocate_space(vec2(column, tops[index + 1] - tops[index]));
+                continue;
+            }
+            let rect =
+                Rect::from_min_size(pos2(left, ui.cursor().top()), vec2(column, f32::INFINITY));
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(Layout::top_down(Align::Min))
+                    .id_salt(("block", index)),
+                |ui| {
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+                    ui.set_width(column);
+                    block_view(ui, &mut draw, block, index == 0);
+                },
+            );
+            ui.add_space(GAP);
+        }
+        if blocks.is_empty() {
+            ui.add_space(theme::SPACE_SECTION);
+            ui.vertical_centered(|ui| {
+                theme::text(
+                    ui,
+                    crate::i18n::gettext(locale, "This document is empty"),
+                    theme::regular(theme::TEXT_BODY),
+                    palette.secondary,
+                );
+            });
+        }
+        ui.add_space(theme::SPACE_MAJOR);
+        measured.push(ui.cursor().top() - origin);
+        measured
+    });
+    reader.tops = output.inner;
+    reader.offset = output.state.offset.y;
+    if let Some(text) = draw.copied {
+        actions.push(Action::CopyText(text));
+    }
+    if let Some(link) = draw.clicked {
+        match reader.resolve(&link) {
+            Target::Block(index) => reader.jump = Some(index),
+            Target::Web(url) => actions.push(Action::OpenUrl(url)),
+            Target::File(path) => actions.push(Action::ViewDocument {
+                title: path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                path,
+                mime: String::new(),
+                chat: reader.chat.clone(),
+                message: reader.message.clone(),
+            }),
+            Target::Nowhere => {}
+        }
+    }
+}
+
+fn blocks_view(ui: &mut egui::Ui, draw: &mut Draw, blocks: &[Block], gap: f32) {
+    for (index, block) in blocks.iter().enumerate() {
+        if index > 0 {
+            ui.add_space(gap);
+        }
+        ui.push_id(index, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            block_view(ui, draw, block, index == 0);
+        });
+    }
+}
+
+fn block_view(ui: &mut egui::Ui, draw: &mut Draw, block: &Block, first: bool) {
+    let palette = draw.palette;
+    match block {
+        Block::Heading { level, text, .. } => {
+            let (size, weight) = match level {
+                1 => (28.0, Weight::Bold),
+                2 => (22.0, Weight::Bold),
+                3 => (18.5, Weight::Semibold),
+                4 => (16.0, Weight::Semibold),
+                5 => (15.0, Weight::Semibold),
+                _ => (14.0, Weight::Semibold),
+            };
+            if !first {
+                ui.add_space(if *level <= 2 { 14.0 } else { 6.0 });
+            }
+            let color = if *level >= 6 {
+                palette.secondary
+            } else {
+                palette.text
+            };
+            rich(ui, draw, text, size, color, weight);
+            if *level <= 2 {
+                ui.add_space(8.0);
+                let y = ui.cursor().top();
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    y,
+                    Stroke::new(1.0, palette.tint(0.12)),
+                );
+                ui.add_space(2.0);
+            }
+        }
+        Block::Paragraph(text) => {
+            rich(ui, draw, text, draw.size, palette.text, Weight::Regular);
+        }
+        Block::Code { lang, text } => code_block(ui, draw, lang, text),
+        Block::Math(text) => code_block(ui, draw, "math", text),
+        Block::Quote { alert, blocks } => quote(ui, draw, *alert, blocks),
+        Block::List { start, items } => {
+            let depth = draw.depth;
+            draw.depth += 1;
+            let row = draw.size * 1.55;
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    ui.add_space(4.0);
+                }
+                let gutter = if start.is_some() { 30.0 } else { 24.0 };
+                let top = ui.cursor().top();
+                let left = ui.max_rect().left();
+                let rect = Rect::from_min_max(
+                    pos2(left + gutter, top),
+                    pos2(ui.max_rect().right(), f32::INFINITY),
+                );
+                ui.scope_builder(
+                    UiBuilder::new()
+                        .max_rect(rect)
+                        .layout(Layout::top_down(Align::Min))
+                        .id_salt(("item", index)),
+                    |ui| {
+                        ui.spacing_mut().item_spacing = Vec2::ZERO;
+                        blocks_view(ui, draw, &item.blocks, 8.0);
+                    },
+                );
+                // The marker sits on the first line's middle, which the
+                // tall line spacing puts a little above the row's.
+                let middle = top + row / 2.0 - 1.5;
+                let marker = pos2(left + gutter - 12.0, middle);
+                match (item.task, start) {
+                    (Some(done), _) => {
+                        task_box(ui, palette, pos2(left + gutter - 13.0, middle), done)
+                    }
+                    (None, Some(first)) => {
+                        let number = first + index as u64;
+                        ui.painter().text(
+                            pos2(left + gutter - 7.0, middle),
+                            egui::Align2::RIGHT_CENTER,
+                            format!("{number}."),
+                            theme::regular(draw.size),
+                            palette.secondary,
+                        );
+                    }
+                    (None, None) => bullet(ui, palette, marker, depth),
+                }
+            }
+            draw.depth = depth;
+        }
+        Block::Table { align, head, rows } => table(ui, draw, align, head, rows),
+        Block::Rule => {
+            ui.add_space(6.0);
+            let y = ui.cursor().top();
+            ui.painter().hline(
+                ui.max_rect().x_range(),
+                y,
+                Stroke::new(1.0, palette.tint(0.14)),
+            );
+            ui.add_space(7.0);
+        }
+        Block::Images(images) => images_view(ui, draw, images),
+        Block::Indent(blocks) => {
+            let rect = Rect::from_min_max(
+                ui.cursor().min + vec2(24.0, 0.0),
+                pos2(ui.max_rect().right(), f32::INFINITY),
+            );
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(Layout::top_down(Align::Min)),
+                |ui| blocks_view(ui, draw, blocks, 8.0),
+            );
+        }
+        Block::Footnote { number, blocks, .. } => {
+            let size = draw.size;
+            draw.size = 13.0;
+            let top = ui.cursor().top();
+            let left = ui.max_rect().left();
+            ui.painter().text(
+                pos2(left + 20.0, top + 8.5),
+                egui::Align2::RIGHT_CENTER,
+                format!("{number}."),
+                theme::regular(13.0),
+                palette.secondary,
+            );
+            let rect = Rect::from_min_max(
+                pos2(left + 28.0, top),
+                pos2(ui.max_rect().right(), f32::INFINITY),
+            );
+            ui.scope_builder(
+                UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(Layout::top_down(Align::Min)),
+                |ui| blocks_view(ui, draw, blocks, 6.0),
+            );
+            draw.size = size;
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Weight {
+    Regular,
+    Semibold,
+    Bold,
+}
+
+fn font(weight: Weight, size: f32) -> FontId {
+    match weight {
+        Weight::Regular => theme::regular(size),
+        Weight::Semibold => theme::semibold(size),
+        Weight::Bold => theme::bold(size),
+    }
+}
+
+fn format(draw: &Draw, style: &Style, size: f32, color: Color32, weight: Weight) -> TextFormat {
+    let palette = draw.palette;
+    let mono = style.code || style.keyboard || style.math;
+    let size = if style.note { size * 0.72 } else { size };
+    let font_id = if mono {
+        FontId::monospace(size * 0.88)
+    } else if style.strong && weight == Weight::Regular {
+        theme::semibold(size)
+    } else if style.strong {
+        theme::bold(size)
+    } else {
+        font(weight, size)
+    };
+    let link = style.link.is_some();
+    let color = if link { palette.link } else { color };
+    TextFormat {
+        font_id,
+        color,
+        line_height: (!mono).then_some(size * 1.55),
+        italics: style.emphasis || style.math,
+        background: if mono && !style.math {
+            palette.tint(if palette.dark { 0.10 } else { 0.07 })
+        } else {
+            Color32::TRANSPARENT
+        },
+        expand_bg: if mono { 1.0 } else { 0.0 },
+        strikethrough: if style.strike {
+            Stroke::new(1.0, color)
+        } else {
+            Stroke::NONE
+        },
+        underline: if link && !style.note {
+            Stroke::new(1.0, color.gamma_multiply(0.45))
+        } else {
+            Stroke::NONE
+        },
+        valign: if style.note {
+            Align::TOP
+        } else if mono {
+            Align::Center
+        } else {
+            Align::BOTTOM
+        },
+        ..TextFormat::default()
+    }
+}
+
+fn layout(
+    ui: &egui::Ui,
+    draw: &Draw,
+    inline: &Inline,
+    size: f32,
+    color: Color32,
+    weight: Weight,
+    wrap: f32,
+) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap;
+    for run in &inline.runs {
+        job.append(
+            &inline.text[run.range.clone()],
+            0.0,
+            format(draw, &run.style, size, color, weight),
+        );
+    }
+    ui.painter().layout_job(job)
+}
+
+/// Text that can be swept and copied, whose links follow a click.
+fn rich(
+    ui: &mut egui::Ui,
+    draw: &mut Draw,
+    inline: &Inline,
+    size: f32,
+    color: Color32,
+    weight: Weight,
+) {
+    let galley = layout(ui, draw, inline, size, color, weight, ui.available_width());
+    rich_galley(ui, draw, inline, galley);
+}
+
+fn rich_galley(ui: &mut egui::Ui, draw: &mut Draw, inline: &Inline, galley: Arc<Galley>) {
+    let response = ui.add(
+        egui::Label::new(galley.clone())
+            .selectable(true)
+            .sense(Sense::click()),
+    );
+    let Some(pointer) = response.hover_pos() else {
+        return;
+    };
+    let cursor = galley.cursor_from_pos(pointer - response.rect.min);
+    let byte = inline
+        .text
+        .char_indices()
+        .nth(cursor.index.into())
+        .map_or(inline.text.len(), |(at, _)| at);
+    // The cursor lands between characters: the one before it is under the
+    // pointer when it sits at a run's end.
+    let link = inline
+        .link_at(byte)
+        .or_else(|| byte.checked_sub(1).and_then(|at| inline.link_at(at)));
+    if let Some(link) = link {
+        // Only over the glyphs themselves, not the space after a line.
+        let row_hit = galley.rows.iter().any(|row| {
+            row.rect()
+                .translate(response.rect.min.to_vec2())
+                .contains(pointer)
+        });
+        if !row_hit {
+            return;
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            draw.clicked = Some(link.to_owned());
+        }
+        let link = link.to_owned();
+        response.on_hover_text_at_pointer(link);
+    }
+}
+
+/// The colour of a highlighted stretch of code, after Xcode's default
+/// themes, chosen to stay readable on both the Dark and Light themes' code
+/// cards.
+pub fn token_color(token: Token, dark: bool) -> Color32 {
+    let rgb = |r, g, b| Color32::from_rgb(r, g, b);
+    match (token, dark) {
+        (Token::Keyword, true) => rgb(0xFC, 0x5F, 0xA3),
+        (Token::Keyword, false) => rgb(0xAD, 0x3D, 0xA4),
+        (Token::Type, true) => rgb(0x5D, 0xD8, 0xFF),
+        (Token::Type, false) => rgb(0x0B, 0x4F, 0x79),
+        (Token::Function, true) => rgb(0x67, 0xB7, 0xA4),
+        (Token::Function, false) => rgb(0x32, 0x6D, 0x74),
+        (Token::String, true) => rgb(0xFC, 0x6A, 0x5D),
+        (Token::String, false) => rgb(0xC4, 0x1A, 0x16),
+        (Token::Number, true) => rgb(0xD0, 0xBF, 0x69),
+        (Token::Number, false) => rgb(0x1C, 0x00, 0xCF),
+        (Token::Comment, true) => rgb(0x7F, 0x8C, 0x98),
+        (Token::Comment, false) => rgb(0x5D, 0x6C, 0x79),
+        (Token::Markup, true) => rgb(0xA1, 0x67, 0xE6),
+        (Token::Markup, false) => rgb(0x6C, 0x36, 0xA9),
+        (Token::Heading, true) => rgb(0x79, 0xC0, 0xFF),
+        (Token::Heading, false) => rgb(0x05, 0x50, 0xAE),
+        (Token::Inserted, true) => rgb(0x5A, 0xD0, 0x7A),
+        (Token::Inserted, false) => rgb(0x1A, 0x7F, 0x37),
+        (Token::Deleted, true) => rgb(0xFF, 0x7B, 0x72),
+        (Token::Deleted, false) => rgb(0xCF, 0x22, 0x2E),
+    }
+}
+
+/// `code` laid out in its colours on one line per line, unwrapped.
+fn code_job(
+    code: &str,
+    spans: &[(std::ops::Range<usize>, Token)],
+    palette: &Palette,
+    line_height: Option<f32>,
+) -> LayoutJob {
+    let plain = TextFormat {
+        font_id: FontId::monospace(CODE),
+        color: palette.text,
+        line_height,
+        ..TextFormat::default()
+    };
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    let mut at = 0;
+    for (range, token) in spans {
+        if range.start < at || range.end > code.len() {
+            continue;
+        }
+        if range.start > at {
+            job.append(&code[at..range.start], 0.0, plain.clone());
+        }
+        let mut format = plain.clone();
+        format.color = token_color(*token, palette.dark);
+        job.append(&code[range.clone()], 0.0, format);
+        at = range.end;
+    }
+    if at < code.len() {
+        job.append(&code[at..], 0.0, plain);
+    }
+    job
+}
+
+fn code_block(ui: &mut egui::Ui, draw: &mut Draw, lang: &str, text: &str) {
+    let palette = draw.palette;
+    let spans = crate::markdown::highlight::highlight(lang, text);
+    let galley = ui
+        .painter()
+        .layout_job(code_job(text, &spans, palette, Some(SOURCE_ROW)));
+    let fill = palette.tint(if palette.dark { 0.06 } else { 0.045 });
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(palette.glass_edge())
+        .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL))
+        .inner_margin(egui::Margin {
+            left: 14,
+            right: 8,
+            top: 6,
+            bottom: 12,
+        })
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.set_min_height(28.0);
+                let label = if lang == "math" { "TeX" } else { lang };
+                theme::text(
+                    ui,
+                    label,
+                    theme::medium(theme::TEXT_MICRO),
+                    palette.secondary,
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    // The copy button lights while the pointer is on the card.
+                    let hovered = ui.rect_contains_pointer(ui.max_rect().expand(400.0));
+                    let shown = theme::animate(
+                        ui.ctx(),
+                        ui.id().with("copy"),
+                        hovered,
+                        theme::MOTION_QUICK,
+                    );
+                    let button = theme::icon_button(
+                        ui,
+                        Icon::Copy,
+                        15.0,
+                        palette.secondary.gamma_multiply(0.45 + 0.55 * shown),
+                        palette.text,
+                        "Copy code",
+                    );
+                    if button.clicked() {
+                        draw.copied = Some(text.to_owned());
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            egui::ScrollArea::horizontal()
+                .id_salt("code")
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.add(egui::Label::new(galley).selectable(true));
+                    ui.add_space(6.0);
+                });
+        });
+}
+
+fn alert_look(alert: Alert, dark: bool) -> (Color32, Icon) {
+    let rgb = |r, g, b| Color32::from_rgb(r, g, b);
+    match (alert, dark) {
+        (Alert::Note, true) => (rgb(0x44, 0x93, 0xF8), Icon::Info),
+        (Alert::Note, false) => (rgb(0x09, 0x69, 0xDA), Icon::Info),
+        (Alert::Tip, true) => (rgb(0x3F, 0xB9, 0x50), Icon::SparklesFill),
+        (Alert::Tip, false) => (rgb(0x1A, 0x7F, 0x37), Icon::SparklesFill),
+        (Alert::Important, true) => (rgb(0xAB, 0x7D, 0xF8), Icon::MessageCircle),
+        (Alert::Important, false) => (rgb(0x82, 0x50, 0xDF), Icon::MessageCircle),
+        (Alert::Warning, true) => (rgb(0xD2, 0x99, 0x22), Icon::CircleAlert),
+        (Alert::Warning, false) => (rgb(0x9A, 0x67, 0x00), Icon::CircleAlert),
+        (Alert::Caution, true) => (rgb(0xF8, 0x51, 0x49), Icon::CircleX),
+        (Alert::Caution, false) => (rgb(0xCF, 0x22, 0x2E), Icon::CircleX),
+    }
+}
+
+fn quote(ui: &mut egui::Ui, draw: &mut Draw, alert: Option<Alert>, blocks: &[Block]) {
+    let palette = draw.palette;
+    let look = alert.map(|alert| alert_look(alert, palette.dark));
+    let bar_color = look.map_or(palette.tint(0.22), |(color, _)| color);
+    let background = ui.painter().add(egui::Shape::Noop);
+    let top = ui.cursor().top();
+    let left = ui.max_rect().left();
+    let pad = if alert.is_some() { 10.0 } else { 2.0 };
+    let rect = Rect::from_min_max(
+        pos2(left + 16.0, top + pad),
+        pos2(
+            ui.max_rect().right() - if alert.is_some() { 12.0 } else { 0.0 },
+            f32::INFINITY,
+        ),
+    );
+    let inner = ui.scope_builder(
+        UiBuilder::new()
+            .max_rect(rect)
+            .layout(Layout::top_down(Align::Min)),
+        |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            if let (Some(alert), Some((color, icon))) = (alert, look) {
+                ui.horizontal(|ui| {
+                    theme::icon(ui, icon, 16.0, color);
+                    ui.add_space(6.0);
+                    theme::text(ui, alert.label(), theme::semibold(draw.size), color);
+                });
+                ui.add_space(6.0);
+            }
+            blocks_view(ui, draw, blocks, 10.0);
+        },
+    );
+    let bottom = inner.response.rect.bottom() + pad;
+    ui.allocate_space(vec2(0.0, (bottom - inner.response.rect.bottom()).max(0.0)));
+    let outer = Rect::from_min_max(pos2(left, top), pos2(ui.max_rect().right(), bottom));
+    if let Some((color, _)) = look {
+        ui.painter().set(
+            background,
+            egui::Shape::rect_filled(
+                outer,
+                CornerRadius::same(theme::RADIUS_SMALL),
+                color.gamma_multiply(if palette.dark { 0.10 } else { 0.07 }),
+            ),
+        );
+    }
+    let bar = Rect::from_min_max(pos2(left, top), pos2(left + 3.0, bottom));
+    ui.painter()
+        .rect_filled(bar, CornerRadius::same(2), bar_color);
+}
+
+fn bullet(ui: &egui::Ui, palette: &Palette, at: egui::Pos2, depth: usize) {
+    let color = palette.secondary;
+    match depth % 3 {
+        0 => {
+            ui.painter().circle_filled(at, 2.8, color);
+        }
+        1 => {
+            ui.painter().circle_stroke(at, 2.6, Stroke::new(1.2, color));
+        }
+        _ => {
+            ui.painter().rect_filled(
+                Rect::from_center_size(at, Vec2::splat(4.6)),
+                CornerRadius::same(1),
+                color,
+            );
+        }
+    }
+}
+
+fn task_box(ui: &egui::Ui, palette: &Palette, at: egui::Pos2, done: bool) {
+    let rect = Rect::from_center_size(at, Vec2::splat(15.0));
+    let corners = CornerRadius::same(4);
+    if done {
+        ui.painter().rect_filled(rect, corners, palette.accent_fill);
+        theme::paint_icon(ui, Icon::Check, rect.shrink(1.5), 12.0, palette.on_accent);
+    } else {
+        ui.painter().rect_stroke(
+            rect,
+            corners,
+            Stroke::new(1.3, palette.secondary.gamma_multiply(0.8)),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+fn table(
+    ui: &mut egui::Ui,
+    draw: &mut Draw,
+    align: &[Column],
+    head: &[Inline],
+    rows: &[Vec<Inline>],
+) {
+    let columns = align.len();
+    if columns == 0 {
+        return;
+    }
+    let palette = draw.palette;
+    let pad = vec2(12.0, 8.0);
+    let available = ui.available_width();
+    // Each column's natural width, from its widest cell on one line.
+    let natural: Vec<f32> = (0..columns)
+        .map(|column| {
+            std::iter::once(&head[column])
+                .chain(rows.iter().map(|row| &row[column]))
+                .map(|cell| {
+                    layout(
+                        ui,
+                        draw,
+                        cell,
+                        14.0,
+                        palette.text,
+                        Weight::Semibold,
+                        f32::INFINITY,
+                    )
+                    .size()
+                    .x
+                })
+                .fold(0.0, f32::max)
+                .clamp(24.0, 420.0)
+                + pad.x * 2.0
+        })
+        .collect();
+    let total: f32 = natural.iter().sum();
+    let widths: Vec<f32> = if total <= available {
+        natural
+    } else {
+        let scale = available / total;
+        natural
+            .iter()
+            .map(|width| (width * scale).max(72.0))
+            .collect()
+    };
+    let width: f32 = widths.iter().sum();
+    let draw_table = |ui: &mut egui::Ui, draw: &mut Draw| {
+        let all =
+            std::iter::once((true, head)).chain(rows.iter().map(|row| (false, row.as_slice())));
+        let laid: Vec<(bool, Vec<Arc<Galley>>)> = all
+            .map(|(is_head, cells)| {
+                let galleys = cells
+                    .iter()
+                    .zip(&widths)
+                    .map(|(cell, column)| {
+                        layout(
+                            ui,
+                            draw,
+                            cell,
+                            14.0,
+                            palette.text,
+                            if is_head {
+                                Weight::Semibold
+                            } else {
+                                Weight::Regular
+                            },
+                            column - pad.x * 2.0,
+                        )
+                    })
+                    .collect();
+                (is_head, galleys)
+            })
+            .collect();
+        let heights: Vec<f32> = laid
+            .iter()
+            .map(|(_, galleys)| {
+                galleys
+                    .iter()
+                    .map(|galley| galley.size().y)
+                    .fold(0.0, f32::max)
+                    .max(16.0)
+                    + pad.y * 2.0
+            })
+            .collect();
+        let (outer, _) = ui.allocate_exact_size(vec2(width, heights.iter().sum()), Sense::hover());
+        let radius = CornerRadius::same(theme::RADIUS_SMALL);
+        let line = Stroke::new(1.0, palette.tint(0.12));
+        let mut y = outer.top();
+        for (row_index, ((is_head, galleys), height)) in laid.into_iter().zip(&heights).enumerate()
+        {
+            let row_rect = Rect::from_min_size(pos2(outer.left(), y), vec2(width, *height));
+            let fill = if is_head {
+                palette.tint(0.07)
+            } else if row_index % 2 == 0 {
+                palette.tint(0.025)
+            } else {
+                Color32::TRANSPARENT
+            };
+            let corners = if is_head {
+                CornerRadius {
+                    nw: theme::RADIUS_SMALL,
+                    ne: theme::RADIUS_SMALL,
+                    sw: 0,
+                    se: 0,
+                }
+            } else if row_index == heights.len() - 1 {
+                CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: theme::RADIUS_SMALL,
+                    se: theme::RADIUS_SMALL,
+                }
+            } else {
+                CornerRadius::ZERO
+            };
+            ui.painter().rect_filled(row_rect, corners, fill);
+            if row_index > 0 {
+                ui.painter().hline(row_rect.x_range(), y, line);
+            }
+            let mut x = outer.left();
+            let cells: &[Inline] = if is_head { head } else { &rows[row_index - 1] };
+            for (column, galley) in galleys.into_iter().enumerate() {
+                let cell =
+                    Rect::from_min_size(pos2(x, y), vec2(widths[column], *height)).shrink2(pad);
+                let offset = match align[column] {
+                    Column::Left => 0.0,
+                    Column::Center => (cell.width() - galley.size().x) / 2.0,
+                    Column::Right => cell.width() - galley.size().x,
+                };
+                let place = Rect::from_min_size(
+                    pos2(cell.left() + offset.max(0.0), cell.top()),
+                    vec2(galley.size().x.min(cell.width()), cell.height()),
+                );
+                ui.scope_builder(
+                    UiBuilder::new()
+                        .max_rect(place)
+                        .layout(Layout::top_down(Align::Min))
+                        .id_salt(("cell", row_index, column)),
+                    |ui| rich_galley(ui, draw, &cells[column], galley),
+                );
+                if column > 0 {
+                    ui.painter().vline(x, row_rect.y_range(), line);
+                }
+                x += widths[column];
+            }
+            y += height;
+        }
+        ui.painter()
+            .rect_stroke(outer, radius, line, egui::StrokeKind::Inside);
+    };
+    if width > available + 0.5 {
+        egui::ScrollArea::horizontal()
+            .id_salt("table")
+            .auto_shrink([false, true])
+            .show(ui, |ui| draw_table(ui, draw));
+    } else {
+        draw_table(ui, draw);
+    }
+}
+
+fn images_view(ui: &mut egui::Ui, draw: &mut Draw, images: &[Image]) {
+    let palette = draw.palette;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+        for (index, image) in images.iter().enumerate() {
+            let local = local_image(draw.folder, &image.src);
+            match local {
+                Some(path) => {
+                    let uri = format!("file://{}", path.display());
+                    let response = ui.add(
+                        egui::Image::new(uri)
+                            .max_width(ui.available_width().max(48.0))
+                            .max_height(480.0)
+                            .corner_radius(CornerRadius::same(theme::RADIUS_SMALL))
+                            .sense(Sense::click()),
+                    );
+                    let response = if image.alt.trim().is_empty() {
+                        response
+                    } else {
+                        response.on_hover_text(&image.alt)
+                    };
+                    if response.clicked() {
+                        draw.clicked =
+                            Some(image.link.clone().unwrap_or_else(|| image.src.clone()));
+                    }
+                    if image.link.is_some() {
+                        response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    }
+                }
+                None => {
+                    // A picture from the web is never fetched, which would
+                    // tell its server who reads the document: it is named,
+                    // and a click opens it in the browser.
+                    let label = if image.alt.trim().is_empty() {
+                        image
+                            .src
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or(&image.src)
+                            .to_owned()
+                    } else {
+                        image.alt.clone()
+                    };
+                    let host = image
+                        .src
+                        .split("://")
+                        .nth(1)
+                        .and_then(|rest| rest.split('/').next())
+                        .unwrap_or("");
+                    let response = ui
+                        .push_id(index, |ui| image_chip(ui, palette, &label, host))
+                        .inner;
+                    if response.clicked() {
+                        draw.clicked =
+                            Some(image.link.clone().unwrap_or_else(|| image.src.clone()));
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// A picture that is not shown: its alt text and where it lives, in a pill.
+fn image_chip(ui: &mut egui::Ui, palette: &Palette, label: &str, host: &str) -> egui::Response {
+    let text = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        theme::medium(theme::TEXT_CAPTION),
+        palette.text,
+    );
+    let detail = ui.painter().layout_no_wrap(
+        host.to_owned(),
+        theme::regular(theme::TEXT_MICRO),
+        palette.secondary,
+    );
+    let width = (14.0
+        + 16.0
+        + 6.0
+        + text.size().x
+        + if host.is_empty() {
+            0.0
+        } else {
+            6.0 + detail.size().x
+        }
+        + 14.0)
+        .min(ui.available_width().max(80.0));
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
+    let hover = theme::animate(
+        ui.ctx(),
+        response.id,
+        response.hovered(),
+        theme::MOTION_QUICK,
+    );
+    ui.painter()
+        .rect_filled(rect, rect.height() / 2.0, palette.tint(0.06 + 0.05 * hover));
+    ui.painter().rect_stroke(
+        rect,
+        rect.height() / 2.0,
+        palette.glass_edge(),
+        egui::StrokeKind::Inside,
+    );
+    let painter = ui.painter_at(rect.shrink2(vec2(8.0, 0.0)));
+    let icon = Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), Vec2::splat(16.0));
+    theme::paint_icon(ui, Icon::Image, icon, 15.0, palette.secondary);
+    let x = icon.right() + 6.0;
+    painter.galley(
+        pos2(x, rect.center().y - text.size().y / 2.0),
+        text.clone(),
+        palette.text,
+    );
+    if !host.is_empty() {
+        painter.galley(
+            pos2(
+                x + text.size().x + 6.0,
+                rect.center().y - detail.size().y / 2.0,
+            ),
+            detail,
+            palette.secondary,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A picture beside the document (or named absolutely) that exists, as
+/// an image the loaders read.
+fn local_image(folder: Option<&Path>, src: &str) -> Option<std::path::PathBuf> {
+    let lower = src.to_ascii_lowercase();
+    if lower.contains("://") && !lower.starts_with("file://") {
+        return None;
+    }
+    let name = src.strip_prefix("file://").unwrap_or(src);
+    let name = name.split(['?', '#']).next().unwrap_or(name);
+    let name = crate::markdown::percent_decode(name);
+    let path = Path::new(&name);
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        folder?.join(path)
+    };
+    let image = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            matches!(
+                extension.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp"
+            )
+        });
+    (image && path.is_file()).then_some(path)
+}
+
+/// The source, line by line with numbers, in its colours. Only the lines on
+/// screen are laid out.
+fn source_view(
+    ui: &mut egui::Ui,
+    reader: &mut Reader,
+    palette: &Palette,
+    area: Rect,
+    id: egui::Id,
+) {
+    let rows = reader.lines.len();
+    let digits = rows.max(1).to_string().len() as f32;
+    let char_width = ui
+        .painter()
+        .layout_no_wrap("0".into(), FontId::monospace(CODE), palette.text)
+        .size()
+        .x;
+    let gutter = 20.0 + digits * char_width;
+    let widest = reader
+        .lines
+        .iter()
+        .map(|(range, _)| reader.source[range.clone()].chars().count())
+        .max()
+        .unwrap_or(0) as f32;
+    let top_pad = HEADER + 14.0;
+    let content = vec2(
+        (gutter + 18.0 + widest * char_width + 32.0).max(area.width()),
+        top_pad + rows as f32 * SOURCE_ROW + 32.0,
+    );
+    let mut stage = ui.new_child(UiBuilder::new().max_rect(area));
+    egui::ScrollArea::both()
+        .id_salt(id.with("source"))
+        .auto_shrink(false)
+        .scroll_bar_rect(Rect::from_min_max(
+            pos2(area.left(), area.top() + HEADER),
+            area.max,
+        ))
+        .show_viewport(&mut stage, |ui, viewport| {
+            ui.set_min_size(content);
+            let origin = ui.max_rect().min;
+            // The numbers' strip, a shade off the page.
+            ui.painter().rect_filled(
+                Rect::from_min_size(
+                    pos2(origin.x + viewport.left(), origin.y + viewport.top()),
+                    vec2(gutter + 6.0, viewport.height()),
+                ),
+                0.0,
+                palette.tint(0.03),
+            );
+            let first = ((viewport.top() - top_pad) / SOURCE_ROW).floor().max(0.0) as usize;
+            let last =
+                (((viewport.bottom() - top_pad) / SOURCE_ROW).ceil().max(0.0) as usize).min(rows);
+            for index in first..last {
+                let (range, spans) = &reader.lines[index];
+                let y = origin.y + top_pad + index as f32 * SOURCE_ROW;
+                ui.painter().text(
+                    pos2(
+                        origin.x + viewport.left() + gutter - 6.0,
+                        y + SOURCE_ROW / 2.0,
+                    ),
+                    egui::Align2::RIGHT_CENTER,
+                    (index + 1).to_string(),
+                    FontId::monospace(CODE - 1.0),
+                    palette.dim,
+                );
+                let line = &reader.source[range.clone()];
+                if line.is_empty() {
+                    continue;
+                }
+                let galley = ui
+                    .painter()
+                    .layout_job(code_job(line, spans, palette, None));
+                ui.painter().galley(
+                    pos2(
+                        origin.x + gutter + 18.0,
+                        y + (SOURCE_ROW - galley.size().y) / 2.0,
+                    ),
+                    galley,
+                    palette.text,
+                );
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_from_the_web_is_never_read_as_a_file() {
+        assert_eq!(local_image(None, "https://example.com/a.png"), None);
+        assert_eq!(
+            local_image(Some(Path::new("/nowhere")), "missing.png"),
+            None
+        );
+    }
+
+    #[test]
+    fn code_keeps_every_character_once_coloured() {
+        let palette = Palette::dark();
+        let code = "fn main() {}";
+        let spans = crate::markdown::highlight::highlight("rust", code);
+        assert_eq!(code_job(code, &spans, &palette, None).text, code);
+    }
+}

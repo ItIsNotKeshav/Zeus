@@ -84,7 +84,7 @@ pub(super) fn footer_width_with(
     // a plain footer is the clock and the ticks alone. Starring or pinning
     // grows that bubble's footer by one slot each.
     let marks =
-        if starred { FOOTER_MARK_SLOT } else { 0.0 } + if pinned { FOOTER_MARK_SLOT } else { 0.0 };
+        if starred { FOOTER_MARK_SLOT } else { 0.0 } + if pinned { pin_mark_slot(ui) } else { 0.0 };
     // A word takes the place of the ticks, and of the clock beside them.
     // Sent has neither: the clock alone.
     let ticks = if status.is_none() && keeps_glyph(message) {
@@ -124,7 +124,7 @@ pub(super) fn message_footer_width(
     };
     edited
         + if starred { FOOTER_MARK_SLOT } else { 0.0 }
-        + if pinned { FOOTER_MARK_SLOT } else { 0.0 }
+        + if pinned { pin_mark_slot(ui) } else { 0.0 }
 }
 
 /// How far toward black a bubble goes while its menu is open, in a light
@@ -332,17 +332,7 @@ pub(super) fn reference_footer_marks(
     });
     let mut x = rect.right();
     if pinned {
-        x -= FOOTER_MARK_SLOT;
-        theme::paint_icon(
-            ui,
-            Icon::Pin,
-            Rect::from_center_size(
-                pos2(x + FOOTER_MARK / 2.0, rect.center().y),
-                Vec2::splat(FOOTER_MARK),
-            ),
-            FOOTER_MARK,
-            palette.secondary,
-        );
+        x = paint_pin_mark(ui, x, rect.center().y, palette.accent);
     }
     if message.edited {
         let galley = ui.painter().layout_no_wrap(

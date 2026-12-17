@@ -442,7 +442,8 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             // What reaches this is a click on the empty field, which closes the
             // viewer, as it does on the phone.
             let (_, backdrop) = ui.allocate_exact_size(window.size(), Sense::click());
-            let (header_rect, stage, strip_rect) = panes(window, strip);
+            let (header_rect, stage, strip_rect) =
+                panes(super::frame::under_caption(ctx, window), strip);
 
             let mut head = ui.new_child(UiBuilder::new().max_rect(header_rect));
             head.set_clip_rect(header_rect);
