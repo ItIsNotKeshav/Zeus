@@ -510,7 +510,28 @@ so and offers another app instead. A downloaded Markdown file opens in a
 reader with the same header: its zoom buttons, Ctrl+wheel, a trackpad pinch,
 and +, - and 0 make the text larger or smaller, the document button switches between the rendered page and
 its source (Ctrl+U), and the other buttons copy the Markdown, save a copy and
-open it in another app. Other documents open in their default app.
+open it in another app. A downloaded Word (.docx), Excel (.xlsx) or
+PowerPoint (.pptx) file opens in the same reader, with the same header and
+zoom. A Word document shows its headings, paragraphs with bold, italic and
+struck-through text and links, its lists, tables and pictures. A
+presentation shows each slide's title as a heading, then its text, bullet
+points, tables and pictures from top to bottom. A workbook shows each sheet
+as a grid with row numbers and column letters that stay in view while you
+scroll, its numbers and dates as the sheet formats them; only the rows and
+columns on screen are drawn, so a sheet of a hundred thousand rows scrolls as
+smoothly as a short one. Pictures are read from the file, away from the
+window, only as they come near the screen, and their room is kept from the
+start, so the page does not jump when they arrive. Ctrl+F, or the header's
+search button, finds text in a Markdown, Word, Excel or PowerPoint document
+as in a PDF: case and accents aside, every match lit, Enter and Shift+Enter
+to move between them, and Escape to close the search. A sheet's matching
+cells are lit and the grid scrolls sideways to the current one. The text is
+gathered for search when the search opens, on its own thread, and let go
+when it closes. The readers show the content, not the page: fonts,
+colours, page layout, charts, shapes and formulas stay in the file's own app,
+which the header opens. **Copy text** copies a document's or a
+presentation's text. The older .doc, .xls and .ppt formats, and files over
+100 MB, open in their default app, as do other documents.
 
 A motion photo has a play button in its corner. Click it to download the short
 clip to the local cache and play it over the photo, muted and in a loop; click

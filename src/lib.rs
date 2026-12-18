@@ -57,6 +57,7 @@ pub mod mp4_guard;
 pub mod nav;
 pub mod new_group;
 pub mod notify;
+pub mod office;
 pub mod opener;
 pub mod pacing;
 pub mod paths;

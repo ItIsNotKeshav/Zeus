@@ -3526,6 +3526,10 @@ pub enum Action {
     /// Zooms the Markdown reader's text by a factor; 0 sets it back to its
     /// usual size.
     ZoomMarkdown(f32),
+    /// Opens the Markdown reader's search (also a Word, Excel or PowerPoint
+    /// file's), or gives it the keyboard if open.
+    FindInMarkdown,
+    CloseMarkdownSearch,
     /// Opens the PDF viewer's search, or gives it the keyboard if open.
     FindInPdf,
     ClosePdfSearch,

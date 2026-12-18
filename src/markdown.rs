@@ -15,6 +15,7 @@ use pulldown_cmark::{
 use crate::model::ChatId;
 
 pub mod highlight;
+pub mod search;
 
 pub use highlight::Token;
 
@@ -69,7 +70,7 @@ pub struct Style {
 }
 
 impl Inline {
-    fn push(&mut self, text: &str, style: &Style) {
+    pub(crate) fn push(&mut self, text: &str, style: &Style) {
         if text.is_empty() {
             return;
         }
@@ -99,8 +100,28 @@ impl Inline {
             .map(String::as_str)
     }
 
+    /// Adds `other` at the end, its runs and links kept.
+    pub(crate) fn append(&mut self, other: Inline) {
+        let shift = self.text.len();
+        let links = self.links.len();
+        self.text.push_str(&other.text);
+        self.links.extend(other.links);
+        for mut run in other.runs {
+            run.range = run.range.start + shift..run.range.end + shift;
+            if let Some(link) = run.style.link.as_mut() {
+                *link += links;
+            }
+            match self.runs.last_mut() {
+                Some(last) if last.style == run.style && last.range.end == run.range.start => {
+                    last.range.end = run.range.end;
+                }
+                _ => self.runs.push(run),
+            }
+        }
+    }
+
     /// Drops the whitespace a line break or a tag left at either end.
-    fn trimmed(mut self) -> Self {
+    pub(crate) fn trimmed(mut self) -> Self {
         let end = self.text.trim_end().len();
         self.text.truncate(end);
         self.runs.retain_mut(|run| {
@@ -155,6 +176,9 @@ pub struct Image {
     pub alt: String,
     /// Where a click on it leads, when the image sits in a link (a badge).
     pub link: Option<String>,
+    /// Its width and height in points, when the document says (an Office
+    /// file does), so its room is kept before it is decoded.
+    pub size: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -201,6 +225,8 @@ pub enum Block {
         number: usize,
         blocks: Vec<Block>,
     },
+    /// A spreadsheet's sheet, drawn as a grid one screenful at a time.
+    Sheet(std::sync::Arc<crate::office::Sheet>),
 }
 
 /// A parsed document: its blocks, and where each anchor (a heading's id, a
@@ -653,6 +679,7 @@ impl Builder {
             src: src.clone(),
             alt: alt.clone(),
             link,
+            size: None,
         });
         let label = if alt.trim().is_empty() {
             file_name_of(&src)
@@ -775,6 +802,7 @@ impl Builder {
                                     src: src.split_whitespace().next().unwrap_or("").to_owned(),
                                     alt: attr(&attrs, "alt").unwrap_or_default(),
                                     link: link.clone(),
+                                    size: None,
                                 });
                             }
                         }
@@ -1098,7 +1126,60 @@ pub struct Reader {
     pub window: Option<u64>,
     /// Until the view first draws it, so its flight starts from the message.
     pub fresh: bool,
+    /// Set when the document is a Word, Excel or PowerPoint file read into
+    /// the same blocks; `source` then holds its plain text, for Copy.
+    pub office: Option<Office>,
+    pub search: Search,
 }
+
+/// Find in document: the query, its matches and the one being looked at.
+#[derive(Debug, Default)]
+pub struct Search {
+    pub open: bool,
+    pub query: String,
+    /// Set to give the field the keyboard.
+    pub focus: bool,
+    /// The document's text folded for search, on its own thread until it
+    /// is ready; let go when the search closes.
+    index: Option<std::sync::Arc<std::sync::OnceLock<search::Index>>>,
+    pub hits: Vec<search::Hit>,
+    /// Whether more matched than [`search::MAX_HITS`].
+    pub more: bool,
+    pub current: usize,
+    /// The folded query `hits` were counted for.
+    counted: Option<String>,
+    /// Set when the current match should be brought into view.
+    pub reveal: bool,
+}
+
+/// A copy of a reader starts with its search closed: its matches name the
+/// first reader's text.
+impl Clone for Search {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+/// What the reader keeps of an Office file besides its blocks.
+#[derive(Clone, Debug)]
+pub struct Office {
+    pub kind: crate::office::Kind,
+    /// Words, slides or sheets, for the header.
+    pub count: usize,
+    /// The file, for its pictures.
+    pub package: std::sync::Arc<crate::office::Package>,
+    /// Set while the file is still being read on a thread of its own, as a
+    /// PDF is, so a large workbook never holds up the interface.
+    pub reading: Option<Reading>,
+}
+
+/// Where a document read off the interface thread arrives.
+pub type Reading = std::sync::Arc<std::sync::OnceLock<Result<crate::office::Opened, String>>>;
+
+/// How long opening waits for a document read on its own thread, so a usual
+/// file opens already drawn and only a large one shows the empty reader
+/// first.
+const READ_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
 impl Reader {
     /// Reads and parses `path`. Larger files than [`MAX_FILE_BYTES`] return
@@ -1154,7 +1235,189 @@ impl Reader {
             refit: None,
             window: None,
             fresh: true,
+            office: None,
+            search: Search::default(),
         }
+    }
+
+    /// Reads a Word, Excel or PowerPoint file into the reader. Files larger
+    /// than [`crate::office::MAX_FILE_BYTES`], damaged or of another kind
+    /// return an error so the caller can hand them to their default app.
+    pub fn open_office(
+        path: PathBuf,
+        title: String,
+        chat: ChatId,
+        message: String,
+        kind: crate::office::Kind,
+        ctx: &egui::Context,
+    ) -> std::io::Result<Self> {
+        if std::fs::metadata(&path)?.len() > crate::office::MAX_FILE_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Office file exceeds in-app reader size limit",
+            ));
+        }
+        let reading = Reading::default();
+        let (done, arrived) = std::sync::mpsc::sync_channel(1);
+        {
+            let (path, reading, ctx) = (path.clone(), reading.clone(), ctx.clone());
+            std::thread::Builder::new()
+                .name("office-read".to_owned())
+                .spawn(move || {
+                    let opened =
+                        crate::office::open(&path, kind).map_err(|error| error.to_string());
+                    let _ = reading.set(opened);
+                    let _ = done.send(());
+                    ctx.request_repaint();
+                })?;
+        }
+        let _ = arrived.recv_timeout(READ_WAIT);
+        let mut reader = Self::from_source(path.clone(), title, chat, message, String::new());
+        reader.office = Some(Office {
+            kind,
+            count: 0,
+            package: std::sync::Arc::new(crate::office::Package::new(path)),
+            reading: Some(reading),
+        });
+        reader.take_read();
+        Ok(reader)
+    }
+
+    /// Takes in the document once its thread has read it. A file that could
+    /// not be read shows a line saying so.
+    pub fn take_read(&mut self) {
+        let Some(office) = self.office.as_mut() else {
+            return;
+        };
+        let Some(result) = office.reading.as_ref().and_then(|reading| reading.get()) else {
+            return;
+        };
+        match result {
+            Ok(opened) => {
+                self.source.clone_from(&opened.text);
+                self.document = opened.document.clone();
+                office.count = opened.count;
+                office.package = opened.package.clone();
+            }
+            Err(error) => {
+                log::warn!("could not read an Office document: {error}");
+                self.document = crate::office::unreadable();
+            }
+        }
+        office.reading = None;
+        self.tops.clear();
+        // The text a search had started on was the empty reader's.
+        self.search.index = None;
+        self.search.counted = None;
+    }
+
+    /// Opens the search, or gives its field the keyboard again, and starts
+    /// folding the text unless it is folded already. A document still being
+    /// read is folded once it arrives.
+    pub fn find(&mut self, ctx: &egui::Context) {
+        self.show_source = false;
+        self.search.open = true;
+        self.search.focus = true;
+        self.start_index(ctx);
+    }
+
+    /// Folds the document's text for search on a thread of its own, unless
+    /// it is folded or being folded, or still being read.
+    pub fn start_index(&mut self, ctx: &egui::Context) {
+        if !self.search.open
+            || self.search.index.is_some()
+            || self
+                .office
+                .as_ref()
+                .is_some_and(|office| office.reading.is_some())
+        {
+            return;
+        }
+        let ready = std::sync::Arc::new(std::sync::OnceLock::new());
+        let pieces = search::pieces(&self.document);
+        let done = std::sync::Arc::clone(&ready);
+        let ctx = ctx.clone();
+        let started = std::thread::Builder::new()
+            .name("reader-search".into())
+            .spawn(move || {
+                let _ = done.set(search::Index::build(pieces));
+                ctx.request_repaint();
+            });
+        if started.is_ok() {
+            self.search.index = Some(ready);
+            self.search.counted = None;
+        }
+    }
+
+    /// Closes the search and lets its folded text go.
+    pub fn close_search(&mut self) {
+        let query = std::mem::take(&mut self.search.query);
+        self.search = Search {
+            query,
+            ..Search::default()
+        };
+    }
+
+    /// Whether the text is folded and searchable yet.
+    pub fn search_ready(&self) -> bool {
+        self.search
+            .index
+            .as_ref()
+            .is_some_and(|index| index.get().is_some())
+    }
+
+    /// Counts the matches again when the query or the text changed; true
+    /// when it did.
+    pub fn recount(&mut self) -> bool {
+        let Some(index) = self.search.index.as_ref().and_then(|index| index.get()) else {
+            return false;
+        };
+        let query = search::query(&self.search.query);
+        if self.search.counted.as_ref() == Some(&query) {
+            return false;
+        }
+        (self.search.hits, self.search.more) = index.search(&query);
+        self.search.current = 0;
+        self.search.counted = Some(query);
+        true
+    }
+
+    /// The folded query the matches are for, while any are lit.
+    pub fn search_query(&self) -> Option<&str> {
+        self.search
+            .counted
+            .as_deref()
+            .filter(|query| self.search.open && !query.is_empty())
+    }
+
+    /// Where the match `index` is in the document.
+    pub fn search_target(&self, index: usize) -> Option<search::Target> {
+        let hit = *self.search.hits.get(index)?;
+        self.search.index.as_ref()?.get()?.target(hit)
+    }
+
+    /// How much the folded text for search holds, once it is folded.
+    pub fn search_bytes(&self) -> Option<usize> {
+        Some(self.search.index.as_ref()?.get()?.bytes())
+    }
+
+    /// Where `hit` is in the document.
+    pub fn hit_target(&self, hit: search::Hit) -> Option<search::Target> {
+        self.search.index.as_ref()?.get()?.target(hit)
+    }
+
+    /// Moves to the next match, or the previous, and brings it into view.
+    pub fn step_hit(&mut self, back: bool) {
+        let count = self.search.hits.len();
+        if count == 0 {
+            return;
+        }
+        self.search.current = if back {
+            (self.search.current + count - 1) % count
+        } else {
+            (self.search.current + 1) % count
+        };
+        self.search.reveal = true;
     }
 
     /// Zooms the text by `factor`, within its limits; 0 sets it back to its
@@ -1203,6 +1466,10 @@ impl Reader {
             || lower.starts_with("mailto:")
         {
             return Target::Web(link.to_owned());
+        }
+        // An Office file's other links name files on its author's computer.
+        if self.office.is_some() {
+            return Target::Nowhere;
         }
         let file = link.split(['#', '?']).next().unwrap_or(link);
         let file = file.strip_prefix("file://").unwrap_or(file);

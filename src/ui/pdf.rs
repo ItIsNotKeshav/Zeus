@@ -32,8 +32,8 @@ const PAGE_RADIUS: u8 = 3;
 /// A highlighter's yellow for the matches, and orange for the current one.
 /// Pages are white in the Dark and Light themes alike, and a theme's accent
 /// can be white or grey, so the marks keep their own colour.
-const HIT: Color32 = Color32::from_rgba_premultiplied(110, 92, 0, 110);
-const CURRENT_HIT: Color32 = Color32::from_rgb(255, 140, 0);
+pub(crate) const HIT: Color32 = Color32::from_rgba_premultiplied(110, 92, 0, 110);
+pub(crate) const CURRENT_HIT: Color32 = Color32::from_rgb(255, 140, 0);
 /// Selected text: a system-like blue, for the same reason.
 const SELECTED: Color32 = Color32::from_rgba_premultiplied(0, 70, 160, 90);
 /// The card's flight, as the media viewer's picture flies: a shade of
@@ -1134,6 +1134,73 @@ fn search_card(
         viewer.reveal_current();
         view.revealed = true;
     }
+    let (read, pages) = viewer.text_progress();
+    let count = viewer.search.hits.len();
+    let status = if !viewer.search.open || crate::pdf::fold_query(&viewer.search.query).is_empty() {
+        String::new()
+    } else if count > 0 {
+        crate::i18n::gettext(locale, "{current} of {count}")
+            .replace("{current}", &(viewer.search.current + 1).to_string())
+            .replace("{count}", &count.to_string())
+    } else if read < pages {
+        crate::i18n::gettext(locale, "Searching…").into_owned()
+    } else {
+        crate::i18n::gettext(locale, "No matches").into_owned()
+    };
+    let card = SearchCard {
+        id: view_id(viewer).with("search-field"),
+        open: viewer.search.open,
+        query: &mut viewer.search.query,
+        focus: std::mem::take(&mut viewer.search.focus),
+        status,
+    };
+    match search_card_ui(ui, palette, locale, window, open, card) {
+        Some(SearchStep::Close) => viewer.close_search(),
+        Some(SearchStep::Next) => viewer.step_hit(false),
+        Some(SearchStep::Previous) => viewer.step_hit(true),
+        None => {}
+    }
+}
+
+/// What a press on the search card asks for.
+pub(crate) enum SearchStep {
+    Close,
+    Next,
+    Previous,
+}
+
+/// What the search card shows: its field's text and how the search stands.
+pub(crate) struct SearchCard<'a> {
+    /// The field's id.
+    pub id: egui::Id,
+    /// False while it closes: it fades out and takes no presses.
+    pub open: bool,
+    pub query: &'a mut String,
+    /// Gives the field the keyboard.
+    pub focus: bool,
+    /// How many matches and which is current, or why there are none.
+    pub status: String,
+}
+
+/// The frosted search card under a viewer's header, `open` of the way in:
+/// the field, how many matches, and the way between them, Enter and
+/// Shift+Enter included. The PDF viewer and the Markdown reader share it.
+pub(crate) fn search_card_ui(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    locale: crate::i18n::Locale,
+    window: Rect,
+    open: f32,
+    card: SearchCard,
+) -> Option<SearchStep> {
+    let SearchCard {
+        id: field_id,
+        open: searching,
+        query,
+        focus,
+        status,
+    } = card;
+    let mut step = None;
     let width = SEARCH_WIDTH.min(window.width() - 2.0 * SEARCH_INSET);
     let rect = Rect::from_min_size(
         pos2(
@@ -1158,7 +1225,7 @@ fn search_card(
             .layout(Layout::right_to_left(Align::Center)),
     );
     card.set_opacity(open);
-    if !viewer.search.open {
+    if !searching {
         card.disable();
     }
     let gettext = |text| crate::i18n::gettext(locale, text);
@@ -1172,9 +1239,8 @@ fn search_card(
     )
     .clicked()
     {
-        viewer.close_search();
+        step = Some(SearchStep::Close);
     }
-    let count = viewer.search.hits.len();
     if theme::icon_button(
         &mut card,
         Icon::ChevronDown,
@@ -1185,7 +1251,7 @@ fn search_card(
     )
     .clicked()
     {
-        viewer.step_hit(false);
+        step = Some(SearchStep::Next);
     }
     if theme::icon_button(
         &mut card,
@@ -1197,20 +1263,8 @@ fn search_card(
     )
     .clicked()
     {
-        viewer.step_hit(true);
+        step = Some(SearchStep::Previous);
     }
-    let (read, pages) = viewer.text_progress();
-    let status = if !viewer.search.open || crate::pdf::fold_query(&viewer.search.query).is_empty() {
-        String::new()
-    } else if count > 0 {
-        gettext("{current} of {count}")
-            .replace("{current}", &(viewer.search.current + 1).to_string())
-            .replace("{count}", &count.to_string())
-    } else if read < pages {
-        gettext("Searching…").into_owned()
-    } else {
-        gettext("No matches").into_owned()
-    };
     card.add_sized(
         vec2(76.0, SEARCH_HEIGHT),
         egui::Label::new(
@@ -1220,8 +1274,7 @@ fn search_card(
         )
         .selectable(false),
     );
-    let field_id = view_id(viewer).with("search-field");
-    if std::mem::take(&mut viewer.search.focus) {
+    if focus {
         card.memory_mut(|memory| memory.request_focus(field_id));
     }
     let field_width = card.available_width();
@@ -1237,15 +1290,23 @@ fn search_card(
         &mut field,
         palette,
         field_id,
-        &mut viewer.search.query,
+        query,
         &gettext("Find in document"),
         field_width,
     );
     if response.lost_focus() && field.input(|input| input.key_pressed(egui::Key::Enter)) {
         let back = field.input(|input| input.modifiers.shift);
-        viewer.step_hit(back);
+        step = Some(if back {
+            SearchStep::Previous
+        } else {
+            SearchStep::Next
+        });
         field.memory_mut(|memory| memory.request_focus(field_id));
     }
+    if step.is_some() {
+        ui.ctx().request_repaint();
+    }
+    step
 }
 
 #[cfg(test)]
