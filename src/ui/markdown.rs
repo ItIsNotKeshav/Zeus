@@ -134,6 +134,7 @@ fn contents(
     now: f64,
     actions: &mut Vec<Action>,
 ) {
+    reader.take_read();
     let id = view_id(reader);
     // Switching between the text and its source dips through nothing: the
     // one leaving fades out, the one arriving fades in.
@@ -194,24 +195,34 @@ fn header(
     ui.painter()
         .hline(rect.x_range(), rect.bottom() - 0.5, palette.glass_edge());
     let gettext = |text| crate::i18n::gettext(locale, text).into_owned();
-    let text = vec![
-        Tool {
-            icon: Icon::FileText,
-            hint: gettext(if reader.show_source {
-                "Show the document (Ctrl+U)"
-            } else {
-                "Show the source (Ctrl+U)"
-            }),
-            busy: false,
-            active: reader.show_source,
-            actions: vec![Action::ToggleMarkdownSource],
-        },
-        Tool::new(
+    let text = match reader.office.as_ref() {
+        // An Office file has no source to show; its text copies whole, a
+        // workbook's grid does not.
+        Some(_) if reader.source.is_empty() => Vec::new(),
+        Some(_) => vec![Tool::new(
             Icon::Copy,
-            gettext("Copy Markdown"),
+            gettext("Copy text"),
             vec![Action::CopyText(reader.source.clone())],
-        ),
-    ];
+        )],
+        None => vec![
+            Tool {
+                icon: Icon::FileText,
+                hint: gettext(if reader.show_source {
+                    "Show the document (Ctrl+U)"
+                } else {
+                    "Show the source (Ctrl+U)"
+                }),
+                busy: false,
+                active: reader.show_source,
+                actions: vec![Action::ToggleMarkdownSource],
+            },
+            Tool::new(
+                Icon::Copy,
+                gettext("Copy Markdown"),
+                vec![Action::CopyText(reader.source.clone())],
+            ),
+        ],
+    };
     let mut open = Vec::new();
     if !windowed {
         open.push(Action::CloseMarkdown);
@@ -235,23 +246,73 @@ fn header(
             vec![Action::PopOutDocument],
         ));
     }
-    let lines = reader.line_count();
-    let byline = if lines == 1 {
-        gettext("Markdown · 1 line")
+    let byline = match reader.office.as_ref() {
+        Some(office) => office_byline(office, locale),
+        None => {
+            let lines = reader.line_count();
+            if lines == 1 {
+                gettext("Markdown · 1 line")
+            } else {
+                gettext("Markdown · {count} lines").replace("{count}", &lines.to_string())
+            }
+        }
+    };
+    let groups = if text.is_empty() {
+        vec![file]
     } else {
-        gettext("Markdown · {count} lines").replace("{count}", &lines.to_string())
+        vec![text, file]
     };
     let bar = Bar {
         inset: viewer_bar::EDGE,
         back: super::pdf::back(windowed, locale, Action::CloseMarkdown),
         zoom: Some(zoom_control(reader.zoom, locale)),
-        groups: vec![text, file],
+        groups,
         title: reader.title.clone(),
         byline: Some(byline),
         field: palette.overlay,
     };
     let mut row = ui.new_child(UiBuilder::new().max_rect(rect));
     viewer_bar::show(&mut row, palette, locale, bar, actions);
+}
+
+/// What an Office file is and how much of it there is, under its name.
+fn office_byline(office: &crate::markdown::Office, locale: crate::i18n::Locale) -> String {
+    use crate::office::Kind;
+    let gettext = |text| crate::i18n::gettext(locale, text).into_owned();
+    let count = office.count;
+    if office.reading.is_some() {
+        return gettext(match office.kind {
+            Kind::Word => "Word document",
+            Kind::Excel => "Excel workbook",
+            Kind::PowerPoint => "PowerPoint",
+        });
+    }
+    let (one, many) = match office.kind {
+        Kind::Word => ("Word document · 1 word", "Word document · {count} words"),
+        Kind::Excel => (
+            "Excel workbook · 1 sheet",
+            "Excel workbook · {count} sheets",
+        ),
+        Kind::PowerPoint => ("PowerPoint · 1 slide", "PowerPoint · {count} slides"),
+    };
+    if count == 1 {
+        gettext(one)
+    } else {
+        gettext(many).replace("{count}", &grouped(count))
+    }
+}
+
+/// `12345` as `12,345`.
+fn grouped(count: usize) -> String {
+    let digits = count.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, c) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The text's zoom capsule, as the media viewer's: its level reads the
@@ -337,6 +398,11 @@ struct Draw<'a> {
     /// How large everything is drawn, 1 being its usual size.
     zoom: f32,
     depth: usize,
+    /// An Office file's pictures.
+    package: Option<&'a crate::office::Package>,
+    /// Where the frosted bar ends on screen, for a sheet's sticky header.
+    chrome: f32,
+    locale: crate::i18n::Locale,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -401,7 +467,12 @@ fn reader_view(
         size: BODY,
         zoom: reader.zoom,
         depth: 0,
+        package: reader.office.as_ref().map(|office| &*office.package),
+        chrome: area.top() + header,
+        locale,
     };
+    // A sheet takes the whole width the window gives, not the column.
+    let wide = (area.width() - 2.0 * pad).max(column);
     let known = reader.tops.len() == blocks.len() + 1;
     let tops = &reader.tops;
     let mut stage = ui.new_child(UiBuilder::new().max_rect(area));
@@ -422,8 +493,13 @@ fn reader_view(
                 ui.allocate_space(vec2(column, tops[index + 1] - tops[index]));
                 continue;
             }
+            let (left, width) = if matches!(block, Block::Sheet(_)) {
+                (ui.max_rect().left() + (area.width() - wide) / 2.0, wide)
+            } else {
+                (left, column)
+            };
             let rect =
-                Rect::from_min_size(pos2(left, ui.cursor().top()), vec2(column, f32::INFINITY));
+                Rect::from_min_size(pos2(left, ui.cursor().top()), vec2(width, f32::INFINITY));
             ui.scope_builder(
                 UiBuilder::new()
                     .max_rect(rect)
@@ -431,7 +507,7 @@ fn reader_view(
                     .id_salt(("block", index)),
                 |ui| {
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    ui.set_width(column);
+                    ui.set_width(width);
                     block_view(ui, &mut draw, block, index == 0);
                 },
             );
@@ -622,6 +698,193 @@ fn block_view(ui: &mut egui::Ui, draw: &mut Draw, block: &Block, first: bool) {
             );
             draw.size = size;
         }
+        Block::Sheet(sheet) => sheet_view(ui, draw, sheet),
+    }
+}
+
+/// A sheet as a grid: row numbers down the left and column letters along the
+/// top, both kept in view while the cells scroll under them. The whole
+/// sheet's size is taken, but only the rows and columns on screen are laid
+/// out and painted, so a sheet of a hundred thousand rows draws as fast as
+/// one of ten.
+fn sheet_view(ui: &mut egui::Ui, draw: &mut Draw, sheet: &crate::office::Sheet) {
+    let palette = draw.palette;
+    let zoom = draw.zoom;
+    let size = 13.0 * zoom;
+    let row_height = (24.0 * zoom).round();
+    let pad = 7.0 * zoom;
+    let rows = sheet.rows();
+    let digits = sheet.number(rows.saturating_sub(1)).max(1).ilog10() as f32 + 1.0;
+    let gutter = (digits * 7.5 + 18.0) * zoom;
+    let widths: Vec<f32> = sheet.columns.iter().map(|width| width * zoom).collect();
+    let mut lefts = Vec::with_capacity(widths.len() + 1);
+    let mut x = gutter;
+    for width in &widths {
+        lefts.push(x);
+        x += width;
+    }
+    lefts.push(x);
+    let total = vec2(x.max(gutter + 80.0), row_height * (rows as f32 + 1.0));
+    let font = theme::regular(size);
+    let line = Stroke::new(1.0, palette.tint(0.10));
+    let chrome = draw.chrome;
+    egui::ScrollArea::horizontal()
+        .id_salt("sheet")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            let (rect, response) = ui.allocate_exact_size(total, Sense::hover());
+            let clip = ui.clip_rect().intersect(rect);
+            if clip.is_negative() {
+                return;
+            }
+            let painter = ui.painter_at(clip);
+            let radius = CornerRadius::same(theme::RADIUS_SMALL);
+            painter.rect_filled(rect, radius, palette.tint(0.02));
+            // The rows on screen, under the column letters.
+            let body_top = rect.top() + row_height;
+            let first = (((clip.top() - body_top) / row_height).floor().max(0.0)) as usize;
+            let last =
+                ((((clip.bottom() - body_top) / row_height).ceil()).max(0.0) as usize).min(rows);
+            // The columns on screen, right of the row numbers.
+            let cells_left = clip.left() + gutter;
+            let visible = |column: usize| {
+                rect.left() + lefts[column + 1] > cells_left
+                    && rect.left() + lefts[column] < clip.right()
+            };
+            let pointer = response.hover_pos();
+            let mut hovered: Option<String> = None;
+            for row in first..last {
+                let top = body_top + row as f32 * row_height;
+                let row_rect =
+                    Rect::from_min_size(pos2(rect.left(), top), vec2(total.x, row_height));
+                if row % 2 == 1 {
+                    painter.rect_filled(row_rect, 0.0, palette.tint(0.025));
+                }
+                painter.hline(clip.x_range(), top + row_height - 0.5, line);
+                for &cell in sheet.row(row) {
+                    let column = usize::from(cell.column);
+                    if column >= widths.len() || widths[column] <= 0.0 || !visible(column) {
+                        continue;
+                    }
+                    let (text, number) = sheet.display(cell);
+                    if text.is_empty() {
+                        continue;
+                    }
+                    let left = rect.left() + lefts[column];
+                    let cell_rect =
+                        Rect::from_min_size(pos2(left, top), vec2(widths[column], row_height));
+                    let shown: String = text
+                        .chars()
+                        .take(256)
+                        .map(|c| if c == '\n' { ' ' } else { c })
+                        .collect();
+                    let galley = painter.layout_no_wrap(shown, font.clone(), palette.text);
+                    let inner = cell_rect.shrink2(vec2(pad, 0.0));
+                    let at = if number {
+                        pos2(
+                            inner.right() - galley.size().x,
+                            inner.center().y - galley.size().y / 2.0,
+                        )
+                    } else {
+                        pos2(inner.left(), inner.center().y - galley.size().y / 2.0)
+                    };
+                    let cut = galley.size().x > inner.width();
+                    let clipped = inner
+                        .intersect(clip)
+                        .intersect(Rect::everything_right_of(cells_left));
+                    if clipped.is_positive() {
+                        painter
+                            .with_clip_rect(clipped)
+                            .galley(at, galley, palette.text);
+                    }
+                    if cut && pointer.is_some_and(|pointer| cell_rect.contains(pointer)) {
+                        hovered = Some(text.into_owned());
+                    }
+                }
+            }
+            for column in 0..widths.len() {
+                if visible(column) && widths[column] > 0.0 {
+                    let x = rect.left() + lefts[column + 1] - 0.5;
+                    painter.vline(x, clip.y_range(), line);
+                }
+            }
+            // Column letters, held under the bar while the rows scroll.
+            let head_top = clip
+                .top()
+                .max(chrome)
+                .max(rect.top())
+                .min(rect.bottom() - row_height);
+            let head =
+                Rect::from_min_size(pos2(clip.left(), head_top), vec2(clip.width(), row_height));
+            painter.rect_filled(head, 0.0, palette.overlay.to_opaque());
+            painter.rect_filled(head, 0.0, palette.tint(0.07));
+            painter.hline(head.x_range(), head.bottom() - 0.5, line);
+            let caption = theme::medium(12.0 * zoom);
+            for column in 0..widths.len() {
+                if !visible(column) || widths[column] <= 0.0 {
+                    continue;
+                }
+                let left = rect.left() + lefts[column];
+                let cell =
+                    Rect::from_min_size(pos2(left, head_top), vec2(widths[column], row_height));
+                painter
+                    .with_clip_rect(
+                        cell.intersect(Rect::everything_right_of(cells_left))
+                            .intersect(clip),
+                    )
+                    .text(
+                        cell.center(),
+                        egui::Align2::CENTER_CENTER,
+                        crate::office::column_name(column),
+                        caption.clone(),
+                        palette.secondary,
+                    );
+                painter.vline(cell.right() - 0.5, head.y_range(), line);
+            }
+            // Row numbers, held at the left while the columns scroll.
+            let gutter_rect = Rect::from_min_max(
+                pos2(clip.left(), clip.top()),
+                pos2(clip.left() + gutter, clip.bottom()),
+            );
+            painter.rect_filled(gutter_rect, 0.0, palette.overlay.to_opaque());
+            painter.rect_filled(gutter_rect, 0.0, palette.tint(0.07));
+            for row in first..last {
+                let top = body_top + row as f32 * row_height;
+                if top + row_height <= head.bottom() {
+                    continue;
+                }
+                let cell =
+                    Rect::from_min_size(pos2(gutter_rect.left(), top), vec2(gutter, row_height));
+                painter
+                    .with_clip_rect(Rect::from_min_max(
+                        pos2(cell.left(), head.bottom()),
+                        cell.max,
+                    ))
+                    .text(
+                        cell.center(),
+                        egui::Align2::CENTER_CENTER,
+                        sheet.number(row).to_string(),
+                        caption.clone(),
+                        palette.secondary,
+                    );
+            }
+            painter.vline(gutter_rect.right() - 0.5, clip.y_range(), line);
+            // The corner over both.
+            let corner = Rect::from_min_size(head.min, vec2(gutter, row_height));
+            painter.rect_filled(corner, 0.0, palette.overlay.to_opaque());
+            painter.rect_filled(corner, 0.0, palette.tint(0.09));
+            painter.rect_stroke(rect, radius, line, egui::StrokeKind::Inside);
+            if let Some(text) = hovered {
+                response.on_hover_text(text);
+            }
+        });
+    if sheet.cut {
+        ui.add_space(8.0 * zoom);
+        let note = crate::i18n::gettext(
+            draw.locale,
+            "This sheet is too large to show whole. Open it in its app to see the rest.",
+        );
+        theme::text(ui, note, theme::regular(13.0 * zoom), palette.secondary);
     }
 }
 
@@ -1164,10 +1427,26 @@ fn images_view(ui: &mut egui::Ui, draw: &mut Draw, images: &[Image]) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
         for (index, image) in images.iter().enumerate() {
-            let local = local_image(draw.folder, &image.src);
+            let office = draw
+                .package
+                .filter(|_| image.src.starts_with(crate::office::PICTURE_PREFIX));
+            let local = match office {
+                Some(package) => package.picture(ui.ctx(), &image.src),
+                None => local_image(draw.folder, &image.src),
+            };
             match local {
                 Some(path) => {
-                    let uri = format!("file://{}", path.display());
+                    // An Office file's picture is decoded off the interface
+                    // thread at the size it is drawn, as a chat's photo is.
+                    let uri = if office.is_some() {
+                        crate::image_cache::fit_uri_within(
+                            ui.ctx(),
+                            &path,
+                            vec2(ui.available_width().max(48.0), 480.0),
+                        )
+                    } else {
+                        format!("file://{}", path.display())
+                    };
                     let response = ui.add(
                         egui::Image::new(uri)
                             .max_width(ui.available_width().max(48.0))

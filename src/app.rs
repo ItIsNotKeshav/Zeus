@@ -8878,7 +8878,10 @@ impl App {
             }
             Action::PopOutDocument => self.pop_out_document(ctx),
             Action::ToggleMarkdownSource => {
-                if let Some(reader) = &mut self.markdown_viewer {
+                // An Office file has no source to switch to.
+                if let Some(reader) = &mut self.markdown_viewer
+                    && reader.office.is_none()
+                {
                     reader.show_source = !reader.show_source;
                 }
             }
@@ -12354,11 +12357,16 @@ impl App {
             self.focus_document_window(window);
             return;
         }
+        // Word, Excel and PowerPoint files read in the Markdown reader.
+        if let Some(kind) = documents::office_kind(&path, &title, mime) {
+            self.view_markdown(path, title, Some(kind), chat, message, ctx);
+            return;
+        }
         if path.is_file()
             && (crate::markdown::is_markdown(&title, mime)
                 || crate::markdown::is_markdown(&path.to_string_lossy(), ""))
         {
-            self.view_markdown(path, title, chat, message, ctx);
+            self.view_markdown(path, title, None, chat, message, ctx);
             return;
         }
         if !(path.is_file() && crate::pdf::sniff(&path)) {

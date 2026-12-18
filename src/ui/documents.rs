@@ -77,7 +77,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         Doc::Pdf(viewer),
                     ) => toasts.push(pdf_command(viewer, &action, &ctx)),
                     (Action::ToggleMarkdownSource, Doc::Markdown(reader)) => {
-                        reader.show_source = !reader.show_source;
+                        if reader.office.is_none() {
+                            reader.show_source = !reader.show_source;
+                        }
                     }
                     (Action::ZoomMarkdown(factor), Doc::Markdown(reader)) => {
                         reader.zoom_by(*factor);

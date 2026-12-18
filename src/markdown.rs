@@ -69,7 +69,7 @@ pub struct Style {
 }
 
 impl Inline {
-    fn push(&mut self, text: &str, style: &Style) {
+    pub(crate) fn push(&mut self, text: &str, style: &Style) {
         if text.is_empty() {
             return;
         }
@@ -99,8 +99,28 @@ impl Inline {
             .map(String::as_str)
     }
 
+    /// Adds `other` at the end, its runs and links kept.
+    pub(crate) fn append(&mut self, other: Inline) {
+        let shift = self.text.len();
+        let links = self.links.len();
+        self.text.push_str(&other.text);
+        self.links.extend(other.links);
+        for mut run in other.runs {
+            run.range = run.range.start + shift..run.range.end + shift;
+            if let Some(link) = run.style.link.as_mut() {
+                *link += links;
+            }
+            match self.runs.last_mut() {
+                Some(last) if last.style == run.style && last.range.end == run.range.start => {
+                    last.range.end = run.range.end;
+                }
+                _ => self.runs.push(run),
+            }
+        }
+    }
+
     /// Drops the whitespace a line break or a tag left at either end.
-    fn trimmed(mut self) -> Self {
+    pub(crate) fn trimmed(mut self) -> Self {
         let end = self.text.trim_end().len();
         self.text.truncate(end);
         self.runs.retain_mut(|run| {
@@ -201,6 +221,8 @@ pub enum Block {
         number: usize,
         blocks: Vec<Block>,
     },
+    /// A spreadsheet's sheet, drawn as a grid one screenful at a time.
+    Sheet(std::sync::Arc<crate::office::Sheet>),
 }
 
 /// A parsed document: its blocks, and where each anchor (a heading's id, a
@@ -1098,7 +1120,31 @@ pub struct Reader {
     pub window: Option<u64>,
     /// Until the view first draws it, so its flight starts from the message.
     pub fresh: bool,
+    /// Set when the document is a Word, Excel or PowerPoint file read into
+    /// the same blocks; `source` then holds its plain text, for Copy.
+    pub office: Option<Office>,
 }
+
+/// What the reader keeps of an Office file besides its blocks.
+#[derive(Clone, Debug)]
+pub struct Office {
+    pub kind: crate::office::Kind,
+    /// Words, slides or sheets, for the header.
+    pub count: usize,
+    /// The file, for its pictures.
+    pub package: std::sync::Arc<crate::office::Package>,
+    /// Set while the file is still being read on a thread of its own, as a
+    /// PDF is, so a large workbook never holds up the interface.
+    pub reading: Option<Reading>,
+}
+
+/// Where a document read off the interface thread arrives.
+pub type Reading = std::sync::Arc<std::sync::OnceLock<Result<crate::office::Opened, String>>>;
+
+/// How long opening waits for a document read on its own thread, so a usual
+/// file opens already drawn and only a large one shows the empty reader
+/// first.
+const READ_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
 
 impl Reader {
     /// Reads and parses `path`. Larger files than [`MAX_FILE_BYTES`] return
@@ -1154,7 +1200,76 @@ impl Reader {
             refit: None,
             window: None,
             fresh: true,
+            office: None,
         }
+    }
+
+    /// Reads a Word, Excel or PowerPoint file into the reader. Files larger
+    /// than [`crate::office::MAX_FILE_BYTES`], damaged or of another kind
+    /// return an error so the caller can hand them to their default app.
+    pub fn open_office(
+        path: PathBuf,
+        title: String,
+        chat: ChatId,
+        message: String,
+        kind: crate::office::Kind,
+        ctx: &egui::Context,
+    ) -> std::io::Result<Self> {
+        if std::fs::metadata(&path)?.len() > crate::office::MAX_FILE_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "Office file exceeds in-app reader size limit",
+            ));
+        }
+        let reading = Reading::default();
+        let (done, arrived) = std::sync::mpsc::sync_channel(1);
+        {
+            let (path, reading, ctx) = (path.clone(), reading.clone(), ctx.clone());
+            std::thread::Builder::new()
+                .name("office-read".to_owned())
+                .spawn(move || {
+                    let opened =
+                        crate::office::open(&path, kind).map_err(|error| error.to_string());
+                    let _ = reading.set(opened);
+                    let _ = done.send(());
+                    ctx.request_repaint();
+                })?;
+        }
+        let _ = arrived.recv_timeout(READ_WAIT);
+        let mut reader = Self::from_source(path.clone(), title, chat, message, String::new());
+        reader.office = Some(Office {
+            kind,
+            count: 0,
+            package: std::sync::Arc::new(crate::office::Package::new(path)),
+            reading: Some(reading),
+        });
+        reader.take_read();
+        Ok(reader)
+    }
+
+    /// Takes in the document once its thread has read it. A file that could
+    /// not be read shows a line saying so.
+    pub fn take_read(&mut self) {
+        let Some(office) = self.office.as_mut() else {
+            return;
+        };
+        let Some(result) = office.reading.as_ref().and_then(|reading| reading.get()) else {
+            return;
+        };
+        match result {
+            Ok(opened) => {
+                self.source.clone_from(&opened.text);
+                self.document = opened.document.clone();
+                office.count = opened.count;
+                office.package = opened.package.clone();
+            }
+            Err(error) => {
+                log::warn!("could not read an Office document: {error}");
+                self.document = crate::office::unreadable();
+            }
+        }
+        office.reading = None;
+        self.tops.clear();
     }
 
     /// Zooms the text by `factor`, within its limits; 0 sets it back to its
@@ -1203,6 +1318,10 @@ impl Reader {
             || lower.starts_with("mailto:")
         {
             return Target::Web(link.to_owned());
+        }
+        // An Office file's other links name files on its author's computer.
+        if self.office.is_some() {
+            return Target::Nowhere;
         }
         let file = link.split(['#', '?']).next().unwrap_or(link);
         let file = file.strip_prefix("file://").unwrap_or(file);

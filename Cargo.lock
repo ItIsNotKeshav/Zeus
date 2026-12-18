@@ -9736,6 +9736,7 @@ dependencies = [
  "png 0.18.1",
  "pulldown-cmark",
  "qrcode",
+ "quick-xml",
  "rand 0.10.2",
  "rasterlottie",
  "raw-window-handle",
