@@ -3758,11 +3758,6 @@ pub enum Action {
     SendSticker(PathBuf),
     /// Saves a sticker for the picker.
     SaveSticker(PathBuf),
-    /// Saves a sticker file as PNG, or copies the original WebP.
-    SaveStickerAs {
-        path: PathBuf,
-        png: bool,
-    },
     /// Removes a saved sticker.
     ForgetSticker(PathBuf),
     /// Takes a sticker out of Recent.

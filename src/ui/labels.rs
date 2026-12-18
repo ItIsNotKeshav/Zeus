@@ -183,10 +183,9 @@ pub fn chat_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palett
         .map(String::as_str)
         .chain([manage.as_ref()])
         .collect();
-    widgets::submenu(
+    widgets::submenu_inset(
         ui,
         palette,
-        Icon::Tag,
         &gettext(locale, "Labels"),
         &items,
         |ui| {

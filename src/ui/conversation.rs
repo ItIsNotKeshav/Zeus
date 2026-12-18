@@ -1193,20 +1193,11 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                         .width(width)
                         .frame(widgets::menu_frame(&palette))
                         .show_compact(ui.ctx(), &palette, |ui| {
-                            if widgets::menu_item(
-                                ui,
-                                &palette,
-                                Some(Icon::Info),
-                                info_label.as_ref(),
-                            ) {
+                            if widgets::menu_item_inset(ui, &palette, info_label.as_ref()) {
                                 app.actions.push(Action::OpenInfo(chat.id.clone()));
                             }
-                            if widgets::menu_item(
-                                ui,
-                                &palette,
-                                Some(Icon::ListChecks),
-                                select_messages_label.as_ref(),
-                            ) {
+                            if widgets::menu_item_inset(ui, &palette, select_messages_label.as_ref())
+                            {
                                 app.actions.push(Action::StartSelection);
                             }
                             if widgets::menu_item(
@@ -1267,12 +1258,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                                     include_media: false,
                                 }));
                             }
-                            if widgets::menu_item(
-                                ui,
-                                &palette,
-                                Some(Icon::Image),
-                                wallpaper_label.as_ref(),
-                            ) {
+                            if widgets::menu_item_inset(ui, &palette, wallpaper_label.as_ref()) {
                                 app.actions.push(Action::PickChatWallpaper(chat.id.clone()));
                             }
                             if own_wallpaper
@@ -1286,12 +1272,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                                     .push(Action::RemoveChatWallpaper(chat.id.clone()));
                             }
                             if app.settings.split_view
-                                && widgets::menu_item(
-                                    ui,
-                                    &palette,
-                                    Some(Icon::PictureInPicture),
-                                    pop_out_label.as_ref(),
-                                )
+                                && widgets::menu_item_inset(ui, &palette, pop_out_label.as_ref())
                             {
                                 app.actions.push(Action::PopOut(chat.id.clone()));
                             }
@@ -1302,12 +1283,7 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                                 app.actions.push(Action::Bubble(chat.id.clone()));
                             }
                             if pane != Pane::Solo
-                                && widgets::menu_item(
-                                    ui,
-                                    &palette,
-                                    Some(Icon::ArrowLeftRight),
-                                    swap_label.as_ref(),
-                                )
+                                && widgets::menu_item_inset(ui, &palette, swap_label.as_ref())
                             {
                                 app.actions.push(Action::SwapSplit);
                             }
@@ -8562,8 +8538,6 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Delete"),
         gettext(locale, "Message info"),
         gettext(locale, "Add to favorites"),
-        gettext(locale, "Save sticker as WebP"),
-        gettext(locale, "Save sticker as PNG"),
         gettext(locale, "Copy image"),
         gettext(locale, "Copy file"),
         gettext(locale, "Save as…"),
@@ -9178,20 +9152,18 @@ fn context_menu(
         actions.push(Action::CopyText(markup::plain(&text, &mentions)));
     }
     if let Some(link) = web_links.first()
-        && widgets::menu_item(
+        && widgets::menu_item_inset(
             ui,
             &palette,
-            Some(Icon::FileText),
             &crate::i18n::gettext(view.locale, "Open in Reader"),
         )
     {
         actions.push(Action::OpenInReader(link.clone()));
     }
     if crate::app::can_select(&message.content)
-        && widgets::menu_item(
+        && widgets::menu_item_inset(
             ui,
             &palette,
-            Some(Icon::ListChecks),
             &crate::i18n::gettext(view.locale, "Select"),
         )
     {
@@ -9223,10 +9195,9 @@ fn context_menu(
     // A deleted message has nothing left to pin.
     let revoked = matches!(message.content, Content::Revoked);
     if !revoked && pinned {
-        if widgets::menu_item(
+        if widgets::menu_item_inset(
             ui,
             &palette,
-            Some(Icon::Pin),
             &crate::i18n::gettext(view.locale, "Unpin message"),
         ) {
             actions.push(Action::SetMessagePinned {
@@ -9240,10 +9211,9 @@ fn context_menu(
         // How long, as the phone asks: 24 hours, 7 days or 30 days.
         let labels = PinFor::ALL.map(|choice| crate::i18n::gettext(view.locale, choice.label()));
         let items: Vec<&str> = labels.iter().map(|label| label.as_ref()).collect();
-        widgets::submenu(
+        widgets::submenu_inset(
             ui,
             &palette,
-            Icon::Pin,
             &crate::i18n::gettext(view.locale, "Pin message"),
             &items,
             |ui| {
@@ -9270,10 +9240,9 @@ fn context_menu(
                         || file_name.to_ascii_lowercase().ends_with(".pdf")
                         || crate::markdown::is_markdown(file_name, &media.mime);
                     if readable
-                        && widgets::menu_item(
+                        && widgets::menu_item_inset(
                             ui,
                             &palette,
-                            Some(Icon::PictureInPicture),
                             &crate::i18n::gettext(view.locale, "Open in new window"),
                         )
                     {
@@ -9285,10 +9254,9 @@ fn context_menu(
                             message: message.id.clone(),
                         });
                     }
-                    if widgets::menu_item(
+                    if widgets::menu_item_inset(
                         ui,
                         &palette,
-                        Some(Icon::ExternalLink),
                         &crate::i18n::gettext(view.locale, "Open in default app"),
                     ) {
                         actions.push(Action::OpenFile(path.clone()));
@@ -9396,39 +9364,14 @@ fn context_menu(
     }
     if let Content::Sticker { media, .. } = &message.content
         && let Some(path) = &media.path
-    {
-        if widgets::menu_item(
+        && widgets::menu_item(
             ui,
             &palette,
             Some(Icon::Heart),
             &crate::i18n::gettext(view.locale, "Add to favorites"),
-        ) {
-            actions.push(Action::SaveSticker(path.clone()));
-        }
-        if media.mime == "image/webp" {
-            if widgets::menu_item(
-                ui,
-                &palette,
-                Some(Icon::Download),
-                &crate::i18n::gettext(view.locale, "Save sticker as WebP"),
-            ) {
-                actions.push(Action::SaveStickerAs {
-                    path: path.clone(),
-                    png: false,
-                });
-            }
-            if widgets::menu_item(
-                ui,
-                &palette,
-                Some(Icon::Download),
-                &crate::i18n::gettext(view.locale, "Save sticker as PNG"),
-            ) {
-                actions.push(Action::SaveStickerAs {
-                    path: path.clone(),
-                    png: true,
-                });
-            }
-        }
+        )
+    {
+        actions.push(Action::SaveSticker(path.clone()));
     }
     // A message with nothing above, such as a deleted one, keeps a single
     // line between its reactions and Delete.
@@ -9436,10 +9379,9 @@ fn context_menu(
         widgets::menu_separator(ui, &palette);
     }
     if has_message_info(message) {
-        if widgets::menu_item(
+        if widgets::menu_item_inset(
             ui,
             &palette,
-            Some(Icon::Info),
             &crate::i18n::gettext(view.locale, "Message info"),
         ) {
             actions.push(Action::ShowDialog(Dialog::MessageInfo {

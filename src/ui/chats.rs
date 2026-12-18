@@ -3820,7 +3820,7 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
         } else {
             crate::i18n::gettext(locale, "Add to favorites")
         };
-        if widgets::menu_item(ui, palette, Some(Icon::Heart), favorite_label.as_ref()) {
+        if widgets::menu_item_inset(ui, palette, favorite_label.as_ref()) {
             app.actions
                 .push(Action::SetFavorite(chat.id.clone(), !chat.favorite));
         }
@@ -3831,28 +3831,14 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, chat: &Chat, palette: &Palette
     } else {
         crate::i18n::gettext(locale, "Lock chat")
     };
-    if widgets::menu_item(
-        ui,
-        palette,
-        Some(if chat.locked {
-            Icon::LockOpen
-        } else {
-            Icon::Lock
-        }),
-        lock_label.as_ref(),
-    ) {
+    if widgets::menu_item_inset(ui, palette, lock_label.as_ref()) {
         app.actions.push(if chat.locked {
             Action::SetLocked(chat.id.clone(), false)
         } else {
             Action::ShowDialog(Dialog::ConfirmLockChat(chat.id.clone()))
         });
     }
-    if widgets::menu_item(
-        ui,
-        palette,
-        Some(Icon::Info),
-        &crate::i18n::gettext(locale, "Info"),
-    ) {
+    if widgets::menu_item_inset(ui, palette, &crate::i18n::gettext(locale, "Info")) {
         // The panel sits beside the conversation, so the chat opens first.
         app.actions.push(Action::OpenChat(chat.id.clone()));
         app.actions.push(Action::OpenInfo(chat.id.clone()));
