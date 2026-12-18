@@ -553,7 +553,12 @@ fn reader_view(
         reader.laid_width = column;
     }
     let screen = area.height() - header;
-    let height = reader.tops.last().copied().unwrap_or(0.0);
+    // The last entry is where a block after the last would start; the
+    // foot's space follows it.
+    let height = reader
+        .tops
+        .last()
+        .map_or(0.0, |end| end + theme::SPACE_MAJOR);
     let max_offset = (height - area.height()).max(0.0);
     // An anchor clicked, once the blocks are measured: eased to.
     if let Some(index) = reader.jump
@@ -681,6 +686,9 @@ fn reader_view(
             );
             ui.add_space(GAP * reader.zoom);
         }
+        // Where a block after the last would start: what a last block
+        // that is not drawn takes, so the document keeps its height.
+        measured.push(ui.cursor().top() - origin);
         if blocks.is_empty() {
             ui.add_space(theme::SPACE_SECTION);
             ui.vertical_centered(|ui| {
@@ -693,7 +701,6 @@ fn reader_view(
             });
         }
         ui.add_space(theme::SPACE_MAJOR);
-        measured.push(ui.cursor().top() - origin);
         measured
     });
     reader.tops = output.inner;
@@ -701,17 +708,22 @@ fn reader_view(
     if reader.search.reveal
         && let Some(found) = draw.found
     {
-        let (top, bottom) = (area.top() + header + 8.0, area.bottom() - 8.0);
-        if found.top() >= top && found.bottom() <= bottom {
-            if reader.glide.is_none() {
-                reader.search.reveal = false;
-            }
-        } else {
-            let to = view(reader.offset + found.center().y - area.top());
-            if reader
-                .glide
-                .is_none_or(|(_, aim, _)| (aim - to).abs() > 2.0)
-            {
+        // Where the match is down the document, and whether it shows with
+        // the document scrolled to `offset`: below the bar and a sheet's
+        // column letters, above the window's foot.
+        let (above, below) = (
+            reader.offset + found.top() - area.top(),
+            reader.offset + found.bottom() - area.top(),
+        );
+        let shows = |offset: f32| {
+            above >= offset + header + 8.0 + (24.0 * reader.zoom).round()
+                && below <= offset + area.height() - 8.0
+        };
+        match reader.glide {
+            None if shows(reader.offset) => reader.search.reveal = false,
+            Some((_, aim, _)) if shows(aim) => {}
+            _ => {
+                let to = view((above + below) / 2.0);
                 reader.glide = Some((reader.offset, to, now));
             }
         }
@@ -2068,6 +2080,48 @@ mod tests {
         assert_eq!(
             local_image(Some(Path::new("/nowhere")), "missing.png"),
             None
+        );
+    }
+
+    #[test]
+    fn a_long_document_keeps_its_height_while_its_end_is_not_drawn() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("long.md");
+        let text: String = (0..300)
+            .map(|n| format!("Paragraph {n} with a few words in it.\n\n"))
+            .collect();
+        std::fs::write(&path, text).unwrap();
+        let mut reader =
+            Reader::open(path, "long.md".into(), "chat".into(), String::new()).unwrap();
+        let ctx = egui::Context::default();
+        let palette = Palette::dark();
+        let mut heights = Vec::new();
+        for frame in 0..8 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 700.0))),
+                time: Some(f64::from(frame) / 60.0),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let area = ui.max_rect();
+                reader_view(
+                    ui,
+                    &mut reader,
+                    &palette,
+                    crate::i18n::Locale::default(),
+                    area,
+                    f64::from(frame) / 60.0,
+                    egui::Id::new("reader"),
+                    &mut Vec::new(),
+                );
+            });
+            output.textures_delta.clear();
+            heights.push(*reader.tops.last().unwrap());
+        }
+        assert_eq!(reader.tops.len(), reader.document.blocks.len() + 1);
+        assert!(
+            heights[2..].iter().all(|height| *height == heights[2]),
+            "the height stays put once measured: {heights:?}"
         );
     }
 

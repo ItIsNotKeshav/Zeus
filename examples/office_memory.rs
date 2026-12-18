@@ -22,8 +22,8 @@
 //! first frames after the click took, `read_ms` how long the file's own
 //! thread took to read it (to the frame), and `read` the frames' work while
 //! scrolling. `wheel` is the frames while the wheel turns, `height_changes`
-//! how often the document's height changed meanwhile (a jump under the
-//! pointer), `type` the frames that took each letter of the query (each
+//! how often the document's height changed meanwhile and
+//! `height_change_max_px` by how much at most (a jump under the pointer), `type` the frames that took each letter of the query (each
 //! counts the matches again), and `step` the frames moving between matches.
 
 #[global_allocator]
@@ -197,6 +197,7 @@ fn main() {
     let mut read_ms: Option<f64> = None;
     let mut closed = false;
     let mut height_changes = 0;
+    let mut height_change_max = 0.0f32;
     let mut search = Value::Null;
     if let Some(path) = file.as_ref() {
         // The copy the reader opens sits in the app's own folder, as a
@@ -260,10 +261,13 @@ fn main() {
             }
             run.events("wheel", 1, events);
             let now = height(&run);
-            if now != last {
+            if let (Some(now), Some(before)) = (now, last)
+                && (now - before).abs() > 0.0
+            {
                 height_changes += 1;
-                last = now;
+                height_change_max = height_change_max.max((now - before).abs());
             }
+            last = now;
         }
         run.frames("wheel", 30, &[]);
         if let Some(query) = query.as_deref() {
@@ -319,6 +323,7 @@ fn main() {
         "closed_in_app": closed,
         "read_ms": read_ms.map(round),
         "height_changes": height_changes,
+        "height_change_max_px": round(height_change_max),
         "search": search,
         "open_frames_ms": open_ms.iter().map(|ms| round(*ms)).collect::<Vec<_>>(),
         "phases": phases,
