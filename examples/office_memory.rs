@@ -11,7 +11,9 @@
 //! touches a linked account), headless at 60 frames a second and a 2x
 //! display, and settles. The document then opens through the same action a
 //! click on its message sends, is read from top to bottom a page at a time,
-//! left open, and closed for 40 seconds. `--idle-only` stops after
+//! scrolled back up with a mouse wheel, searched (with `--query`, typed a
+//! letter a frame, then stepped through with Enter), left open, and closed
+//! for 40 seconds. `--idle-only` stops after
 //! settling, so the build without the readers can be measured the same way.
 //!
 //! Each phase reports the process's own memory (PSS on Linux, which here
@@ -19,7 +21,10 @@
 //! the phase's end and at its highest. `open_frames_ms` is how long the
 //! first frames after the click took, `read_ms` how long the file's own
 //! thread took to read it (to the frame), and `read` the frames' work while
-//! scrolling.
+//! scrolling. `wheel` is the frames while the wheel turns, `height_changes`
+//! how often the document's height changed meanwhile (a jump under the
+//! pointer), `type` the frames that took each letter of the query (each
+//! counts the matches again), and `step` the frames moving between matches.
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -59,6 +64,23 @@ impl Run {
         frames: usize,
         keys: &[(egui::Key, egui::Modifiers)],
     ) {
+        let mut events = Vec::new();
+        for (key, modifiers) in keys {
+            for pressed in [true, false] {
+                events.push(egui::Event::Key {
+                    key: *key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: *modifiers,
+                });
+            }
+        }
+        self.events(phase, frames, events);
+    }
+
+    /// Runs `frames` frames in `phase`, with `events` on the first.
+    fn events(&mut self, phase: &'static str, frames: usize, mut events: Vec<egui::Event>) {
         if self.phases.last().is_none_or(|(name, _)| *name != phase) {
             self.phases.push((phase, Phase::default()));
         }
@@ -79,17 +101,7 @@ impl Run {
                 .or_default()
                 .native_pixels_per_point = Some(2.0);
             if index == 0 {
-                for (key, modifiers) in keys {
-                    for pressed in [true, false] {
-                        input.events.push(egui::Event::Key {
-                            key: *key,
-                            physical_key: None,
-                            pressed,
-                            repeat: false,
-                            modifiers: *modifiers,
-                        });
-                    }
-                }
+                input.events = std::mem::take(&mut events);
             }
             let frame = Instant::now();
             let app = &mut self.app;
@@ -134,15 +146,17 @@ impl Run {
 
 fn main() {
     let mut json_out = None;
+    let mut query = None;
     let mut idle_only = false;
     let mut file: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--json" => json_out = args.next(),
+            "--query" => query = args.next(),
             "--idle-only" => idle_only = true,
             "-h" | "--help" => {
-                println!("office_memory [--json PATH] (--idle-only | FILE)");
+                println!("office_memory [--json PATH] [--query TEXT] (--idle-only | FILE)");
                 return;
             }
             other if !other.starts_with('-') => file = Some(PathBuf::from(other)),
@@ -182,6 +196,8 @@ fn main() {
     let mut opened = false;
     let mut read_ms: Option<f64> = None;
     let mut closed = false;
+    let mut height_changes = 0;
+    let mut search = Value::Null;
     if let Some(path) = file.as_ref() {
         // The copy the reader opens sits in the app's own folder, as a
         // downloaded attachment does.
@@ -223,6 +239,36 @@ fn main() {
             run.frames("read", 15, &[(egui::Key::PageDown, none)]);
         }
         run.frames("read", 30, &[(egui::Key::End, none)]);
+        // Back to the top with a wheel, a notch's worth of points a frame
+        // as a quick flick on a trackpad gives, the pointer on the page.
+        let height = |run: &Run| {
+            run.app
+                .markdown_viewer
+                .as_ref()
+                .and_then(|reader| reader.tops.last().copied())
+        };
+        let mut last = height(&run);
+        for frame in 0..300 {
+            let mut events = vec![egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, if frame < 150 { 60.0 } else { -60.0 }),
+                phase: egui::TouchPhase::Move,
+                modifiers: none,
+            }];
+            if frame == 0 {
+                events.insert(0, egui::Event::PointerMoved(egui::pos2(640.0, 450.0)));
+            }
+            run.events("wheel", 1, events);
+            let now = height(&run);
+            if now != last {
+                height_changes += 1;
+                last = now;
+            }
+        }
+        run.frames("wheel", 30, &[]);
+        if let Some(query) = query.as_deref() {
+            search = search_phase(&mut run, query);
+        }
         run.frames("idle", 240, &[]);
         // Past the 30 seconds the picture loader waits before it lets
         // pictures nobody draws go.
@@ -272,6 +318,8 @@ fn main() {
         "opened_in_app": opened,
         "closed_in_app": closed,
         "read_ms": read_ms.map(round),
+        "height_changes": height_changes,
+        "search": search,
         "open_frames_ms": open_ms.iter().map(|ms| round(*ms)).collect::<Vec<_>>(),
         "phases": phases,
     });
@@ -280,6 +328,66 @@ fn main() {
             .unwrap_or_else(|error| panic!("could not write {path}: {error}"));
     }
     println!("{result:#}");
+}
+
+/// Opens the search with Ctrl+F, types `query` a letter a frame once the
+/// text is folded, and steps through twenty matches with Enter.
+fn search_phase(run: &mut Run, query: &str) -> Value {
+    let ctrl = egui::Modifiers::COMMAND | egui::Modifiers::CTRL;
+    let asked = Instant::now();
+    run.frames("search", 1, &[(egui::Key::F, ctrl)]);
+    let mut index_ms = None;
+    for _ in 0..600 {
+        if reader(run).search_ready() {
+            index_ms = Some(asked.elapsed().as_secs_f64() * 1000.0);
+            break;
+        }
+        run.frames("search", 1, &[]);
+    }
+    let mut typed = Vec::new();
+    for letter in query.chars() {
+        // The letter lands in the field after the matches are counted in
+        // its frame, so they count it the frame after.
+        run.events("type", 2, vec![egui::Event::Text(letter.to_string())]);
+        let reader = reader(run);
+        typed.push(json!({
+            "query": reader.search.query,
+            "hits": reader.search.hits.len(),
+            "more": reader.search.more,
+        }));
+    }
+    run.frames("type", 30, &[]);
+    let found = reader(run).search.hits.len();
+    // Each step lands, glides into view and settles before the next.
+    let mut landed = Vec::new();
+    for _ in 0..20 {
+        let pressed = Instant::now();
+        run.frames("step", 1, &[(egui::Key::Enter, egui::Modifiers::NONE)]);
+        let mut frames = 1;
+        while reader(run).search.reveal && frames < 120 {
+            run.frames("step", 1, &[]);
+            frames += 1;
+        }
+        landed.push(round(pressed.elapsed().as_secs_f64() * 1000.0));
+        run.frames("step", 5, &[]);
+    }
+    let current = reader(run).search.current;
+    let bytes = reader(run).search_bytes();
+    run.frames("step", 5, &[(egui::Key::Escape, egui::Modifiers::NONE)]);
+    json!({
+        "query": query,
+        "index_ms": index_ms.map(round),
+        "index_mb": bytes.map(|bytes| round(bytes as f64 / MIB)),
+        "typed": typed,
+        "hits": found,
+        "current_after_steps": current,
+        "step_in_view_ms": landed,
+        "closed_with_escape": !reader(run).search.open && run.app.markdown_viewer.is_some(),
+    })
+}
+
+fn reader(run: &Run) -> &zeus::markdown::Reader {
+    run.app.markdown_viewer.as_ref().expect("the reader")
 }
 
 fn round<T: Into<f64>>(value: T) -> f64 {

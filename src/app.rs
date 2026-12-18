@@ -8890,6 +8890,16 @@ impl App {
                     reader.zoom_by(factor);
                 }
             }
+            Action::FindInMarkdown => {
+                if let Some(reader) = &mut self.markdown_viewer {
+                    reader.find(ctx);
+                }
+            }
+            Action::CloseMarkdownSearch => {
+                if let Some(reader) = &mut self.markdown_viewer {
+                    reader.close_search();
+                }
+            }
             Action::OpenDocumentWindow {
                 path,
                 title,

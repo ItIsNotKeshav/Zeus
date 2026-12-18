@@ -519,8 +519,15 @@ points, tables and pictures from top to bottom. A workbook shows each sheet
 as a grid with row numbers and column letters that stay in view while you
 scroll, its numbers and dates as the sheet formats them; only the rows and
 columns on screen are drawn, so a sheet of a hundred thousand rows scrolls as
-smoothly as a short one. Pictures are read from the file only when they
-scroll into view. The readers show the content, not the page: fonts,
+smoothly as a short one. Pictures are read from the file, away from the
+window, only as they come near the screen, and their room is kept from the
+start, so the page does not jump when they arrive. Ctrl+F, or the header's
+search button, finds text in a Markdown, Word, Excel or PowerPoint document
+as in a PDF: case and accents aside, every match lit, Enter and Shift+Enter
+to move between them, and Escape to close the search. A sheet's matching
+cells are lit and the grid scrolls sideways to the current one. The text is
+gathered for search when the search opens, on its own thread, and let go
+when it closes. The readers show the content, not the page: fonts,
 colours, page layout, charts, shapes and formulas stay in the file's own app,
 which the header opens. **Copy text** copies a document's or a
 presentation's text. The older .doc, .xls and .ppt formats, and files over

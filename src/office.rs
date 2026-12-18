@@ -221,15 +221,31 @@ fn resolve(folder: &str, target: &str) -> String {
 pub const PICTURE_PREFIX: &str = "zip:";
 
 /// The file a document came from, for its pictures. Each is copied out of
-/// the zip the first time it scrolls into view, into a folder of the
-/// document's own that goes when the reader closes, so the app's picture
-/// loader decodes it off the interface thread at the size it is drawn and
-/// lets it go once it scrolls away, as it does a photo in a chat.
+/// the zip on a thread of the document's own the first time it comes near
+/// the screen, into a folder of the document's own that goes when the reader
+/// closes, so the app's picture loader decodes it off the interface thread at
+/// the size it is drawn and lets it go once it scrolls away, as it does a
+/// photo in a chat. Nothing about a picture is done on the interface thread
+/// but asking for it, so scrolling onto one never holds a frame up.
 pub struct Package {
     path: PathBuf,
     folder: OnceLock<Option<tempfile::TempDir>>,
-    pictures: Mutex<HashMap<String, Option<PathBuf>>>,
+    pictures: Arc<Mutex<HashMap<String, Picture>>>,
+    /// The thread copying pictures out, started by the first one asked for
+    /// and ended when the document closes.
+    queue: Mutex<Option<std::sync::mpsc::Sender<(String, PathBuf)>>>,
     ctx: OnceLock<egui::Context>,
+}
+
+/// A picture of the document, as far as it has been copied out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Picture {
+    /// Being copied out; its room is kept.
+    Pending,
+    Ready(PathBuf),
+    /// Missing, too large, or in a format the app does not draw (EMF, WMF,
+    /// TIFF).
+    Missing,
 }
 
 impl std::fmt::Debug for Package {
@@ -243,23 +259,29 @@ impl Package {
         Self {
             path,
             folder: OnceLock::new(),
-            pictures: Mutex::new(HashMap::new()),
+            pictures: Arc::new(Mutex::new(HashMap::new())),
+            queue: Mutex::new(None),
             ctx: OnceLock::new(),
         }
     }
 
-    /// The picture at `src` (a block's `zip:` name) as a file, copied out
-    /// now if it was not before; `None` when it is missing, too large, or in
-    /// a format the app does not draw (EMF, WMF, TIFF).
-    pub fn picture(&self, ctx: &egui::Context, src: &str) -> Option<PathBuf> {
-        let name = src.strip_prefix(PICTURE_PREFIX)?;
-        let extension = drawable(name)?;
+    /// The picture at `src` (a block's `zip:` name): a file once it is
+    /// copied out, which the first ask starts on the document's own thread.
+    pub fn picture(&self, ctx: &egui::Context, src: &str) -> Picture {
+        let Some(name) = src.strip_prefix(PICTURE_PREFIX) else {
+            return Picture::Missing;
+        };
+        let Some(extension) = drawable(name) else {
+            return Picture::Missing;
+        };
         let _ = self.ctx.set(ctx.clone());
-        let mut pictures = self.pictures.lock().ok()?;
+        let Ok(mut pictures) = self.pictures.lock() else {
+            return Picture::Missing;
+        };
         if let Some(known) = pictures.get(name) {
             return known.clone();
         }
-        let folder = self
+        let Some(folder) = self
             .folder
             .get_or_init(|| {
                 tempfile::Builder::new()
@@ -267,29 +289,96 @@ impl Package {
                     .tempdir()
                     .ok()
             })
-            .as_ref()?;
+            .as_ref()
+        else {
+            pictures.insert(name.to_owned(), Picture::Missing);
+            return Picture::Missing;
+        };
         let file = folder
             .path()
             .join(format!("{}.{extension}", pictures.len()));
-        let copied = copy_picture(&self.path, name, &file).then_some(file);
-        pictures.insert(name.to_owned(), copied.clone());
-        copied
+        let sent = self.queue.lock().ok().is_some_and(|mut queue| {
+            let sender = queue.get_or_insert_with(|| self.start(ctx));
+            sender.send((name.to_owned(), file)).is_ok()
+        });
+        let state = if sent {
+            Picture::Pending
+        } else {
+            Picture::Missing
+        };
+        pictures.insert(name.to_owned(), state.clone());
+        state
+    }
+
+    /// The thread that copies pictures out of the zip, one at a time with
+    /// the zip kept open, until the document closes.
+    fn start(&self, ctx: &egui::Context) -> std::sync::mpsc::Sender<(String, PathBuf)> {
+        let (sender, receiver) = std::sync::mpsc::channel::<(String, PathBuf)>();
+        let path = self.path.clone();
+        let pictures = Arc::clone(&self.pictures);
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("office-pictures".into())
+            .spawn(move || {
+                let mut zip = File::open(&path)
+                    .ok()
+                    .and_then(|file| ZipArchive::new(file).ok());
+                while let Ok((name, file)) = receiver.recv() {
+                    let copied = zip
+                        .as_mut()
+                        .is_some_and(|zip| copy_picture(zip, &name, &file));
+                    if let Ok(mut pictures) = pictures.lock() {
+                        pictures.insert(
+                            name,
+                            if copied {
+                                Picture::Ready(file)
+                            } else {
+                                Picture::Missing
+                            },
+                        );
+                    }
+                    ctx.request_repaint();
+                }
+            });
+        if spawned.is_err() {
+            // No thread: every picture stays missing rather than pending.
+            return std::sync::mpsc::channel().0;
+        }
+        sender
     }
 }
 
 impl Drop for Package {
-    /// Lets the picture loader drop what it decoded for this document; the
-    /// folder and its copies go with it.
+    /// Ends the copying thread and lets the picture loader drop what it
+    /// decoded for this document; the folder and its copies go with it.
     fn drop(&mut self) {
+        if let Ok(queue) = self.queue.get_mut() {
+            queue.take();
+        }
         let Some(ctx) = self.ctx.get() else {
             return;
         };
-        if let Ok(pictures) = self.pictures.get_mut() {
-            for path in pictures.values().flatten() {
-                crate::image_cache::forget(ctx, &crate::util::image_uri(path));
+        if let Ok(pictures) = self.pictures.lock() {
+            for picture in pictures.values() {
+                if let Picture::Ready(path) = picture {
+                    crate::image_cache::forget(ctx, &crate::util::image_uri(path));
+                }
             }
         }
     }
+}
+
+/// A drawing's extent (`cx` and `cy`, in English Metric Units) as its width
+/// and height in points; `None` when it is missing or makes no sense.
+fn extent(element: &quick_xml::events::BytesStart<'_>) -> Option<[f32; 2]> {
+    const EMU_PER_POINT: f64 = 12_700.0;
+    let side = |key: &[u8]| {
+        xml::attr(element, key)
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|value| (1..=50_000 * 12_700).contains(value))
+            .map(|value| (value as f64 / EMU_PER_POINT) as f32)
+    };
+    Some([side(b"cx")?, side(b"cy")?])
 }
 
 /// The extension a picture is drawn under, when the app draws it.
@@ -304,9 +393,8 @@ fn drawable(name: &str) -> Option<&'static str> {
         })
 }
 
-fn copy_picture(path: &Path, name: &str, to: &Path) -> bool {
-    let copy = || -> std::io::Result<()> {
-        let mut zip = ZipArchive::new(File::open(path)?).map_err(zip_error)?;
+fn copy_picture(zip: &mut Zip, name: &str, to: &Path) -> bool {
+    let mut copy = || -> std::io::Result<()> {
         let file = zip.by_name(name).map_err(zip_error)?;
         if file.size() > MAX_PICTURE_BYTES {
             return Err(invalid("Picture too large"));
@@ -521,6 +609,21 @@ fn text_of(document: &Document) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pictures_size_is_read_in_points_and_nonsense_is_left_out() {
+        let element = |cx: &str, cy: &str| {
+            let mut start = quick_xml::events::BytesStart::new("wp:extent");
+            start.push_attribute(("cx", cx));
+            start.push_attribute(("cy", cy));
+            start
+        };
+        assert_eq!(extent(&element("914400", "457200")), Some([72.0, 36.0]));
+        assert_eq!(extent(&element("0", "457200")), None);
+        assert_eq!(extent(&element("-5", "457200")), None);
+        assert_eq!(extent(&element("914400", "lots")), None);
+        assert_eq!(extent(&element("914400", "99999999999")), None);
+    }
 
     #[test]
     fn office_files_are_known_by_name_or_type() {

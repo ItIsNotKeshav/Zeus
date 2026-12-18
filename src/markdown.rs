@@ -15,6 +15,7 @@ use pulldown_cmark::{
 use crate::model::ChatId;
 
 pub mod highlight;
+pub mod search;
 
 pub use highlight::Token;
 
@@ -175,6 +176,9 @@ pub struct Image {
     pub alt: String,
     /// Where a click on it leads, when the image sits in a link (a badge).
     pub link: Option<String>,
+    /// Its width and height in points, when the document says (an Office
+    /// file does), so its room is kept before it is decoded.
+    pub size: Option<[f32; 2]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -675,6 +679,7 @@ impl Builder {
             src: src.clone(),
             alt: alt.clone(),
             link,
+            size: None,
         });
         let label = if alt.trim().is_empty() {
             file_name_of(&src)
@@ -797,6 +802,7 @@ impl Builder {
                                     src: src.split_whitespace().next().unwrap_or("").to_owned(),
                                     alt: attr(&attrs, "alt").unwrap_or_default(),
                                     link: link.clone(),
+                                    size: None,
                                 });
                             }
                         }
@@ -1123,6 +1129,35 @@ pub struct Reader {
     /// Set when the document is a Word, Excel or PowerPoint file read into
     /// the same blocks; `source` then holds its plain text, for Copy.
     pub office: Option<Office>,
+    pub search: Search,
+}
+
+/// Find in document: the query, its matches and the one being looked at.
+#[derive(Debug, Default)]
+pub struct Search {
+    pub open: bool,
+    pub query: String,
+    /// Set to give the field the keyboard.
+    pub focus: bool,
+    /// The document's text folded for search, on its own thread until it
+    /// is ready; let go when the search closes.
+    index: Option<std::sync::Arc<std::sync::OnceLock<search::Index>>>,
+    pub hits: Vec<search::Hit>,
+    /// Whether more matched than [`search::MAX_HITS`].
+    pub more: bool,
+    pub current: usize,
+    /// The folded query `hits` were counted for.
+    counted: Option<String>,
+    /// Set when the current match should be brought into view.
+    pub reveal: bool,
+}
+
+/// A copy of a reader starts with its search closed: its matches name the
+/// first reader's text.
+impl Clone for Search {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
 }
 
 /// What the reader keeps of an Office file besides its blocks.
@@ -1201,6 +1236,7 @@ impl Reader {
             window: None,
             fresh: true,
             office: None,
+            search: Search::default(),
         }
     }
 
@@ -1270,6 +1306,118 @@ impl Reader {
         }
         office.reading = None;
         self.tops.clear();
+        // The text a search had started on was the empty reader's.
+        self.search.index = None;
+        self.search.counted = None;
+    }
+
+    /// Opens the search, or gives its field the keyboard again, and starts
+    /// folding the text unless it is folded already. A document still being
+    /// read is folded once it arrives.
+    pub fn find(&mut self, ctx: &egui::Context) {
+        self.show_source = false;
+        self.search.open = true;
+        self.search.focus = true;
+        self.start_index(ctx);
+    }
+
+    /// Folds the document's text for search on a thread of its own, unless
+    /// it is folded or being folded, or still being read.
+    pub fn start_index(&mut self, ctx: &egui::Context) {
+        if !self.search.open
+            || self.search.index.is_some()
+            || self
+                .office
+                .as_ref()
+                .is_some_and(|office| office.reading.is_some())
+        {
+            return;
+        }
+        let ready = std::sync::Arc::new(std::sync::OnceLock::new());
+        let pieces = search::pieces(&self.document);
+        let done = std::sync::Arc::clone(&ready);
+        let ctx = ctx.clone();
+        let started = std::thread::Builder::new()
+            .name("reader-search".into())
+            .spawn(move || {
+                let _ = done.set(search::Index::build(pieces));
+                ctx.request_repaint();
+            });
+        if started.is_ok() {
+            self.search.index = Some(ready);
+            self.search.counted = None;
+        }
+    }
+
+    /// Closes the search and lets its folded text go.
+    pub fn close_search(&mut self) {
+        let query = std::mem::take(&mut self.search.query);
+        self.search = Search {
+            query,
+            ..Search::default()
+        };
+    }
+
+    /// Whether the text is folded and searchable yet.
+    pub fn search_ready(&self) -> bool {
+        self.search
+            .index
+            .as_ref()
+            .is_some_and(|index| index.get().is_some())
+    }
+
+    /// Counts the matches again when the query or the text changed; true
+    /// when it did.
+    pub fn recount(&mut self) -> bool {
+        let Some(index) = self.search.index.as_ref().and_then(|index| index.get()) else {
+            return false;
+        };
+        let query = search::query(&self.search.query);
+        if self.search.counted.as_ref() == Some(&query) {
+            return false;
+        }
+        (self.search.hits, self.search.more) = index.search(&query);
+        self.search.current = 0;
+        self.search.counted = Some(query);
+        true
+    }
+
+    /// The folded query the matches are for, while any are lit.
+    pub fn search_query(&self) -> Option<&str> {
+        self.search
+            .counted
+            .as_deref()
+            .filter(|query| self.search.open && !query.is_empty())
+    }
+
+    /// Where the match `index` is in the document.
+    pub fn search_target(&self, index: usize) -> Option<search::Target> {
+        let hit = *self.search.hits.get(index)?;
+        self.search.index.as_ref()?.get()?.target(hit)
+    }
+
+    /// How much the folded text for search holds, once it is folded.
+    pub fn search_bytes(&self) -> Option<usize> {
+        Some(self.search.index.as_ref()?.get()?.bytes())
+    }
+
+    /// Where `hit` is in the document.
+    pub fn hit_target(&self, hit: search::Hit) -> Option<search::Target> {
+        self.search.index.as_ref()?.get()?.target(hit)
+    }
+
+    /// Moves to the next match, or the previous, and brings it into view.
+    pub fn step_hit(&mut self, back: bool) {
+        let count = self.search.hits.len();
+        if count == 0 {
+            return;
+        }
+        self.search.current = if back {
+            (self.search.current + count - 1) % count
+        } else {
+            (self.search.current + 1) % count
+        };
+        self.search.reveal = true;
     }
 
     /// Zooms the text by `factor`, within its limits; 0 sets it back to its

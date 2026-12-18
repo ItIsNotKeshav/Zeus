@@ -168,6 +168,25 @@ impl Sheet {
         self.cells.get(start as usize..end as usize).unwrap_or(&[])
     }
 
+    /// Every cell, row by row.
+    pub fn cells(&self) -> &[Cell] {
+        &self.cells
+    }
+
+    /// Where shown row `row`'s cells start among [`Self::cells`].
+    pub fn row_start(&self, row: usize) -> usize {
+        self.starts
+            .get(row)
+            .map_or(self.cells.len(), |start| *start as usize)
+    }
+
+    /// The shown row the cell at `index` among [`Self::cells`] is in.
+    pub fn row_of(&self, index: usize) -> usize {
+        self.starts
+            .partition_point(|start| *start as usize <= index)
+            .saturating_sub(1)
+    }
+
     /// A cell's text as the sheet shows it, and whether it is a number
     /// (drawn to the right).
     pub fn display(&self, cell: Cell) -> (Cow<'_, str>, bool) {

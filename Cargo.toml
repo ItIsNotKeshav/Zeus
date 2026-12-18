@@ -44,6 +44,9 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 # Streams those Office parts. Already in the tree through wayland-scanner, so
 # the readers add no new crate.
 quick-xml = { version = "0.41", default-features = false }
+# Finds a reader's search query in its text. Already in the tree through
+# regex and others, so search adds no new crate.
+memchr = { version = "2.8", default-features = false, features = ["std"] }
 tempfile = "3"
 # In-process Lottie rasterizer; no GIF encoder or native rendering dependency.
 rasterlottie = { version = "0.2.4", default-features = false, features = ["images", "text"] }

@@ -260,6 +260,8 @@ struct Paragraph {
     outline: Option<u8>,
     images: Vec<Image>,
     alt: String,
+    /// The next picture's size on the page, from its drawing's extent.
+    size: Option<[f32; 2]>,
 }
 
 struct Table {
@@ -380,6 +382,11 @@ impl Body<'_> {
                     paragraph.alt = xml::attr(element, b"descr").unwrap_or_default();
                 }
             }
+            b"extent" => {
+                if let Some(paragraph) = self.paragraph.as_mut() {
+                    paragraph.size = super::extent(element);
+                }
+            }
             b"blip" | b"imagedata" => {
                 let id = xml::relation(element, b"embed").or_else(|| xml::relation(element, b"id"));
                 let target = id
@@ -388,10 +395,12 @@ impl Body<'_> {
                     .map(|(target, _)| target.clone());
                 if let (Some(target), Some(paragraph)) = (target, self.paragraph.as_mut()) {
                     let alt = std::mem::take(&mut paragraph.alt);
+                    let size = paragraph.size.take();
                     paragraph.images.push(Image {
                         src: format!("{PICTURE_PREFIX}{target}"),
                         alt,
                         link: None,
+                        size,
                     });
                 }
             }

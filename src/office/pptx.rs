@@ -113,6 +113,8 @@ struct Shape {
     images: Vec<Image>,
     alt: String,
     table: Option<Vec<Vec<Inline>>>,
+    /// Its size on the slide, from its first extent: a picture's.
+    size: Option<[f32; 2]>,
 }
 
 impl Shape {
@@ -124,6 +126,7 @@ impl Shape {
             images: Vec::new(),
             alt: String::new(),
             table: None,
+            size: None,
         }
     }
 
@@ -174,7 +177,12 @@ impl Shape {
             }
         }
         if !self.images.is_empty() {
-            out.push(Block::Images(self.images));
+            let mut images = self.images;
+            // A picture's extent follows its blip, in the shape's own frame.
+            if let [image] = images.as_mut_slice() {
+                image.size = image.size.or(self.size);
+            }
+            out.push(Block::Images(images));
         }
     }
 }
@@ -282,6 +290,7 @@ impl Slide<'_> {
                 };
                 shape.at = Some((coordinate(b"y"), coordinate(b"x")));
             }
+            b"ext" if shape.size.is_none() => shape.size = super::extent(element),
             b"cNvPr" => shape.alt = xml::attr(element, b"descr").unwrap_or_default(),
             b"blip" => {
                 if let Some((target, false)) =
@@ -292,6 +301,7 @@ impl Slide<'_> {
                         src: format!("{PICTURE_PREFIX}{target}"),
                         alt,
                         link: None,
+                        size: None,
                     });
                 }
             }
