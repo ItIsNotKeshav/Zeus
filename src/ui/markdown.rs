@@ -192,7 +192,9 @@ fn search_card(
         reader.search.open,
         theme::MOTION_PANEL,
     );
-    if open <= 0.0 {
+    // Drawn from the frame it opens, unseen, so its field takes what is
+    // typed straight after Ctrl+F.
+    if open <= 0.0 && !reader.search.open {
         return;
     }
     let gettext = |text| crate::i18n::gettext(locale, text).into_owned();

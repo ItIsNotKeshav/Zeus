@@ -656,9 +656,13 @@ fn markdown_keys(app: &mut App, ctx: &egui::Context) {
                 .map(super::viewer_bar::markdown_zoom),
         );
         if !typing {
-            // Copy stays, for the text swept in the document.
+            // Copy stays, for the text swept in the document, and so does
+            // what is typed while the search opens: its field takes it once
+            // drawn, so letters typed straight after Ctrl+F are kept.
             input.events.retain(|event| {
-                matches!(event, egui::Event::Copy) || !crate::image_preview::consumes_key(event)
+                matches!(event, egui::Event::Copy)
+                    || (searching && matches!(event, egui::Event::Text(_) | egui::Event::Paste(_)))
+                    || !crate::image_preview::consumes_key(event)
             });
         }
     });
@@ -1345,6 +1349,37 @@ mod tests {
         app.markdown_viewer.as_mut().unwrap().close_search();
         escape(&mut app, &ctx);
         assert!(matches!(app.actions.as_slice(), [Action::CloseMarkdown]));
+    }
+
+    #[test]
+    fn letters_typed_as_a_readers_search_opens_reach_its_field() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        )
+        .0;
+        let path = root.path().join("notes.md");
+        std::fs::write(&path, "Some text.\n").unwrap();
+        let mut reader =
+            crate::markdown::Reader::open(path, "notes.md".into(), "chat".into(), String::new())
+                .unwrap();
+        let ctx = egui::Context::default();
+        reader.find(&ctx);
+        app.markdown_viewer = Some(reader);
+        let mut kept = Vec::new();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Text("d".into())],
+                ..Default::default()
+            },
+            |ui| {
+                handle(&mut app, ui.ctx());
+                kept = ui.ctx().input(|input| input.events.clone());
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(kept, [egui::Event::Text("d".into())]);
     }
 
     #[test]
