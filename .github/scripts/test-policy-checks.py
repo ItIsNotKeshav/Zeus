@@ -68,9 +68,17 @@ librespot-core = { git = "https://github.com/crmne/librespot", rev = "23fc42c" }
             lock = LOCK.format(source=f"git+{url}?rev=abc#abc").replace("librespot-core", "whatsapp-rust")
             self.assertEqual(sources.problems({"Cargo.toml": manifest, "Cargo.lock": lock}), [])
 
-    def test_zeus_egui_fork_passes_and_no_other_pratyakshm_repository(self):
-        manifest = '[dependencies]\negui = { git = "https://github.com/pratyakshm/egui", rev = "abc" }\n'
-        lock = LOCK.format(source="git+https://github.com/pratyakshm/egui?rev=abc#abc").replace("librespot-core", "egui")
+    def test_zeus_forks_pass_and_no_other_pratyakshm_repository(self):
+        manifest = (
+            '[dependencies]\n'
+            'egui = { git = "https://github.com/pratyakshm/egui", rev = "abc" }\n'
+            'openh264-sys2 = { git = "https://github.com/pratyakshm/openh264-rs", rev = "def" }\n'
+        )
+        lock = (
+            LOCK.format(source="git+https://github.com/pratyakshm/egui?rev=abc#abc").replace("librespot-core", "egui")
+            + '\n[[package]]\nname = "openh264-sys2"\nversion = "0.9.9"\n'
+            + 'source = "git+https://github.com/pratyakshm/openh264-rs?rev=def#def"\n'
+        )
         self.assertEqual(sources.problems({"Cargo.toml": manifest, "Cargo.lock": lock}), [])
         manifest = '[dependencies]\nwinit = { git = "https://github.com/pratyakshm/winit", rev = "abc" }\n'
         self.assertEqual(flagged(sources.problems({"Cargo.toml": manifest})), ["Cargo.toml"])

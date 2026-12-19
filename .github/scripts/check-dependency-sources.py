@@ -3,8 +3,9 @@
 
 Crates come from crates.io. A git dependency or a [patch] entry may only name
 a repository under https://github.com/crmne/, the explicitly approved upstream
-https://github.com/oxidezap/whatsapp-rust, or Zeus's own egui fork
-https://github.com/pratyakshm/egui. Adding or changing one still needs the
+https://github.com/oxidezap/whatsapp-rust, or Zeus's own forks
+https://github.com/pratyakshm/egui and
+https://github.com/pratyakshm/openh264-rs. Adding or changing one still needs the
 maintainer's approval (CONTRIBUTING.md, "Design principles"). This reads every
 tracked Cargo.toml, Cargo.lock and .cargo/config.toml.
 """
@@ -24,7 +25,7 @@ MANIFESTS = ("/Cargo.toml", "/Cargo.lock", "/.cargo/config.toml", "/.cargo/confi
 
 
 def allowed_git_source(url):
-    """True for maintainer repositories, the WhatsApp upstream and Zeus's egui fork."""
+    """True for maintainer repositories, the WhatsApp upstream and Zeus's forks."""
     parts = urlsplit(url)
     segments = parts.path.strip("/").removesuffix(".git").split("/")
     return (
@@ -33,7 +34,11 @@ def allowed_git_source(url):
         and len(segments) == 2
         and (
             segments[0] == "crmne"
-            or segments in (["oxidezap", "whatsapp-rust"], ["pratyakshm", "egui"])
+            or segments in (
+                ["oxidezap", "whatsapp-rust"],
+                ["pratyakshm", "egui"],
+                ["pratyakshm", "openh264-rs"],
+            )
         )
         and segments[1] not in ("", ".", "..")
         and "%" not in parts.path

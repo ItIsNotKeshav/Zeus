@@ -29,7 +29,10 @@ the area guides below hold the rest.
   fixes have merged upstream. This fork (Zeus) carries its own egui fork,
   `github.com/pratyakshm/egui` (branch `zeus-idle-gpu`, cut from crmne/egui
   apps-0.36.2), for the macOS idle GPU release; every egui crate pins the
-  same commit of it. Never point a dependency at any other fork
+  same commit of it. It also carries `github.com/pratyakshm/openh264-rs`
+  (branch `ltr-reorder-fix`, cut from `ralfbiedert/openh264-rs` `v0.9.9`
+  with `cisco/openh264#3954` for iPhone/iPad CABAC long-term reference
+  decoding). Never point a dependency at any other fork
   or source: `.github/scripts/check-dependency-sources.py` fails CI on one.
 - Screenshots, captures, comparison pages and recordings made for a review
   go in the pull request, never the repository:

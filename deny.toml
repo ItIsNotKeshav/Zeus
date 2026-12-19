@@ -33,4 +33,5 @@ allow-git = [
     # fastframe-audio's audio backend.
     "https://github.com/crmne/cpal",
     "https://github.com/pratyakshm/egui",
+    "https://github.com/pratyakshm/openh264-rs",
 ]
