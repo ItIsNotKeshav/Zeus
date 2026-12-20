@@ -855,6 +855,8 @@ pub struct App {
     video_chat: Option<ChatId>,
     /// Video to play once its download finishes.
     video_wanted: Option<(ChatId, String)>,
+    /// A YouTube or Instagram video being fetched to play in the viewer.
+    web_video: Option<crate::web_video::Fetch>,
     /// Chat whose voice messages carry on into the next unheard one when a
     /// clip ends. Leaving the chat, or playing a video, ends the run.
     voice_chat: Option<ChatId>,
@@ -1874,6 +1876,7 @@ impl App {
             video: crate::video::Player::new(waker.clone()),
             video_chat: None,
             video_wanted: None,
+            web_video: None,
             voice_chat: None,
             voice_clip_chat: None,
             voice_wanted: None,
@@ -8080,6 +8083,14 @@ impl App {
     /// Opens a web link in the link reader when `reads`, and otherwise (or
     /// when it is a call or group link, or not a web page) as any link.
     fn open_link(&mut self, url: String, reads: bool, ctx: &egui::Context) {
+        // Command-click still opens the browser, as it does over the reader.
+        if self.settings.web_videos_in_app
+            && !ctx.input(|input| input.modifiers.command)
+            && let Some(video) = crate::web_video::recognize(&url)
+        {
+            self.play_web_video(video, url, ctx);
+            return;
+        }
         let reads = reads
             && crate::safety::call_link(&url).is_none()
             && crate::safety::group_invite_code(&url).is_none();
@@ -12277,6 +12288,7 @@ impl App {
     /// Shows the playing video's frames, stops it once its chat is left, and
     /// hands a video it cannot decode to the system player.
     fn tick_video(&mut self, ctx: &egui::Context) {
+        self.tick_web_video(ctx);
         if self.video.message().is_some() && self.video_chat != self.open_chat {
             self.video.stop();
         }
@@ -12300,6 +12312,69 @@ impl App {
                 "This video opens in your system player",
             ));
             self.actions.push(Action::OpenFile(path));
+        }
+    }
+
+    /// Plays a YouTube or Instagram video in the viewer: at once when it was
+    /// fetched before, otherwise once `yt-dlp` has fetched it. A link with no
+    /// chat open behind it opens in the browser.
+    fn play_web_video(&mut self, video: crate::web_video::Video, url: String, ctx: &egui::Context) {
+        let Some(chat) = self.open_chat.clone() else {
+            self.apply(Action::OpenUrl(url), ctx);
+            return;
+        };
+        let dir = crate::web_video::cache_dir(&self.dirs.cache);
+        if let Some(path) = crate::web_video::cached(&dir, &video) {
+            self.web_video = None;
+            self.expand_video(video.message(), path, ctx);
+            return;
+        }
+        if self
+            .web_video
+            .as_ref()
+            .is_some_and(|fetch| fetch.video == video && fetch.chat == chat)
+        {
+            return;
+        }
+        self.toast(crate::i18n::gettext(self.locale, "Loading the video…"));
+        // A new link replaces one still loading, which stops.
+        self.web_video = Some(crate::web_video::Fetch::start(
+            video,
+            url,
+            chat,
+            dir,
+            self.settings.proxy_url(),
+            self.waker.clone(),
+        ));
+    }
+
+    /// Opens a fetched YouTube or Instagram video in the viewer while its
+    /// chat is still open, or its link in the browser when it cannot play.
+    fn tick_web_video(&mut self, ctx: &egui::Context) {
+        let Some(result) = self.web_video.as_ref().and_then(|fetch| fetch.poll()) else {
+            return;
+        };
+        let Some(fetch) = self.web_video.take() else {
+            return;
+        };
+        match result {
+            Ok(path) if self.open_chat.as_deref() == Some(fetch.chat.as_str()) => {
+                self.expand_video(fetch.video.message(), path, ctx);
+            }
+            // Kept for the next click, which plays it at once.
+            Ok(_) => {}
+            Err(failure) => {
+                let message = match failure {
+                    crate::web_video::Failure::Missing => {
+                        "Install yt-dlp to play this video in Zeus. Opening it in your browser."
+                    }
+                    crate::web_video::Failure::Failed => {
+                        "This video can't play in Zeus. Opening it in your browser."
+                    }
+                };
+                self.toast(crate::i18n::gettext(self.locale, message));
+                self.apply(Action::OpenUrl(fetch.link.clone()), ctx);
+            }
         }
     }
 
@@ -12403,11 +12478,15 @@ impl App {
         }
         self.viewer_media.clear();
         self.viewer_media_state.clear();
-        self.viewer_media_chat = Some(preview.chat().to_owned());
-        self.backend.send(Command::LoadChatMedia {
-            chat: preview.chat().to_owned(),
-            around: Some(preview.message().to_owned()),
-        });
+        // A web video stands alone: the chat's album is not its own.
+        let web = crate::web_video::is_web_video(preview.message());
+        self.viewer_media_chat = (!web).then(|| preview.chat().to_owned());
+        if !web {
+            self.backend.send(Command::LoadChatMedia {
+                chat: preview.chat().to_owned(),
+                around: Some(preview.message().to_owned()),
+            });
+        }
         self.image_preview = Some(preview);
         self.dialog = None;
         self.picker = None;

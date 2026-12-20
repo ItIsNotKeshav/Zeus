@@ -707,6 +707,28 @@ each at most). A page that is not an article, such as a video, an app that
 needs scripts, a PDF or an error, shows what it says about itself with a button
 to open it in your browser.
 
+### YouTube and Instagram videos
+
+With **Settings > General > Experimental > Play YouTube and Instagram videos
+in Zeus** on, a YouTube video, Short or live link, or an Instagram reel or post
+link, plays in Zeus's media viewer instead of the browser. Ctrl-click
+(Command-click on macOS) still opens the browser.
+
+Zeus has no browser inside it, so it cannot show the sites' own players.
+Instead it asks [yt-dlp](https://github.com/yt-dlp/yt-dlp), which you install
+yourself (`brew install yt-dlp`, `winget install yt-dlp`, or your Linux
+distribution's package), for an MP4 of the video at up to 720p, through the
+proxy set in Settings if there is one. "Loading the video…" shows while it
+downloads, and the viewer opens when it is done. `ffmpeg` lets yt-dlp join the
+picture and the sound when a site serves them apart. Zeus keeps the four most
+recently played videos in its cache, so playing one again is instant.
+
+Only the link you clicked goes to the site it names, as it would in the
+browser. If yt-dlp is not installed, fails, or finds no version Zeus can play,
+the link opens in your browser. Instagram often asks yt-dlp to sign in; yt-dlp's
+own configuration file can give it your browser's cookies
+(`--cookies-from-browser`) if you want that. Zeus never reads or changes it.
+
 ## Copying
 
 Select and copy any message text. You can begin dragging in the padding around

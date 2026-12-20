@@ -1484,6 +1484,14 @@ fn sections(app: &App) -> Vec<Section> {
         ),
         |settings| &mut settings.own_messages_left_in_groups,
     );
+    experimental.toggle(
+        translated(locale, "Play YouTube and Instagram videos in Zeus"),
+        translated(
+            locale,
+            "A YouTube video or Instagram reel link plays in Zeus instead of the browser. Needs yt-dlp installed; links it can't play open in the browser.",
+        ),
+        |settings| &mut settings.web_videos_in_app,
+    );
     // Where Zeus draws the window's frame (GNOME under Wayland), on Windows,
     // and on macOS, whose traffic lights it can hide.
     if super::frame::offered() {

@@ -69,6 +69,14 @@ Read before touching `markup`, `emoji`, `animation`, `video`, `mp4_guard`,
   searches on the channels' average and copies every channel, so stereo stays
   stereo. A second heard covers `factor` seconds of video (`sound_position`),
   so the sound keeps steering the clock at any speed.
+- `src/web_video.rs` plays YouTube and Instagram links in the viewer
+  (experimental `Settings::web_videos_in_app`, off by default): no browser
+  engine, so `App::open_link` hands a recognised link to the person's own
+  `yt-dlp` on a thread, which fetches an H.264/AAC MP4 of up to 720p into
+  `cache/web-video/` (the newest four kept), and `expand_video` plays it under
+  the key `web-video:<site>-<id>`, which no message uses; the viewer asks for
+  no album then. A missing or failing `yt-dlp` opens the link in the browser.
+  Zeus never bundles or downloads `yt-dlp`, and never logs the link.
 - `src/voice.rs` is the codec for voice messages: OGG/Opus in and out
   (the `ogg` crate for the container, `opus` with libopus bundled and
   built by cmake for the codec, so cmake is a build dependency), plus

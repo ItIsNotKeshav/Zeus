@@ -707,9 +707,10 @@ fn header(
     let item = position.and_then(|index| album.get(index));
     // The chat's name is the useful title once the viewer browses an album;
     // the file name is all there is for a picture opened on its own.
-    let title = app
-        .chat(chat)
-        .map(|known| app.chat_title(known))
+    // A YouTube or Instagram video is named by its site.
+    let title = crate::web_video::site_name(preview.message())
+        .map(str::to_owned)
+        .or_else(|| app.chat(chat).map(|known| app.chat_title(known)))
         .unwrap_or_else(|| {
             preview
                 .path()

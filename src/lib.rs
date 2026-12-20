@@ -87,4 +87,5 @@ pub mod video_rate;
 pub mod voice;
 pub mod voice_input;
 pub mod wallpaper;
+pub mod web_video;
 pub mod window_inset;
