@@ -3,7 +3,7 @@
 //! The look comes and goes with the calendar, as Telegram's does: it shows
 //! from 1 December to 7 January, local time, while `Settings::festive` is on.
 //! Outside those days nothing of it is drawn and Settings does not offer it.
-//! The snow itself lives in [`crate::ui::snow`].
+//! The snow itself lives in `src/ui/snow.rs`.
 
 use std::cell::Cell;
 
