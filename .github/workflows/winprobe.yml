@@ -13,6 +13,5 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain
       - run: cargo run --manifest-path winprobe/Cargo.toml -- winprobe/samples out
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with: { name: out, path: out }
+      - shell: bash
+        run: for f in rotated.mov big_silent.mkv rec.mkv old.avi frag.mp4; do echo "@@ $f"; base64 -w 4000 "out/$f.mp4"; done; echo "@@ end"
