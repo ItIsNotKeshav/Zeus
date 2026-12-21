@@ -331,7 +331,8 @@ click one, or choose **Download** in its right-click menu, and it downloads
 whatever its size. A download may take longer the larger the file is, at
 least two minutes plus one second for every 128 KiB, before it gives up and
 offers a retry. If an attachment has expired, Zeus asks your phone to upload
-it again. A live-location share shows the position this linked device received;
+it again: keep the phone online, and click the attachment to ask once more.
+A live-location share shows the position this linked device received;
 WhatsApp sends later positions only to the phone. Zeus marks when newer
 positions are available there, but cannot follow the moving location here.
 

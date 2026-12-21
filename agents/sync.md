@@ -129,14 +129,17 @@ groups, polls, receipts, deletes, favorites, mentions or downloads.
   Live edit events replace content and mentions together; caption edits keep
   downloaded media paths. Derived archive backfills skip edited rows because
   their retained raw protobuf still contains the original body and mentions.
-- A download that answers 403/404/410 goes through
-  `client.media_reupload().request(..)` (a server-error receipt; WhatsApp
-  has the phone re-upload and answers with a fresh `direct_path`) and is
-  fetched once more before the bubble reports "No longer on WhatsApp's
-  servers". A chat sticker only the picker asked for skips the re-upload
-  (#405): the picker fetches through `sticker_pace`, two at a time, and a
-  failed one is not asked again that session. Download failures never toast; they live in the bubble as
-  "... · click to retry". Copied text is refined by
+- A download that answers 403/404/410, or that the reader asked for and no
+  media host served (the library keeps only the last host's error), goes
+  through `client.media_reupload().request(..)` (a server-error receipt;
+  WhatsApp has the phone re-upload and answers with a fresh `direct_path`)
+  and is fetched once more before the bubble reports "No longer on
+  WhatsApp's servers". In a group the request names the sender by privacy id
+  first, as the phone's message key does, then by phone number. A chat
+  sticker only the picker asked for skips the re-upload (#405): the picker
+  fetches through `sticker_pace`, two at a time, and a failed one is not
+  asked again that session. Download failures never toast; they live in the
+  bubble as "... · click to retry". Copied text is refined by
   `transcript::refine`: emoji placeholders map back through each row's
   `placements`.
 - History sync can bring a chat with a name and no messages at all; a

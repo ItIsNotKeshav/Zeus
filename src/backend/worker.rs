@@ -157,6 +157,9 @@ const REUPLOAD_REFUSED_ERROR: &str = "No longer available on WhatsApp's servers"
 /// file is not called gone and a tap tries again.
 const REUPLOAD_UNANSWERED_ERROR: &str =
     "Your phone did not send this file again. Keep it online and tap to retry";
+/// Extra time for a download that may ask the phone for the file: two requests
+/// at the library's 30 seconds for the server and as much for the phone.
+const REUPLOAD_PATIENCE: Duration = Duration::from_secs(120);
 /// The deadline of a download of unknown or small size.
 const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(120);
 /// The slowest transfer the deadline allows for beyond that: 128 KiB/s, so a
@@ -248,6 +251,67 @@ struct FetchFailure {
     /// sync looks like once its link has expired (#162). Not a transfer that
     /// lost its network, a local write, or the size limit.
     stale: bool,
+    /// Every media host was tried and none served the file.
+    no_host: bool,
+}
+
+/// The new place of a file the phone put back on WhatsApp's servers, or what
+/// to tell the reader.
+///
+/// The phone finds the message by the key it filed it under. In a group that
+/// names people by their privacy ids the key names the sender that way, while
+/// the archive knows them by phone number, so the privacy id goes first and
+/// the number is tried when the phone does not know the message by it.
+async fn ask_phone_again(
+    client: &Client,
+    chat: &Jid,
+    id: &str,
+    sender: Option<Jid>,
+    from_me: bool,
+    media_key: &[u8; 32],
+) -> Result<String, String> {
+    let lid = match &sender {
+        Some(sender) => client
+            .get_lid_pn_entry(sender)
+            .await
+            .ok()
+            .flatten()
+            .map(|entry| Jid::lid(entry.lid.to_string())),
+        None => None,
+    };
+    let mut answer = REUPLOAD_REFUSED_ERROR;
+    for participant in reupload_senders(sender, lid) {
+        let target = whatsapp_rust::MessageId::new(id)
+            .and_then(|id| whatsapp_rust::MessageRef::new(chat, id, participant.as_ref(), from_me));
+        let Ok(target) = target else {
+            continue;
+        };
+        let request = MediaReuploadRequest { target, media_key };
+        match client.media_reupload().request(&request).await {
+            Ok(MediaRetryResult::Success { direct_path, .. }) => return Ok(direct_path),
+            Ok(outcome) => {
+                log::info!("media re-upload refused: {outcome:?}");
+                answer = REUPLOAD_REFUSED_ERROR;
+            }
+            Err(_) => {
+                // Usually the phone is offline or slow to answer: a later try
+                // can still work, so it is not called gone.
+                log::info!("media re-upload got no answer");
+                answer = REUPLOAD_UNANSWERED_ERROR;
+            }
+        }
+    }
+    Err(answer.to_owned())
+}
+
+/// The names to ask for a group message under, the likeliest first. A direct
+/// chat needs none.
+fn reupload_senders(sender: Option<Jid>, lid: Option<Jid>) -> Vec<Option<Jid>> {
+    match (sender, lid) {
+        (None, _) => vec![None],
+        (Some(sender), Some(lid)) if lid != sender => vec![Some(lid), Some(sender)],
+        (Some(sender), _) => vec![Some(sender)],
+    }
 }
 
 /// Whether `error` is the kind of failure a media re-upload can fix.
@@ -298,7 +362,11 @@ async fn fetch_attachment_checked(
     limit: u64,
     keep_others: bool,
 ) -> Result<PathBuf, FetchFailure> {
-    let plain = |text: String| FetchFailure { text, stale: false };
+    let plain = |text: String| FetchFailure {
+        text,
+        stale: false,
+        no_host: false,
+    };
     if downloadable.file_length().is_some_and(|size| size > limit) {
         return Err(plain(ATTACHMENT_LIMIT_ERROR.to_owned()));
     }
@@ -333,11 +401,25 @@ async fn fetch_attachment_checked(
         }
         Err(error) => {
             let stale = reupload_may_help(&error);
+            use whatsapp_rust::ErrorChainExt;
+            let no_host = matches!(
+                error,
+                whatsapp_rust::download::ClientDownloadError::HostsUnreachable(_)
+            );
             let text = error.to_string();
             if text.contains(ATTACHMENT_LIMIT_ERROR) {
                 Err(plain(ATTACHMENT_LIMIT_ERROR.to_owned()))
             } else {
-                Err(FetchFailure { text, stale })
+                // The status alone: the error's text can hold a signed link.
+                log::info!(
+                    "an attachment did not download (status {:?}, stale {stale}, no host {no_host})",
+                    error.http_status()
+                );
+                Err(FetchFailure {
+                    text,
+                    stale,
+                    no_host,
+                })
             }
         }
     }
@@ -11009,6 +11091,10 @@ impl Worker {
         // the picker fetches in the background, and each request counts
         // toward the server's rate limit (#405). A click on its bubble asks.
         let reupload = !self.sticker_downloads.contains(&(chat.clone(), id.clone()));
+        if reupload {
+            // The phone's answers are not counted against the transfer.
+            deadline += REUPLOAD_PATIENCE;
+        }
         let jid = Self::jid_of(&chat);
         let row = self.archive.message(&chat, &id).ok().flatten();
         let is_from_me = row.as_ref().is_some_and(|row| row.from_me);
@@ -11115,57 +11201,53 @@ impl Worker {
                 .await
                 {
                     Ok(path) => Ok(path),
-                    Err(FetchFailure { text, stale }) => {
+                    Err(FetchFailure {
+                        text,
+                        stale,
+                        no_host,
+                    }) => {
                         // Old media from history sync usually fails this way:
                         // its CDN link expired weeks ago. Only the phone can
-                        // put it back, so it is asked to re-upload, once.
-                        match (&jid, stale && reupload && !media_key.is_empty()) {
+                        // put it back, so it is asked to re-upload, once. The
+                        // library reports only the last of the hosts it tried,
+                        // which can hide the refusal behind a lost connection,
+                        // so a reader who asked again gets the phone asked too.
+                        let ask = stale || (manual && no_host);
+                        match (&jid, ask && reupload && !media_key.is_empty()) {
                             (Some(jid), true) => {
                                 // Ask the phone to re-upload expired media, then retry once.
-                                let target = whatsapp_rust::MessageId::new(&id).and_then(|id| {
-                                    whatsapp_rust::MessageRef::new(
-                                        jid,
-                                        id,
-                                        participant.as_ref(),
-                                        is_from_me,
-                                    )
-                                });
-                                let (Ok(target), Ok(media_key)) =
-                                    (target, <&[u8; 32]>::try_from(media_key.as_slice()))
+                                let Ok(media_key) = <&[u8; 32]>::try_from(media_key.as_slice())
                                 else {
                                     return Err(text);
                                 };
-                                let request = MediaReuploadRequest { target, media_key };
-                                match client.media_reupload().request(&request).await {
-                                    Ok(MediaRetryResult::Success { direct_path, .. }) => {
-                                        match refreshed(direct_path) {
-                                            Some(again) => {
-                                                fetch_attachment(
-                                                    &client,
-                                                    &*again,
-                                                    &dir,
-                                                    &path,
-                                                    limit,
-                                                    keep_others,
-                                                )
-                                                .await
-                                            }
-                                            None => Err(text),
-                                        }
-                                    }
-                                    Ok(outcome) => {
-                                        log::info!("media re-upload refused: {outcome:?}");
-                                        Err(REUPLOAD_REFUSED_ERROR.to_owned())
-                                    }
-                                    Err(error) => {
-                                        // Usually the phone is offline or
-                                        // slow to answer: a later try can
-                                        // still work, so it is not called gone.
-                                        let _ = error;
-                                        log::info!("media re-upload got no answer");
-                                        Err(REUPLOAD_UNANSWERED_ERROR.to_owned())
-                                    }
+                                let direct_path = ask_phone_again(
+                                    &client,
+                                    jid,
+                                    &id,
+                                    participant,
+                                    is_from_me,
+                                    media_key,
+                                )
+                                .await?;
+                                let Some(again) = refreshed(direct_path) else {
+                                    return Err(text);
+                                };
+                                let fetched = fetch_attachment(
+                                    &client,
+                                    &*again,
+                                    &dir,
+                                    &path,
+                                    limit,
+                                    keep_others,
+                                )
+                                .await;
+                                match &fetched {
+                                    Ok(_) => log::info!("the phone re-uploaded an old file"),
+                                    Err(_) => log::warn!(
+                                        "a file the phone re-uploaded did not download either"
+                                    ),
                                 }
+                                fetched
                             }
                             _ => Err(text),
                         }
@@ -17630,6 +17712,24 @@ mod tests {
             share(&worker).content,
             Content::LiveLocation { latitude: 51.2, .. }
         ));
+    }
+
+    /// A group message is asked for under the privacy id its key may carry
+    /// before the phone number, and a direct one under nobody's.
+    #[test]
+    fn a_group_file_is_asked_for_by_privacy_id_first() {
+        let pn: Jid = "15550000001@s.whatsapp.net".parse().unwrap();
+        let lid: Jid = "200@lid".parse().unwrap();
+        assert_eq!(
+            reupload_senders(Some(pn.clone()), Some(lid.clone())),
+            [Some(lid.clone()), Some(pn.clone())]
+        );
+        assert_eq!(reupload_senders(Some(pn.clone()), None), [Some(pn)]);
+        assert_eq!(
+            reupload_senders(Some(lid.clone()), Some(lid.clone())),
+            [Some(lid)]
+        );
+        assert_eq!(reupload_senders(None, None), [None]);
     }
 
     #[test]
