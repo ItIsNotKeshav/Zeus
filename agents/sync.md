@@ -117,6 +117,27 @@ groups, polls, receipts, deletes, favorites, mentions or downloads.
   logged or stored, and the window keeps it only while the panel shows its
   group (`App::info_invite`). The library has no simple way to send an
   invite message, so people WhatsApp refuses are named and pointed to the link.
+- A group's recent messages go along with an add only where WhatsApp has the
+  group's own history switch on, which a group that never shared any lacks.
+  When the library answers `SharingDisabled`, the worker shares once more with
+  `share_group_history_with_members` now that people are in. The member menu
+  offers the same for `GroupSettings::newcomers`: who joined within 30 days
+  (`NEWCOMER_SECS`, WhatsApp's default) and was not sent any. WhatsApp checks
+  both again. Groups with a disappearing timer never share.
+- `Content::GroupNotice` rows (`worker/group_notices.rs`) say who was added,
+  joined, left, was removed or was shown the recent messages. Our own accepted
+  change, WhatsApp's group notification and the phone's history stubs can all
+  tell the same one, so `Archive::has_group_notice` matches content, actor and
+  time (30 seconds) rather than ids. They never count as unread, notify, move
+  the chat or become its preview line.
+- A message scheduled on a phone arrives early, sealed
+  (`conditional_reveal_message`), and its key comes at its time as
+  `ScheduledMessageRevealed`; either can come first. `worker/sealed.rs` keeps
+  the envelope in `sealed_messages` and the key in `reveal_keys`, and files the
+  opened message through `ingest`. Nothing about a received one shows before
+  then. Ours carries its key from the start, so it shows as
+  `Content::Scheduled` until it goes out. This only displays what the phone
+  scheduled: Zeus never schedules a send.
 - Mentioning everyone uses the visible body token `@all` and bit 1 of
   `ContextInfo.non_jid_mentions` (`src/mentions.rs`). Localized words
   (`@todos` in Portuguese, and the one-word alias of each other language)

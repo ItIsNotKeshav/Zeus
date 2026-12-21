@@ -13,10 +13,10 @@ use crate::backend::{GroupAnswer, MemberAnswer};
 use crate::group_admin::{
     Added, Failure, HistoryShare, InviteLink, MemberChange, Permission, Refusal,
 };
-use crate::model::GroupSettings;
+use crate::model::{GroupEvent, GroupSettings};
 use whatsapp_rust::{
     GroupError, GroupHistoryShareOutcome, GroupHistorySkipReason, GroupMetadata, MemberAddMode,
-    MemberLinkMode, MembershipApprovalMode, ParticipantChangeResponse,
+    MemberLinkMode, MemberShareHistoryMode, MembershipApprovalMode, ParticipantChangeResponse,
 };
 
 /// How many of the group's newest archived messages are offered when sharing
@@ -154,6 +154,7 @@ impl Worker {
         let lids = self.lid_to_pn.clone();
         let commands = self.commands.clone();
         let waker = self.waker.clone();
+        let group = jid.clone();
         tokio::spawn(async move {
             let (result, history) = if share_history {
                 match client
@@ -161,10 +162,18 @@ impl Worker {
                     .add_participants_with_history(jid, &jids, &jids, &history_messages)
                     .await
                 {
-                    Ok(added) => (
-                        Ok(member_answers(&added.participants, &lids)),
-                        history_share(&added.history_share),
-                    ),
+                    Ok(added) => {
+                        let mut shared = history_share(&added.history_share);
+                        // WhatsApp only takes the messages along with an add
+                        // in a group that shared some before. In any other,
+                        // a new one above all, they go once people are in.
+                        if shared == Some(HistoryShare::TurnedOff) {
+                            shared = share_after_join(&client, &group, &jids, &history_messages)
+                                .await
+                                .or(shared);
+                        }
+                        (Ok(member_answers(&added.participants, &lids)), shared)
+                    }
                     Err(error) => (Err(failure_of(&error)), None),
                 }
             } else {
@@ -264,7 +273,50 @@ impl Worker {
         });
     }
 
-    /// Makes a member an admin, dismisses one, or removes them.
+    /// Sends a member who joined lately the group's recent messages.
+    fn share_history_with(&mut self, chat: ChatId, member: ChatId) {
+        let row = self.managed_group(&chat).filter(|row| {
+            row.can_share_history() && !self.is_me(&member) && row.participants.contains(&member)
+        });
+        let answer = |result| GroupAnswer::HistoryShared {
+            member: member.clone(),
+            result,
+        };
+        let Some(row) = row else {
+            return self.group_managed(chat, answer(HistoryShare::NotAllowed));
+        };
+        if row.disappearing_timer().is_some() {
+            return self.group_managed(chat, answer(HistoryShare::Disappearing));
+        }
+        let (Ok((client, jid)), Some(target)) = (self.group_link(&chat), Self::jid_of(&member))
+        else {
+            return self.group_managed(chat, answer(HistoryShare::Failed));
+        };
+        let messages = self.recent_group_history(&chat, &jid.to_string());
+        log::info!(
+            "sharing a group's history with a member ({} candidates)",
+            messages.len()
+        );
+        self.emit(Event::GroupSaving {
+            chat: chat.clone(),
+            saving: true,
+        });
+        let commands = self.commands.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let result = share_after_join(&client, &jid, &[target], &messages)
+                .await
+                .unwrap_or(HistoryShare::TooLate);
+            let _ = commands.send(Command::GroupManaged {
+                chat,
+                answer: GroupAnswer::HistoryShared { member, result },
+            });
+            waker.wake();
+        });
+    }
+
+    /// Makes a member an admin, dismisses one, or removes them, or shares
+    /// the group's recent messages with them.
     pub(super) fn change_group_member(
         &mut self,
         chat: ChatId,
@@ -272,6 +324,9 @@ impl Worker {
         change: MemberChange,
     ) {
         let member = self.canonical_id(&member);
+        if change == MemberChange::ShareHistory {
+            return self.share_history_with(chat, member);
+        }
         let allowed = self.managed_group(&chat).is_some_and(|row| {
             row.can_manage_group()
                 && !self.is_me(&member)
@@ -315,6 +370,8 @@ impl Worker {
                 MemberChange::Promote => groups.promote_participants(jid, &targets).await,
                 MemberChange::Demote => groups.demote_participants(jid, &targets).await,
                 MemberChange::Remove => groups.remove_participants(jid, &targets).await,
+                // `share_history_with` took it above.
+                MemberChange::ShareHistory => Ok(Vec::new()),
             }
             .map(|answers| member_answers(&answers, &lids))
             .map_err(|error| failure_of(&error));
@@ -343,6 +400,7 @@ impl Worker {
             GroupAnswer::Added { result, .. } => result.as_ref().err().copied(),
             GroupAnswer::Permission { result, .. } => result.as_ref().err().copied(),
             GroupAnswer::Member { result, .. } => result.as_ref().err().copied(),
+            GroupAnswer::HistoryShared { .. } => None,
         };
         if let Some(failure) = refused {
             log::warn!("a group change did not happen ({})", failure.kind());
@@ -365,7 +423,30 @@ impl Worker {
                     history,
                     ..self.members_added(&chat, answers)
                 });
+                if let Ok(added) = &result
+                    && !added.added.is_empty()
+                {
+                    if matches!(history, Some(HistoryShare::Shared(_))) {
+                        self.our_group_notice(
+                            &chat,
+                            GroupEvent::SharedHistory,
+                            added.added.clone(),
+                        );
+                    }
+                    // Who may still be sent the recent messages.
+                    self.request_group_info(&chat, true);
+                }
                 self.emit(Event::GroupMembersAdded { chat, result });
+            }
+            GroupAnswer::HistoryShared { member, result } => {
+                if matches!(result, HistoryShare::Shared(_)) {
+                    self.newcomer_told(&chat, &member);
+                    self.our_group_notice(&chat, GroupEvent::SharedHistory, vec![member]);
+                } else {
+                    // The panel stops offering what WhatsApp refuses.
+                    self.request_group_info(&chat, true);
+                }
+                self.emit(Event::GroupHistoryShared(result));
             }
             GroupAnswer::Permission {
                 permission,
@@ -422,6 +503,11 @@ impl Worker {
     fn members_added(&mut self, chat: &str, answers: Vec<MemberAnswer>) -> Added {
         let mut added = Vec::new();
         let mut refused = Vec::new();
+        let new: Vec<String> = answers
+            .iter()
+            .filter(|answer| answer.error.is_none())
+            .map(|answer| answer.id.clone())
+            .collect();
         for answer in answers {
             match answer.error.as_deref() {
                 // 409: already in the group, which is what was asked.
@@ -445,6 +531,7 @@ impl Worker {
             }
             self.bump_settings(chat);
             let _ = self.archive.set_participants(chat, &participants);
+            self.our_group_notice(chat, GroupEvent::Added, new);
             self.emit_chat(chat);
         }
         Added {
@@ -476,6 +563,17 @@ impl Worker {
         self.emit_chat(chat);
     }
 
+    /// WhatsApp shares a group's recent messages with someone once.
+    fn newcomer_told(&mut self, chat: &str, member: &str) {
+        let Some(mut settings) = self.managed_group(chat).and_then(|row| row.group_settings) else {
+            return;
+        };
+        self.bump_settings(chat);
+        settings.newcomers.retain(|(id, _)| id != member);
+        let _ = self.archive.set_group_settings(chat, &settings);
+        self.emit_chat(chat);
+    }
+
     /// Files a member change WhatsApp accepted.
     fn member_changed(&mut self, chat: &str, member: &str, change: MemberChange) {
         let Some(row) = self.managed_group(chat) else {
@@ -490,8 +588,10 @@ impl Worker {
                 }
             }
             MemberChange::Demote => settings.admins.retain(|id| id != member),
+            MemberChange::ShareHistory => {}
             MemberChange::Remove => {
                 settings.admins.retain(|id| id != member);
+                settings.newcomers.retain(|(id, _)| id != member);
                 let participants: Vec<String> = row
                     .participants
                     .into_iter()
@@ -501,6 +601,9 @@ impl Worker {
             }
         }
         let _ = self.archive.set_group_settings(chat, &settings);
+        if change == MemberChange::Remove {
+            self.our_group_notice(chat, GroupEvent::Removed, vec![member.to_owned()]);
+        }
         self.emit_chat(chat);
     }
 
@@ -521,10 +624,20 @@ pub(super) fn settings_of(
         members_add: metadata.member_add_mode == Some(MemberAddMode::AllMemberAdd),
         approval: metadata.membership_approval,
         members_share_link: metadata.member_link_mode == Some(MemberLinkMode::AllMemberLink),
+        members_share_history: metadata.member_share_history_mode
+            == Some(MemberShareHistoryMode::AllMemberShare),
         ..GroupSettings::default()
     };
+    let since = crate::util::now() - crate::group_admin::NEWCOMER_SECS;
     for participant in &metadata.participants {
-        if !participant.is_admin() {
+        // Someone who joined lately and was not sent the recent messages.
+        let joined = participant
+            .details
+            .as_ref()
+            .filter(|details| details.group_history_sent != Some(true))
+            .and_then(|details| i64::try_from(details.join_time?).ok())
+            .filter(|joined| *joined >= since);
+        if joined.is_none() && !participant.is_admin() {
             continue;
         }
         let id = participant
@@ -532,6 +645,12 @@ pub(super) fn settings_of(
             .as_ref()
             .map(|jid| new_group::canonical_jid(jid, lids))
             .unwrap_or_else(|| new_group::canonical_jid(&participant.jid, lids));
+        if let Some(joined) = joined {
+            settings.newcomers.push((id.clone(), joined));
+        }
+        if !participant.is_admin() {
+            continue;
+        }
         if participant.is_super_admin() {
             settings.super_admins.push(id.clone());
         }
@@ -655,6 +774,30 @@ fn history_record(group: &str, row: crate::archive::RawHistoryRow) -> Option<wa:
     Some(record)
 }
 
+/// Sends recent messages to people who are in the group already. `None` when
+/// WhatsApp no longer allows it for any of them.
+async fn share_after_join(
+    client: &Client,
+    group: &Jid,
+    members: &[Jid],
+    messages: &[wa::WebMessageInfo],
+) -> Option<HistoryShare> {
+    match client
+        .groups()
+        .share_group_history_with_members(group.clone(), members, messages)
+        .await
+    {
+        Ok(outcome) => history_share(&outcome),
+        Err(error) => {
+            log::warn!(
+                "group history could not be shared after the join ({})",
+                failure_of(&error).kind()
+            );
+            Some(HistoryShare::Failed)
+        }
+    }
+}
+
 /// What to tell the user about sharing the group's history, if anything.
 fn history_share(outcome: &GroupHistoryShareOutcome) -> Option<HistoryShare> {
     match outcome {
@@ -759,8 +902,21 @@ mod tests {
         let mut admin = GroupParticipant::new("200@lid".parse().unwrap());
         admin.phone_number = Some(ADA.parse().unwrap());
         admin.participant_type = ParticipantType::Admin;
-        let member = GroupParticipant::new(GRACE.parse().unwrap());
-        metadata.participants = vec![creator, admin, member];
+        // Joined yesterday, joined long ago, and sent the messages already.
+        let joined = crate::util::now() - 86_400;
+        let since = |id: &str, joined: i64, sent: bool| {
+            let mut details = whatsapp_rust::GroupParticipantDetails::default();
+            details.join_time = Some(joined as u64);
+            details.group_history_sent = Some(sent);
+            let mut member = GroupParticipant::new(id.parse().unwrap());
+            member.details = Some(Box::new(details));
+            member
+        };
+        let member = since(GRACE, joined, false);
+        let old = since("15550000004@s.whatsapp.net", 1_600_000_000, false);
+        let told = since("15550000005@s.whatsapp.net", joined, true);
+        metadata.member_share_history_mode = Some(MemberShareHistoryMode::AllMemberShare);
+        metadata.participants = vec![creator, admin, member, old, told];
         let settings = settings_of(&metadata, &lids);
         assert_eq!(
             settings,
@@ -771,6 +927,8 @@ mod tests {
                 members_share_link: false,
                 admins: vec!["15550000003@s.whatsapp.net".into(), ADA.into()],
                 super_admins: vec!["15550000003@s.whatsapp.net".into()],
+                members_share_history: true,
+                newcomers: vec![(GRACE.into(), joined)],
             }
         );
         // Unsaid modes are WhatsApp's default: admins only.

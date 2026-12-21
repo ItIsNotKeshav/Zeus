@@ -33,6 +33,8 @@ mod reconcile;
 #[cfg(test)]
 mod reconcile_tests;
 mod scheduled;
+mod sealed;
+pub use sealed::Sealed;
 mod search_index;
 mod stars;
 mod stickers;
@@ -321,7 +323,7 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
 ];
 const CHAT_JOIN: &str = "FROM chats c
              LEFT JOIN messages m ON m.chat = c.id AND m.rowid = (
-                 SELECT rowid FROM messages WHERE chat = c.id ORDER BY timestamp DESC, COALESCE(history_order, 9223372036854775807) DESC, rowid DESC LIMIT 1
+                 SELECT rowid FROM messages WHERE chat = c.id AND content NOT LIKE '{\"kind\":\"group_notice\"%' ORDER BY timestamp DESC, COALESCE(history_order, 9223372036854775807) DESC, rowid DESC LIMIT 1
              )";
 
 fn chat_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
@@ -636,6 +638,7 @@ impl Archive {
         connection.execute_batch(polls::SCHEMA)?;
         connection.execute_batch(drafts::SCHEMA)?;
         connection.execute_batch(scheduled::SCHEMA)?;
+        connection.execute_batch(sealed::SCHEMA)?;
         connection.execute_batch(stickers::SCHEMA)?;
         connection.execute_batch(favorites::SCHEMA)?;
         connection.execute_batch(stars::SCHEMA)?;
@@ -1073,7 +1076,8 @@ impl Archive {
             return Ok(unread);
         };
         let remaining: u32 = self.connection.query_row(
-            "SELECT COUNT(*) FROM messages WHERE chat = ?1 AND from_me = 0 AND timestamp > ?2",
+            "SELECT COUNT(*) FROM messages WHERE chat = ?1 AND from_me = 0 AND timestamp > ?2
+                 AND id NOT LIKE 'zapfast-group-%'",
             params![id, through],
             |row| row.get(0),
         )?;
@@ -1629,6 +1633,10 @@ impl Archive {
             "UPDATE scheduled_messages SET chat = ?2 WHERE chat = ?1",
             params![lid_chat, phone_chat],
         )?;
+        transaction.execute(
+            "UPDATE OR REPLACE sealed_messages SET chat = ?2 WHERE chat = ?1",
+            params![lid_chat, phone_chat],
+        )?;
         let changed = self.connection.execute(
             "INSERT INTO chats (id, name, kind, pinned, pinned_at, pin_updated_at,
                 muted_until, mute_updated_at, locked, lock_updated_at, archived, archive_updated_at)
@@ -1763,11 +1771,38 @@ impl Archive {
             self.connection
                 .execute(MARK_MOTION, params![message.chat, message.id])?;
         }
-        self.connection.execute(
-            "UPDATE chats SET last_activity = MAX(last_activity, ?2) WHERE id = ?1",
-            params![message.chat, message.timestamp],
-        )?;
+        // People coming and going neither moves a group up the list nor
+        // becomes its preview line (see `CHAT_JOIN`).
+        if !matches!(message.content, Content::GroupNotice { .. }) {
+            self.connection.execute(
+                "UPDATE chats SET last_activity = MAX(last_activity, ?2) WHERE id = ?1",
+                params![message.chat, message.timestamp],
+            )?;
+        }
         Ok(())
+    }
+
+    /// Whether the chat already has this group notice from about the same
+    /// time. One change can be told several ways: by WhatsApp's answer to us,
+    /// its notice to the group, and later the phone's history.
+    pub fn has_group_notice(
+        &self,
+        chat: &str,
+        sender: &str,
+        content: &Content,
+        timestamp: i64,
+    ) -> Result<bool> {
+        self.connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM messages WHERE chat = ?1 AND sender = ?2
+                 AND content = ?3 AND timestamp BETWEEN ?4 - 30 AND ?4 + 30)",
+            params![
+                chat,
+                sender,
+                serde_json::to_string(content).unwrap_or_default(),
+                timestamp
+            ],
+            |row| row.get(0),
+        )
     }
 
     /// Returns up to `limit` messages before an optional timestamp/id boundary,
@@ -2452,6 +2487,7 @@ impl Archive {
             "local_chat_labels",
             "drafts",
             "scheduled_messages",
+            "sealed_messages",
             "stars",
         ] {
             self.connection.execute(
@@ -3245,7 +3281,7 @@ impl Archive {
     /// Clears all archived data during unlinking.
     pub fn clear(&self) -> Result<()> {
         self.connection.execute_batch(
-            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM hd_copies; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM scheduled_messages; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM synced_chat_labels; DELETE FROM synced_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
+            "DELETE FROM poll_history; DELETE FROM poll_votes; DELETE FROM polls; DELETE FROM group_receipts; DELETE FROM edit_ids; DELETE FROM messages; DELETE FROM stars; DELETE FROM motion_clips; DELETE FROM hd_copies; DELETE FROM chats; DELETE FROM chat_removals; DELETE FROM message_removals; DELETE FROM pending_message_removals; DELETE FROM contacts; DELETE FROM meta; DELETE FROM lids; DELETE FROM drafts; DELETE FROM scheduled_messages; DELETE FROM sealed_messages; DELETE FROM reveal_keys; DELETE FROM local_chat_labels; DELETE FROM local_labels; DELETE FROM synced_chat_labels; DELETE FROM synced_labels; DELETE FROM removed_recent_stickers; DELETE FROM favorite_stickers; DELETE FROM favorites; DELETE FROM favorite_changes;",
         )
     }
 }

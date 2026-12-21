@@ -459,6 +459,12 @@ pub struct GroupSettings {
     pub admins: Vec<String>,
     /// The creator (WhatsApp's super admin), under canonical chat ids.
     pub super_admins: Vec<String>,
+    /// Every member may share the group's recent messages with people who
+    /// join, not only admins.
+    pub members_share_history: bool,
+    /// Who joined lately and has not been sent the recent messages, as
+    /// `(canonical chat id, when they joined in Unix seconds)`.
+    pub newcomers: Vec<(String, i64)>,
 }
 
 /// The newest reaction someone gave one of our messages in a chat, kept for
@@ -631,6 +637,18 @@ impl Chat {
                     .group_settings
                     .as_ref()
                     .is_some_and(|settings| settings.members_add))
+    }
+
+    /// Whether we may share the group's recent messages with people who
+    /// joined: admins always, other members only while the group lets them.
+    pub fn can_share_history(&self) -> bool {
+        self.is_group()
+            && !self.left
+            && (self.admin
+                || self
+                    .group_settings
+                    .as_ref()
+                    .is_some_and(|settings| settings.members_share_history))
     }
 
     /// Whether the group's invite link is shown: to admins, and to every
@@ -1070,6 +1088,25 @@ pub enum Content {
         /// The new duration in seconds; `0` means the timer was turned off.
         seconds: u32,
     },
+    /// Members joining or leaving a group, or being sent its recent
+    /// messages, drawn as a centred system row. The message's `from_me` and
+    /// `sender` say who did it; no sender means WhatsApp did not say.
+    #[serde(rename = "group_notice")]
+    GroupNotice {
+        event: GroupEvent,
+        /// The people it happened to, by canonical id.
+        people: Vec<String>,
+    },
+    /// Our own message, scheduled on the phone and not sent yet. WhatsApp
+    /// posts it at `at`, when the row becomes the message itself. Nobody
+    /// else's scheduled message is ever shown: its reader is not meant to
+    /// know that it was planned.
+    Scheduled {
+        /// When WhatsApp sends it, in Unix seconds.
+        at: i64,
+        /// What it says, as the chat list would.
+        text: String,
+    },
     /// Unsupported content with a user-facing description.
     Unsupported {
         what: String,
@@ -1102,6 +1139,22 @@ pub enum Content {
     },
 }
 
+/// What a [`Content::GroupNotice`] tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupEvent {
+    /// Someone added them.
+    Added,
+    /// They came in by themselves, through the invite link or a request.
+    Joined,
+    /// An admin removed them.
+    Removed,
+    /// They left.
+    Left,
+    /// The group's recent messages were shared with them.
+    SharedHistory,
+}
+
 /// The id prefix of the call entries ZapFast files from call records: the
 /// calls it handled and the phone's call log. They are local, so no receipt,
 /// reaction or deletion is ever sent for them.
@@ -1116,10 +1169,14 @@ pub const CALL_LINK_CHAT: &str = "zapfast-call-link";
 /// setting changes. They are local system rows, never sent anywhere.
 pub const TIMER_NOTICE_PREFIX: &str = "zapfast-timer-";
 
+/// The id prefix of the notices Zeus files when a group's members change.
+/// Local system rows as well, whichever way the change was learned.
+pub const GROUP_NOTICE_PREFIX: &str = "zapfast-group-";
+
 /// Whether `id` is one Zeus made up for a row of its own, which no server
-/// ever issued: a call entry, or a disappearing-timer notice.
+/// ever issued: a call entry, or a notice.
 pub fn local_message_id(id: &str) -> bool {
-    id.starts_with(CALL_ENTRY_PREFIX) || timer_notice_id(id)
+    id.starts_with(CALL_ENTRY_PREFIX) || timer_notice_id(id) || id.starts_with(GROUP_NOTICE_PREFIX)
 }
 
 /// Whether `id` names a disappearing-timer notice.
@@ -1612,6 +1669,9 @@ impl Content {
                 crate::util::disappearing_line(crate::i18n::Locale::English, Some(*seconds))
                     .unwrap_or_else(|| "Disappearing messages changed".to_owned())
             }
+            Self::GroupNotice { .. } => "Group members changed".to_owned(),
+            Self::Scheduled { text, .. } if text.is_empty() => "Scheduled message".to_owned(),
+            Self::Scheduled { text, .. } => format!("Scheduled message: {text}"),
             Self::Revoked => "This message was deleted".to_owned(),
             Self::Unsupported { what } => format!("Unsupported message ({what})"),
             Self::PhoneOnly {
@@ -1659,6 +1719,15 @@ impl Content {
     /// Whether this stands in for a message this device could not open.
     pub fn is_placeholder(&self) -> bool {
         matches!(self, Self::Unsupported { .. } | Self::PhoneOnly { .. })
+    }
+
+    /// Whether this is a system row between the messages, drawn as a centred
+    /// chip: nobody wrote it, so it has no bubble, menu or delivery state.
+    pub fn is_notice(&self) -> bool {
+        matches!(
+            self,
+            Self::DisappearingTimer { .. } | Self::GroupNotice { .. }
+        )
     }
 
     pub fn media(&self) -> Option<&Media> {
@@ -1847,7 +1916,7 @@ fn video_label(gif: bool, note: bool) -> &'static str {
 /// The labels a summary of content other than text starts with. Summaries
 /// are made in English where the archive and the worker build them, and
 /// [`localized_summary`] translates the label when one is shown.
-const SUMMARY_LABELS: [&str; 26] = [
+const SUMMARY_LABELS: [&str; 28] = [
     "Photo",
     "Video",
     "GIF",
@@ -1870,6 +1939,8 @@ const SUMMARY_LABELS: [&str; 26] = [
     "View once audio",
     "View once message",
     "Message on your phone",
+    "Scheduled message",
+    "Group members changed",
     "Missed voice call",
     "Missed video call",
     "Voice call",
@@ -1898,6 +1969,8 @@ fn summary_label(
         "Contact" => gettext(locale, "Contact"),
         "Poll" => gettext(locale, "Poll"),
         "This message was deleted" => gettext(locale, "This message was deleted"),
+        "Scheduled message" => gettext(locale, "Scheduled message"),
+        "Group members changed" => gettext(locale, "Group members changed"),
         "Unsupported message" => gettext(locale, "Unsupported message"),
         "View once photo" => gettext(locale, "View once photo"),
         "View once video" => gettext(locale, "View once video"),

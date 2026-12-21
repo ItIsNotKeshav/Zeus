@@ -3165,10 +3165,6 @@ msgstr "Este grupo no puede compartir sus mensajes recientes con nuevos miembros
 msgid "There were no recent text messages to share with the new members."
 msgstr "No había mensajes de texto recientes para compartir con los nuevos miembros."
 
-#: src/group_admin.rs
-msgid "The new members were added, but the recent messages could not be shared."
-msgstr "Se añadieron los nuevos miembros, pero no se pudieron compartir los mensajes recientes."
-
 #: src/ui/labels.rs
 msgid "Labels marked with a phone are your WhatsApp lists and stay in step with your phone. The others stay on this computer. Nobody you chat with sees either."
 msgstr "Las etiquetas con un teléfono son tus listas de WhatsApp y se mantienen sincronizadas con tu teléfono. Las demás se quedan en este ordenador. Nadie con quien chateas las ve."
@@ -3194,6 +3190,92 @@ msgstr "Conéctate a WhatsApp para cambiar las etiquetas que se sincronizan con 
 msgid "Your phone didn't take the label change. Zeus shows what your phone has."
 msgstr "Tu teléfono no aceptó el cambio de etiqueta. Zeus muestra lo que tiene tu teléfono."
 
+#: src/group_admin.rs
+msgid "WhatsApp shares recent messages once, and only with people who joined lately."
+msgstr "WhatsApp comparte los mensajes recientes una sola vez y solo con quienes se unieron hace poco."
+
+#: src/group_admin.rs
+msgid "Could not share the recent messages. Try again from the member's menu in the group's info."
+msgstr "No se pudieron compartir los mensajes recientes. Inténtalo de nuevo desde el menú del miembro en la información del grupo."
+
+#: src/model.rs
+msgid "Scheduled message"
+msgstr "Mensaje programado"
+
+#: src/model.rs
+msgid "Group members changed"
+msgstr "Cambiaron los miembros del grupo"
+
+#: src/ui/conversation.rs
+msgid "Scheduled: {time}"
+msgstr "Programado: {time}"
+
+#: src/ui/conversation.rs
+msgid "Change it on your phone"
+msgstr "Cámbialo en tu teléfono"
+
+#: src/ui/info.rs
+msgid "Share recent messages"
+msgstr "Compartir mensajes recientes"
+
+#: src/util.rs
+msgid "You joined the group"
+msgstr "Te uniste al grupo"
+
+#: src/util.rs
+msgid "You left the group"
+msgstr "Saliste del grupo"
+
+#: src/util.rs
+msgid "{people} joined the group"
+msgid_plural "{people} joined the group"
+msgstr[0] "{people} se unió al grupo"
+msgstr[1] "{people} se unieron al grupo"
+
+#: src/util.rs
+msgid "{people} left the group"
+msgid_plural "{people} left the group"
+msgstr[0] "{people} salió del grupo"
+msgstr[1] "{people} salieron del grupo"
+
+#: src/util.rs
+msgid "You added {people}"
+msgstr "Añadiste a {people}"
+
+#: src/util.rs
+msgid "{name} added {people}"
+msgstr "{name} añadió a {people}"
+
+#: src/util.rs
+msgid "You removed {people}"
+msgstr "Eliminaste a {people}"
+
+#: src/util.rs
+msgid "{name} removed {people}"
+msgstr "{name} eliminó a {people}"
+
+#: src/util.rs
+msgid "You shared recent messages with {people}"
+msgstr "Enviaste los mensajes recientes a {people}"
+
+#: src/util.rs
+msgid "{name} shared recent messages with {people}"
+msgstr "{name} envió los mensajes recientes a {people}"
+
+#. Translators: us, among the people a sentence names, as in "Ada added you".
+#: src/util.rs
+msgid "you"
+msgstr "ti"
+
+#: src/util.rs
+msgid "{names} and {last}"
+msgstr "{names} y {last}"
+
+#: src/util.rs
+msgid "{names} and {count} other"
+msgid_plural "{names} and {count} others"
+msgstr[0] "{names} y {count} más"
+msgstr[1] "{names} y {count} más"
 
 #~ msgid "Back to the chats"
 #~ msgstr "Volver a los chats"

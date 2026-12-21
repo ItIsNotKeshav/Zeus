@@ -51,6 +51,7 @@ mod early_events;
 use early_events::WaitingReaction;
 mod favorite_chats;
 mod group_admin;
+mod group_notices;
 mod interactive;
 pub(crate) mod link_preview;
 mod link_preview_setting;
@@ -65,6 +66,7 @@ mod poll_history;
 mod polls;
 mod prefetch;
 mod scheduled;
+mod sealed;
 mod star_recovery;
 mod sticker_pace;
 mod stickers;
@@ -1137,6 +1139,7 @@ pub async fn run(
         last_resume_reconnect: None,
         recovering_since: None,
         last_watch: None,
+        sealed_due: None,
         forward_queue: None,
         opens,
     };
@@ -1154,6 +1157,7 @@ pub async fn run(
         Worker::backfill_motion_photos,
         Worker::backfill_hd_copies,
         Worker::backfill_group_status_mentions,
+        Worker::backfill_scheduled_messages,
         Worker::backfill_interactive,
     ] {
         worker.serve_chat_opens();
@@ -1269,6 +1273,7 @@ async fn serve(
                 worker.pump_prefetch();
                 worker.fill_search_index();
                 worker.expire_timer_acks();
+                worker.settle_overdue_sealed();
                 worker.prune_waiting_receipts();
                 worker.reconcile_call().await;
                 worker.release_idle_archive();
@@ -1700,6 +1705,9 @@ struct Worker {
     /// a sleep: on Windows `Instant` keeps counting while the process is
     /// frozen, including Modern Standby wakes the system never reports.
     last_watch: Option<Instant>,
+    /// When the next message sealed until its scheduled time falls due, kept
+    /// here so the tick does not read the archive to find out.
+    sealed_due: Option<i64>,
     /// Serial background phone-history prefetch.
     prefetch: prefetch::State,
     /// Numbers phone-history requests, so a send result or a late answer is
@@ -2052,6 +2060,8 @@ struct ParsedChat {
     clips: Vec<HistoryClip>,
     hd_copies: Vec<HistoryClip>,
     pins: Vec<HistoryPin>,
+    /// Messages still sealed until their scheduled time.
+    sealed: Vec<sealed::HistorySealed>,
 }
 
 /// A motion photo's clip, or the HD copy of a photo or video, from history,
@@ -4832,6 +4842,16 @@ impl Worker {
                     last_seen: presence.last_seen.map(|when| when.as_secs()),
                 });
             }
+            E::ScheduledMessageRevealed(revealed) => {
+                self.scheduled_revealed(&revealed.reveal_key_id, &revealed.reveal_key);
+            }
+            E::ScheduledMessagePosted(posted) => {
+                if posted.was_posted() {
+                    self.scheduled_posted(&posted.reveal_key_id);
+                } else {
+                    log::warn!("WhatsApp did not send a scheduled message");
+                }
+            }
             E::ContactUpdate(update) => self.on_contact_update(update),
             E::GroupUpdate(update) => {
                 let chat = self.canonical(&update.group_jid);
@@ -4917,6 +4937,7 @@ impl Worker {
                         self.emit_chat(&chat);
                     }
                 }
+                self.group_members_changed(&chat, update);
                 // Who may edit the group's info changes at once; the refresh
                 // below confirms it along with everything else.
                 let locked = match &*update.action {
@@ -5721,6 +5742,12 @@ impl Worker {
                 return;
             };
             match protocol.r#type {
+                Some(Type::MESSAGE_UNSCHEDULE) => {
+                    self.cancel_sealed(&chat, &target, &sender);
+                }
+                // A scheduled message deleted before it went out was never
+                // in the chat, so it leaves no trace there.
+                Some(Type::REVOKE) if self.cancel_sealed(&chat, &target, &sender) => {}
                 Some(Type::REVOKE) => {
                     let old = self.archive.message(&chat, &target).ok().flatten();
                     // A late answer to an edit sent from here must not
@@ -5803,6 +5830,12 @@ impl Worker {
         }
         if let Some((parent, copy)) = hd_media(base) {
             self.file_hd_copy(&chat, &parent, &sender, &copy);
+            return;
+        }
+        if self.ingest_sealed(&chat, &sender, message, info) {
+            return;
+        }
+        if self.ingest_history_notice(&chat, &sender, base, info) {
             return;
         }
         let Some(mut content) = classify(message) else {
@@ -7137,6 +7170,20 @@ impl Worker {
                     .map(|sender| self.canonical_str(sender))
                     .unwrap_or_else(|| id.clone())
             };
+            if let Content::GroupNotice { event, people } = message.content {
+                // The phone names who did it even where it was us.
+                let actor = match message.sender.as_deref() {
+                    Some(actor) if actor != chat.id => self.canonical_str(actor),
+                    _ => sender,
+                };
+                let notice = if crate::model::local_message_id(&message.id) {
+                    message.id
+                } else {
+                    format!("{}{}", crate::model::GROUP_NOTICE_PREFIX, message.id)
+                };
+                self.file_group_notice(&id, &notice, actor, message.timestamp, event, people);
+                continue;
+            }
             if let Some(push_name) = message.push_name.as_deref()
                 && !message.from_me
             {
@@ -7290,6 +7337,9 @@ impl Worker {
         }
         for reaction in chat.reactions {
             self.apply_history_reaction(&id, reaction, &secrets);
+        }
+        for entry in chat.sealed {
+            self.ingest_history_sealed(&id, entry);
         }
         let had_pins = !chat.pins.is_empty();
         for pin in chat.pins {
@@ -10709,6 +10759,8 @@ impl Worker {
                 | Content::Poll { .. }
                 | Content::Interactive { .. }
                 | Content::DisappearingTimer { .. }
+                | Content::GroupNotice { .. }
+                | Content::Scheduled { .. }
         ) {
             self.emit(Event::Error("This message cannot be forwarded".to_owned()));
             return None;
@@ -14023,6 +14075,10 @@ fn classify(message: &wa::Message) -> Option<Content> {
 
 /// [`classify`] for a message with its wrappers already removed.
 fn classify_base(base: &wa::Message) -> Option<Content> {
+    // Sealed until its scheduled time; one that gets here has no key.
+    if sealed::is_sealed(base) {
+        return Some(sealed::phone_only());
+    }
     if let Some(inner) = bot_replies::invoked(base) {
         return classify_base(inner);
     }
@@ -15758,6 +15814,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
     let mut clips = Vec::new();
     let mut hd_copies = Vec::new();
     let mut pins = Vec::new();
+    let mut sealed = Vec::new();
     let mut newest = 0;
     for entry in &conversation.messages {
         let Some(info) = entry.message.as_option() else {
@@ -15773,14 +15830,29 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             continue;
         };
         let Some(original) = info.message.as_option() else {
-            // A missed call the phone filed as a bare notice.
-            if let Some(content) = info.message_stub_type.and_then(calls::missed_call_stub) {
+            // A missed call, or people joining and leaving a group, which the
+            // phone filed as a bare notice.
+            let notice = group_notices::from_stub(info);
+            let is_notice = notice.is_some();
+            if let Some(content) =
+                notice.or_else(|| info.message_stub_type.and_then(calls::missed_call_stub))
+            {
                 let from_me = key.from_me.unwrap_or(false);
+                let id = if is_notice {
+                    format!("{}{id}", crate::model::GROUP_NOTICE_PREFIX)
+                } else {
+                    id
+                };
                 let timestamp = info.message_timestamp.unwrap_or(0) as i64;
                 newest = newest.max(timestamp);
                 messages.push(ParsedMessage {
                     id,
-                    sender: key.participant.clone().or_else(|| key.remote_jid.clone()),
+                    sender: info
+                        .participant
+                        .clone()
+                        .filter(|actor| is_notice && !actor.is_empty())
+                        .or_else(|| key.participant.clone())
+                        .or_else(|| key.remote_jid.clone()),
                     from_me,
                     push_name: None,
                     timestamp,
@@ -15880,6 +15952,10 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             .or_else(|| key.participant.clone())
             .filter(|sender| !sender.is_empty())
             .or_else(|| key.remote_jid.clone());
+        if let Some(entry) = sealed::HistorySealed::read(info, &id, sender.clone(), message) {
+            sealed.push(entry);
+            continue;
+        }
         if let Some(reaction) = base.reaction_message.as_option() {
             if let Some(target) = reaction
                 .key
@@ -15969,7 +16045,9 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
             });
             continue;
         }
-        let Some(mut content) = classify(message) else {
+        let Some(mut content) =
+            group_notices::from_history_notice(base).or_else(|| classify(message))
+        else {
             diagnostics.unclassified += 1;
             continue;
         };
@@ -16148,6 +16226,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
         poll_updates,
         reactions,
         pins,
+        sealed,
     }
 }
 
@@ -17665,6 +17744,24 @@ mod tests {
         (Arc::new(message), info)
     }
 
+    /// A group message is asked for under the privacy id its key may carry
+    /// before the phone number, and a direct one under nobody's.
+    #[test]
+    fn a_group_file_is_asked_for_by_privacy_id_first() {
+        let pn: Jid = "15550000001@s.whatsapp.net".parse().unwrap();
+        let lid: Jid = "200@lid".parse().unwrap();
+        assert_eq!(
+            reupload_senders(Some(pn.clone()), Some(lid.clone())),
+            [Some(lid.clone()), Some(pn.clone())]
+        );
+        assert_eq!(reupload_senders(Some(pn.clone()), None), [Some(pn)]);
+        assert_eq!(
+            reupload_senders(Some(lid.clone()), Some(lid.clone())),
+            [Some(lid)]
+        );
+        assert_eq!(reupload_senders(None, None), [None]);
+    }
+
     #[test]
     fn live_location_positions_move_one_row_per_share() {
         const PEER: &str = super::receipt_tests::PEER;
@@ -17712,24 +17809,6 @@ mod tests {
             share(&worker).content,
             Content::LiveLocation { latitude: 51.2, .. }
         ));
-    }
-
-    /// A group message is asked for under the privacy id its key may carry
-    /// before the phone number, and a direct one under nobody's.
-    #[test]
-    fn a_group_file_is_asked_for_by_privacy_id_first() {
-        let pn: Jid = "15550000001@s.whatsapp.net".parse().unwrap();
-        let lid: Jid = "200@lid".parse().unwrap();
-        assert_eq!(
-            reupload_senders(Some(pn.clone()), Some(lid.clone())),
-            [Some(lid.clone()), Some(pn.clone())]
-        );
-        assert_eq!(reupload_senders(Some(pn.clone()), None), [Some(pn)]);
-        assert_eq!(
-            reupload_senders(Some(lid.clone()), Some(lid.clone())),
-            [Some(lid)]
-        );
-        assert_eq!(reupload_senders(None, None), [None]);
     }
 
     #[test]
@@ -21931,6 +22010,7 @@ mod receipt_tests {
             last_resume_reconnect: None,
             recovering_since: None,
             last_watch: None,
+            sealed_due: None,
             forward_queue: None,
             opens: Default::default(),
         };
@@ -26832,6 +26912,7 @@ mod chat_removal_tests {
                 poll_updates: Vec::new(),
                 reactions: Vec::new(),
                 pins: Vec::new(),
+                sealed: Vec::new(),
             }],
             push_names: Vec::new(),
             lids: Vec::new(),

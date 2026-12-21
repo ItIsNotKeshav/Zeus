@@ -3160,10 +3160,6 @@ msgstr "Grup ini tidak dapat membagikan pesan terbarunya ke anggota baru."
 msgid "There were no recent text messages to share with the new members."
 msgstr "Tidak ada pesan teks terbaru untuk dibagikan ke anggota baru."
 
-#: src/group_admin.rs
-msgid "The new members were added, but the recent messages could not be shared."
-msgstr "Anggota baru telah ditambahkan, tetapi pesan terbaru tidak dapat dibagikan."
-
 #: src/ui/labels.rs
 msgid "Labels marked with a phone are your WhatsApp lists and stay in step with your phone. The others stay on this computer. Nobody you chat with sees either."
 msgstr "Label bertanda telepon adalah daftar WhatsApp Anda dan selalu selaras dengan ponsel Anda. Yang lain tetap di komputer ini. Tidak ada lawan chat yang melihatnya."
@@ -3189,6 +3185,92 @@ msgstr "Hubungkan ke WhatsApp untuk mengubah label yang selaras dengan ponsel An
 msgid "Your phone didn't take the label change. Zeus shows what your phone has."
 msgstr "Ponsel Anda tidak menerima perubahan label. Zeus menampilkan apa yang ada di ponsel Anda."
 
+#: src/group_admin.rs
+msgid "WhatsApp shares recent messages once, and only with people who joined lately."
+msgstr "WhatsApp membagikan pesan terbaru hanya sekali, dan hanya dengan orang yang baru bergabung."
+
+#: src/group_admin.rs
+msgid "Could not share the recent messages. Try again from the member's menu in the group's info."
+msgstr "Pesan terbaru tidak dapat dibagikan. Coba lagi dari menu anggota di info grup."
+
+#: src/model.rs
+msgid "Scheduled message"
+msgstr "Pesan terjadwal"
+
+#: src/model.rs
+msgid "Group members changed"
+msgstr "Anggota grup berubah"
+
+#: src/ui/conversation.rs
+msgid "Scheduled: {time}"
+msgstr "Dijadwalkan: {time}"
+
+#: src/ui/conversation.rs
+msgid "Change it on your phone"
+msgstr "Ubah di ponsel Anda"
+
+#: src/ui/info.rs
+msgid "Share recent messages"
+msgstr "Bagikan pesan terbaru"
+
+#: src/util.rs
+msgid "You joined the group"
+msgstr "Anda bergabung ke grup"
+
+#: src/util.rs
+msgid "You left the group"
+msgstr "Anda keluar dari grup"
+
+#: src/util.rs
+msgid "{people} joined the group"
+msgid_plural "{people} joined the group"
+msgstr[0] "{people} bergabung ke grup"
+msgstr[1] "{people} bergabung ke grup"
+
+#: src/util.rs
+msgid "{people} left the group"
+msgid_plural "{people} left the group"
+msgstr[0] "{people} keluar dari grup"
+msgstr[1] "{people} keluar dari grup"
+
+#: src/util.rs
+msgid "You added {people}"
+msgstr "Anda menambahkan {people}"
+
+#: src/util.rs
+msgid "{name} added {people}"
+msgstr "{name} menambahkan {people}"
+
+#: src/util.rs
+msgid "You removed {people}"
+msgstr "Anda mengeluarkan {people}"
+
+#: src/util.rs
+msgid "{name} removed {people}"
+msgstr "{name} mengeluarkan {people}"
+
+#: src/util.rs
+msgid "You shared recent messages with {people}"
+msgstr "Anda membagikan pesan terbaru dengan {people}"
+
+#: src/util.rs
+msgid "{name} shared recent messages with {people}"
+msgstr "{name} membagikan pesan terbaru dengan {people}"
+
+#. Translators: us, among the people a sentence names, as in "Ada added you".
+#: src/util.rs
+msgid "you"
+msgstr "Anda"
+
+#: src/util.rs
+msgid "{names} and {last}"
+msgstr "{names} dan {last}"
+
+#: src/util.rs
+msgid "{names} and {count} other"
+msgid_plural "{names} and {count} others"
+msgstr[0] "{names} dan {count} lainnya"
+msgstr[1] "{names} dan {count} lainnya"
 
 #~ msgid "Back to the chats"
 #~ msgstr "Kembali ke chat"

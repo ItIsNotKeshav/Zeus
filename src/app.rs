@@ -458,6 +458,8 @@ pub(crate) fn can_select(content: &Content) -> bool {
             | Content::Interactive { .. }
             | Content::Call { .. }
             | Content::DisappearingTimer { .. }
+            | Content::GroupNotice { .. }
+            | Content::Scheduled { .. }
     )
 }
 
@@ -5102,6 +5104,11 @@ impl App {
                 {
                     let said = failure.message(self.locale);
                     self.toast_error(said);
+                }
+            }
+            Event::GroupHistoryShared(history) => {
+                if live {
+                    self.toast_history_share(history);
                 }
             }
             Event::GroupMemberChanged {
@@ -11033,7 +11040,11 @@ impl App {
                 if matches!(&self.dialog, Some(Dialog::ConfirmRemoveMember { .. })) {
                     self.dialog = None;
                 }
-                if self.chat(&chat).is_some_and(Chat::can_manage_group) {
+                let allowed = match change {
+                    crate::group_admin::MemberChange::ShareHistory => Chat::can_share_history,
+                    _ => Chat::can_manage_group,
+                };
+                if self.chat(&chat).is_some_and(allowed) {
                     self.backend.send(Command::ChangeGroupMember {
                         chat,
                         member,
@@ -11484,12 +11495,7 @@ impl App {
                     self.toast(said);
                 }
                 if let Some(history) = added.history {
-                    let said = history.message(self.locale);
-                    if history.failed() {
-                        self.toast_error(said);
-                    } else {
-                        self.toast(said);
-                    }
+                    self.toast_history_share(history);
                 }
             }
             Err(failure) => {
@@ -11501,6 +11507,16 @@ impl App {
                     self.toast_error(said);
                 }
             }
+        }
+    }
+
+    /// What became of sharing a group's recent messages.
+    fn toast_history_share(&mut self, history: crate::group_admin::HistoryShare) {
+        let said = history.message(self.locale);
+        if history.failed() {
+            self.toast_error(said);
+        } else {
+            self.toast(said);
         }
     }
 

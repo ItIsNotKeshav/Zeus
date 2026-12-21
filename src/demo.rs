@@ -1804,6 +1804,91 @@ fn sound_sticker_sample(app: &mut App, sound: Option<crate::model::MediaState>) 
     app.scroll_to_bottom = true;
 }
 
+/// Messages scheduled on a phone at the end of a short chat: Ada's, which
+/// went out at its time, and ours, still to go. Not `recognised` shows them as
+/// the unsupported messages they used to be.
+fn scheduled_sample(app: &mut App, recognised: bool) {
+    let id = SAMPLES[0].id;
+    let now = crate::util::now();
+    let conversation = app.conversations.get_mut(id).unwrap();
+    let before = conversation.messages.len().saturating_sub(3);
+    conversation.messages.drain(..before);
+    let unsupported = || Content::Unsupported {
+        what: "message".into(),
+    };
+    let (theirs, ours) = if recognised {
+        (
+            Content::text("Happy birthday! 🎂 I set this to go out at nine sharp."),
+            Content::Scheduled {
+                at: now + 18 * 60 * 60,
+                text: "Morning! The tickets are in your inbox.".into(),
+            },
+        )
+    } else {
+        (unsupported(), unsupported())
+    };
+    let mut ours = message(id, "scheduled-ours", true, now - 60, ours);
+    ours.status = Delivery::None;
+    conversation.messages.extend([
+        message(id, "scheduled-theirs", false, now - 60 * 4, theirs),
+        ours,
+    ]);
+    conversation.complete = true;
+    app.open_chat = Some(id.into());
+    app.typing.clear();
+    app.scroll_to_bottom = true;
+}
+
+/// Changes to Family's members after its last messages. Not `shown` leaves
+/// them out, as they used to be.
+fn group_notices_sample(app: &mut App, shown: bool) {
+    use crate::model::GroupEvent;
+    let now = crate::util::now();
+    let conversation = app.conversations.get_mut(FAMILY).unwrap();
+    let before = conversation.messages.len().saturating_sub(3);
+    conversation.messages.drain(..before);
+    let notice = |id: &str, sender: &str, ago: i64, event, people: &[&str]| {
+        let content = Content::GroupNotice {
+            event,
+            people: people.iter().map(|id| (*id).to_owned()).collect(),
+        };
+        let mut row = message(FAMILY, id, sender == ME, now - ago, content);
+        row.sender = sender.to_owned();
+        row.status = Delivery::None;
+        row
+    };
+    if shown {
+        conversation.messages.extend([
+            notice("notice-add", ME, 240, GroupEvent::Added, &[DOROTHY]),
+            notice(
+                "notice-share",
+                ME,
+                239,
+                GroupEvent::SharedHistory,
+                &[DOROTHY],
+            ),
+            notice(
+                "notice-join",
+                SAMPLES[0].id,
+                120,
+                GroupEvent::Joined,
+                &[SAMPLES[0].id],
+            ),
+            notice(
+                "notice-remove",
+                JONAS,
+                60,
+                GroupEvent::Removed,
+                &[SAMPLES[0].id],
+            ),
+        ]);
+    }
+    conversation.complete = true;
+    app.open_chat = Some(FAMILY.into());
+    app.typing.clear();
+    app.scroll_to_bottom = true;
+}
+
 fn interactive_actions_sample(app: &mut App) {
     use crate::model::{InteractiveAction, InteractiveButton, InteractiveCard, InteractiveOption};
     interactive_sample(app, false);
@@ -2722,6 +2807,26 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             }
             // How a sound sticker showed before Zeus knew them.
             "sound-sticker-unsupported" => sound_sticker_sample(app, None),
+            // A message from Ada that its phone sent on schedule, and one of
+            // ours still waiting for its time.
+            "scheduled-messages" => scheduled_sample(app, true),
+            "scheduled-messages-unsupported" => scheduled_sample(app, false),
+            // Family, with people joining, leaving and shown its history.
+            "group-notices" => group_notices_sample(app, true),
+            "group-notices-hidden" => group_notices_sample(app, false),
+            "group-notices-menu" => {
+                // Dorothy joined yesterday and has not seen the messages.
+                info_sample(app, FAMILY, InfoView::Overview);
+                if let Some(chat) = app.chats.iter_mut().find(|chat| chat.id == FAMILY) {
+                    chat.participants.push(DOROTHY.to_owned());
+                    if let Some(settings) = &mut chat.group_settings {
+                        settings.newcomers =
+                            vec![(DOROTHY.to_owned(), crate::util::now() - 86_400)];
+                    }
+                }
+                app.open_chat = Some(FAMILY.to_owned());
+                app.open_member_menu = Some(DOROTHY.to_owned());
+            }
             "chat-menu" => app.open_chat_menu = Some(app.chats[0].id.clone()),
             // The message picked up and carried to where `--demo-hover` rests.
             part if part.starts_with("carry=") => {
@@ -7603,6 +7708,9 @@ mod tests {
             "group-info-saving",
             "member-info",
             "group-admin",
+            "scheduled-messages",
+            "group-notices",
+            "group-notices-menu",
             "group-admin-menu",
             "group-permissions",
             "group-add-members",
@@ -13146,6 +13254,10 @@ mod tests {
             Content::Unsupported {
                 what: "Test".into(),
             },
+            Content::Scheduled {
+                at: crate::util::now() + 3_600,
+                text: "Later".into(),
+            },
             Content::Poll {
                 question: "Lunch?".into(),
                 options: vec!["Yes".into(), "No".into()],
@@ -13158,6 +13270,8 @@ mod tests {
             Content::text("A selectable message"),
         ] {
             let selectable = matches!(content, Content::Text { .. });
+            // Only the phone can take back a message it has yet to send.
+            let deletable = !matches!(content, Content::Scheduled { .. });
             let mut app = app();
             let chat = sample_ids()[0].to_owned();
             let conversation = app.conversations.get_mut(&chat).unwrap();
@@ -13190,7 +13304,10 @@ mod tests {
             app.open_message_menu = Some("ada-reply".into());
             render(&mut app, &ctx);
             let nodes = accessible_nodes(&mut app, &ctx, Vec::new());
-            assert!(nodes.iter().any(|(label, _, _)| label == "Delete"));
+            assert_eq!(
+                nodes.iter().any(|(label, _, _)| label == "Delete"),
+                deletable
+            );
             // Forwarding starts from the selection bar, never from the menu.
             assert!(
                 nodes.iter().all(|(label, _, _)| label != "Forward"),

@@ -516,6 +516,14 @@ again to return to the photo. In the viewer, the play button in the header
 plays the clip over the photo with sound, and the photo button beside it goes
 back. Clips over 64 MiB are not downloaded.
 
+## Messages scheduled on a phone
+
+A message someone scheduled in WhatsApp on their phone appears when it goes
+out, like any other. One you scheduled yourself shows in the chat straight
+away with a clock and the time it will be sent; change or cancel it on your
+phone. If WhatsApp never hands Zeus the key to a message, the chat says it can
+only be seen on your phone. Zeus does not schedule messages to be sent.
+
 ## Polls
 
 Choose **Create poll** from the plus menu beside the message field to ask a
@@ -857,7 +865,8 @@ as WhatsApp's own apps do:
 - **Add members** opens the same list as **New group**, without the people
   already in it: check the ones to add and choose **Add**. When someone's
   privacy settings do not let you add them, or they left the group recently,
-  Zeus names them; send them the invite link instead.
+  Zeus names them; send them the invite link instead. **Share** sends the new
+  members the group's recent text messages; **Don't share** adds them without.
 - **Group permissions** has WhatsApp's switches: whether members (not only
   admins) may edit the group's settings, send messages and add other members,
   and whether admins approve new members before they join. A switch moves
@@ -865,7 +874,14 @@ as WhatsApp's own apps do:
 - Each member's row has a **…** menu (also on right-click): **Make group
   admin**, **Dismiss as admin**, and **Remove from group**, which asks first.
   Admins are tagged **Group admin**. The group's creator cannot be dismissed
-  or removed.
+  or removed. For someone who joined in the last 30 days and was not sent the
+  group's recent messages, the menu also has **Share recent messages**.
+  WhatsApp allows it once per person, and a group with disappearing messages
+  never shares any.
+
+The conversation says when people are added, join, leave or are removed, and
+when recent messages are shared with someone. These lines are not messages:
+they do not notify or count as unread.
 
 Members who are not admins see **Add members** and **Invite via link** only
 when the group lets every member add people or share its link. Zeus keeps

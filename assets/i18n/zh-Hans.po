@@ -3061,10 +3061,6 @@ msgstr "此群组无法与新成员分享最近的消息。"
 msgid "There were no recent text messages to share with the new members."
 msgstr "没有可与新成员分享的最近文字消息。"
 
-#: src/group_admin.rs
-msgid "The new members were added, but the recent messages could not be shared."
-msgstr "已添加新成员，但无法分享最近的消息。"
-
 #: src/ui/labels.rs
 msgid "Labels marked with a phone are your WhatsApp lists and stay in step with your phone. The others stay on this computer. Nobody you chat with sees either."
 msgstr "带手机标记的标签是你的 WhatsApp 列表，会与手机保持同步。其他标签只保存在这台电脑上。和你聊天的人都看不到。"
@@ -3090,6 +3086,89 @@ msgstr "连接 WhatsApp 后才能更改与手机同步的标签。"
 msgid "Your phone didn't take the label change. Zeus shows what your phone has."
 msgstr "手机没有接受这次标签更改。Zeus 显示的是手机上的内容。"
 
+#: src/group_admin.rs
+msgid "WhatsApp shares recent messages once, and only with people who joined lately."
+msgstr "WhatsApp 只会分享一次最近的消息，且仅限最近加入的人。"
+
+#: src/group_admin.rs
+msgid "Could not share the recent messages. Try again from the member's menu in the group's info."
+msgstr "无法分享最近的消息。请在群组信息中的成员菜单里重试。"
+
+#: src/model.rs
+msgid "Scheduled message"
+msgstr "定时消息"
+
+#: src/model.rs
+msgid "Group members changed"
+msgstr "群组成员有变动"
+
+#: src/ui/conversation.rs
+msgid "Scheduled: {time}"
+msgstr "定时发送：{time}"
+
+#: src/ui/conversation.rs
+msgid "Change it on your phone"
+msgstr "请在手机上更改"
+
+#: src/ui/info.rs
+msgid "Share recent messages"
+msgstr "分享最近的消息"
+
+#: src/util.rs
+msgid "You joined the group"
+msgstr "你加入了群组"
+
+#: src/util.rs
+msgid "You left the group"
+msgstr "你退出了群组"
+
+#: src/util.rs
+msgid "{people} joined the group"
+msgid_plural "{people} joined the group"
+msgstr[0] "{people} 加入了群组"
+
+#: src/util.rs
+msgid "{people} left the group"
+msgid_plural "{people} left the group"
+msgstr[0] "{people} 退出了群组"
+
+#: src/util.rs
+msgid "You added {people}"
+msgstr "你添加了 {people}"
+
+#: src/util.rs
+msgid "{name} added {people}"
+msgstr "{name} 添加了 {people}"
+
+#: src/util.rs
+msgid "You removed {people}"
+msgstr "你移除了 {people}"
+
+#: src/util.rs
+msgid "{name} removed {people}"
+msgstr "{name} 移除了 {people}"
+
+#: src/util.rs
+msgid "You shared recent messages with {people}"
+msgstr "你与 {people} 分享了最近的消息"
+
+#: src/util.rs
+msgid "{name} shared recent messages with {people}"
+msgstr "{name} 与 {people} 分享了最近的消息"
+
+#. Translators: us, among the people a sentence names, as in "Ada added you".
+#: src/util.rs
+msgid "you"
+msgstr "你"
+
+#: src/util.rs
+msgid "{names} and {last}"
+msgstr "{names}和{last}"
+
+#: src/util.rs
+msgid "{names} and {count} other"
+msgid_plural "{names} and {count} others"
+msgstr[0] "{names}和另外 {count} 人"
 
 #~ msgid "Back to the chats"
 #~ msgstr "返回聊天"
