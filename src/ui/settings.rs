@@ -1492,6 +1492,14 @@ fn sections(app: &App) -> Vec<Section> {
         ),
         |settings| &mut settings.web_videos_in_app,
     );
+    experimental.toggle(
+        translated(locale, "Try 2K for those videos"),
+        translated(
+            locale,
+            "Ask for 1440p before 1080p. Needs ffmpeg. Larger downloads and more work for the computer; YouTube rarely has 2K in a format Zeus plays, so most videos still come in 1080p.",
+        ),
+        |settings| &mut settings.web_videos_2k,
+    );
     // Where Zeus draws the window's frame (GNOME under Wayland), on Windows,
     // and on macOS, whose traffic lights it can hide.
     if super::frame::offered() {

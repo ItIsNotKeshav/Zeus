@@ -723,7 +723,11 @@ proxy set in Settings if there is one. "Loading the video…" shows while it
 downloads, and the viewer opens when it is done. Sites serve 1080p and 720p as
 separate picture and sound, which yt-dlp joins with `ffmpeg`, so install
 `ffmpeg` too for the sharper versions: without it YouTube often has only 360p.
-A video too long for 1080p within the 400 MB limit comes in 720p. Zeus keeps the four most
+A video too long for 1080p within the 400 MB limit comes in 720p.
+**Try 2K for those videos**, also under Experimental, asks for 1440p first. It
+downloads more and works the computer harder, and the viewer still draws at
+most 1920 pixels wide. YouTube rarely offers 2K in H.264, the only format Zeus
+plays, so most videos still come in 1080p. Zeus keeps the four most
 recently played videos in its cache, so playing one again is instant.
 Leaving the chat while a video loads stops the download, and a download stops
 at 400 MB or after five minutes.

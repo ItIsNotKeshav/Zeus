@@ -345,7 +345,8 @@ used, and the cache size limit.
 - **Log**: **Open** shows this run's log. See [The log](#the-log).
 
 *Experimental*: **Split view**, **Chat bubbles**, **Scheduled messages
-(beta)** and **Play YouTube and Instagram videos in Zeus** (see
+(beta)**, **Play YouTube and Instagram videos in Zeus** and **Try 2K for those
+videos** (see
 [YouTube and Instagram videos](/using-zapfast/#youtube-and-instagram-videos)),
 all off until turned on, and **Frameless window**.
 

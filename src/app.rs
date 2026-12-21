@@ -12340,7 +12340,12 @@ impl App {
             return;
         };
         let dir = crate::web_video::cache_dir(&self.dirs.cache);
-        if let Some(path) = crate::web_video::cached(&dir, &video) {
+        let tallest = if self.settings.web_videos_2k {
+            crate::web_video::TWO_K
+        } else {
+            crate::web_video::FULL_HD
+        };
+        if let Some(path) = crate::web_video::cached(&dir, &video, tallest) {
             self.web_video = None;
             self.show_web_video(video.message(), path, url, ctx);
             return;
@@ -12366,7 +12371,10 @@ impl App {
             url,
             chat,
             dir,
-            self.settings.proxy_url(),
+            crate::web_video::Request {
+                proxy: self.settings.proxy_url(),
+                tallest,
+            },
             playing,
             self.waker.clone(),
         ));

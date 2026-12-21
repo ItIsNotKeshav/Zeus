@@ -29,21 +29,46 @@ use crate::backend::Waker;
 /// yt-dlp also names `avc1`.
 const H264: &str = "[vcodec~='^avc1\\.(42|4[dD]|58|64)']";
 
-/// The formats to ask for, best first. Sites serve 1080p and 720p as a
-/// picture track and a sound track apart, which `yt-dlp` joins with
-/// `ffmpeg` (`merge`): 1080p when its picture is under 300 MB, so the whole
-/// stays within [`MAX_BYTES`], else 720p. Without `ffmpeg`, or when neither
-/// exists, one file with both tracks, up to 1080p (often only 360p on
-/// YouTube).
-fn formats(merge: bool) -> String {
-    let single = format!("b{H264}[acodec^=mp4a][ext=mp4][height<=1080]");
-    if merge {
-        format!(
-            "bv*{H264}[height<=1080][filesize_approx<?300M]+ba[acodec^=mp4a]\
-/bv*{H264}[height<=720]+ba[acodec^=mp4a]/{single}"
-        )
+/// The tallest picture asked for by default.
+pub const FULL_HD: u32 = 1080;
+/// The tallest picture asked for with the experimental 2K setting on.
+pub const TWO_K: u32 = 1440;
+
+/// The formats to ask for, best first, no taller than `tallest`. Sites serve
+/// their sharper versions as a picture track and a sound track apart, which
+/// `yt-dlp` joins with `ffmpeg` (`merge`): `tallest` (2K, when asked for)
+/// and then 1080p when the picture is under 300 MB, so the whole stays
+/// within [`MAX_BYTES`], else 720p. Without `ffmpeg`, or when none of those
+/// exists, one file with both tracks (often only 360p on YouTube). YouTube
+/// offers 2K only as VP9 or AV1, which the player cannot decode, so 2K
+/// mostly ends at 1080p.
+fn formats(merge: bool, tallest: u32) -> String {
+    let single = format!("b{H264}[acodec^=mp4a][ext=mp4][height<={tallest}]");
+    if !merge {
+        return single;
+    }
+    let mut alternatives: Vec<String> = [tallest, FULL_HD]
+        .into_iter()
+        .filter(|&height| height <= tallest)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .rev()
+        .map(|height| {
+            format!("bv*{H264}[height<={height}][filesize_approx<?300M]+ba[acodec^=mp4a]")
+        })
+        .collect();
+    alternatives.push(format!("bv*{H264}[height<=720]+ba[acodec^=mp4a]"));
+    alternatives.push(single);
+    alternatives.join("/")
+}
+
+/// The cache file's name, without its extension: 2K copies apart from the
+/// 1080p ones, so turning 2K on fetches a video again.
+fn stem(video: &Video, tallest: u32) -> String {
+    if tallest > FULL_HD {
+        format!("{}-{tallest}p", video.key())
     } else {
-        single
+        video.key()
     }
 }
 
@@ -196,8 +221,8 @@ pub fn cache_dir(cache: &Path) -> PathBuf {
 
 /// The cached file for `video`, if one was fetched before. Finding it marks
 /// it as just used, so the cache lets go of the videos played longest ago.
-pub fn cached(dir: &Path, video: &Video) -> Option<PathBuf> {
-    let path = dir.join(format!("{}.mp4", video.key()));
+pub fn cached(dir: &Path, video: &Video, tallest: u32) -> Option<PathBuf> {
+    let path = dir.join(format!("{}.mp4", stem(video, tallest)));
     if !path.is_file() {
         return None;
     }
@@ -215,6 +240,14 @@ pub enum Failure {
     /// `yt-dlp` ran and failed, ran out of time or room, or made a file the
     /// player cannot decode.
     Failed,
+}
+
+/// How to fetch: through which proxy (empty for none), and how tall a
+/// picture to ask for at most.
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub proxy: String,
+    pub tallest: u32,
 }
 
 /// The running `yt-dlp`, shared between the fetch's thread, which waits for
@@ -235,15 +268,15 @@ pub struct Fetch {
 }
 
 impl Fetch {
-    /// Starts fetching `video` into `dir` with `yt-dlp`, through `proxy`
-    /// when one is set, and wakes the window when it ends. `playing`, the
+    /// Starts fetching `video` into `dir` with `yt-dlp` as `request` says,
+    /// and wakes the window when it ends. `playing`, the
     /// file the viewer has open, is never removed to make room.
     pub fn start(
         video: Video,
         link: String,
         chat: String,
         dir: PathBuf,
-        proxy: String,
+        request: Request,
         playing: Option<PathBuf>,
         waker: Waker,
     ) -> Self {
@@ -260,7 +293,7 @@ impl Fetch {
                     &candidates(),
                     &job,
                     &dir,
-                    &proxy,
+                    &request,
                     playing.as_deref(),
                     &flag,
                     &running,
@@ -372,7 +405,13 @@ fn search_path(program: &Path) -> Option<std::ffi::OsString> {
 }
 
 /// The arguments `yt-dlp` runs with to fetch `url` into `output`.
-pub fn arguments(url: &str, output: &Path, proxy: &str, merge: bool) -> Vec<std::ffi::OsString> {
+pub fn arguments(
+    url: &str,
+    output: &Path,
+    proxy: &str,
+    merge: bool,
+    tallest: u32,
+) -> Vec<std::ffi::OsString> {
     let mut arguments: Vec<std::ffi::OsString> = [
         "--no-playlist",
         "--no-progress",
@@ -385,7 +424,7 @@ pub fn arguments(url: &str, output: &Path, proxy: &str, merge: bool) -> Vec<std:
         "--force-overwrites",
         "--no-continue",
         "--format",
-        &formats(merge),
+        &formats(merge, tallest),
         "--merge-output-format",
         "mp4",
         "--max-filesize",
@@ -432,7 +471,7 @@ fn fetch_with(
     programs: &[PathBuf],
     video: &Video,
     dir: &Path,
-    proxy: &str,
+    request: &Request,
     playing: Option<&Path>,
     cancel: &AtomicBool,
     running: &Running,
@@ -441,7 +480,7 @@ fn fetch_with(
         log::warn!("could not make the web video folder: {error}");
         Failure::Failed
     })?;
-    let key = video.key();
+    let key = stem(video, request.tallest);
     // Each fetch writes under a name of its own, so one stopping never
     // removes another's files, even for the same video.
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -460,8 +499,9 @@ fn fetch_with(
             .args(arguments(
                 &video.url,
                 &partial,
-                proxy,
+                &request.proxy,
                 has_ffmpeg(path.as_deref()),
+                request.tallest,
             ))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -737,6 +777,7 @@ mod tests {
             Path::new("/cache/yt.download.mp4"),
             " socks5://127.0.0.1:1080 ",
             true,
+            FULL_HD,
         );
         let arguments: Vec<_> = arguments
             .iter()
@@ -756,13 +797,13 @@ mod tests {
             .position(|a| a == "--match-filter")
             .unwrap();
         assert_eq!(arguments[filter + 1], "!is_live & !is_upcoming");
-        let without = super::arguments("https://x", Path::new("/o"), "", false);
+        let without = super::arguments("https://x", Path::new("/o"), "", false, FULL_HD);
         assert!(!without.iter().any(|a| a == "--proxy"));
     }
 
     #[test]
     fn up_to_1080p_is_asked_for_and_joined_only_with_ffmpeg() {
-        let merged = formats(true);
+        let merged = formats(true, FULL_HD);
         let alternatives: Vec<&str> = merged.split('/').collect();
         assert_eq!(alternatives.len(), 3);
         assert!(alternatives[0].contains("[height<=1080]") && alternatives[0].contains('+'));
@@ -774,10 +815,28 @@ mod tests {
                 .split('/')
                 .all(|alternative| alternative.contains("avc1"))
         );
-        let single = formats(false);
+        let single = formats(false, FULL_HD);
         assert!(!single.contains('+'), "nothing to join without ffmpeg");
         assert!(single.contains("[height<=1080]"));
         assert_eq!(single, alternatives[2]);
+    }
+
+    #[test]
+    fn two_k_is_tried_first_and_kept_apart_in_the_cache() {
+        let merged = formats(true, TWO_K);
+        let alternatives: Vec<&str> = merged.split('/').collect();
+        assert_eq!(alternatives.len(), 4);
+        assert!(alternatives[0].contains("[height<=1440]") && alternatives[0].contains('+'));
+        assert!(alternatives[1].contains("[height<=1080]") && alternatives[1].contains('+'));
+        assert!(alternatives[2].contains("[height<=720]"));
+        assert!(alternatives[3].contains("[height<=1440]") && !alternatives[3].contains('+'));
+        let video = recognize("https://youtu.be/dQw4w9WgXcQ").unwrap();
+        assert_eq!(stem(&video, FULL_HD), "yt-dQw4w9WgXcQ");
+        assert_eq!(stem(&video, TWO_K), "yt-dQw4w9WgXcQ-1440p");
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("yt-dQw4w9WgXcQ.mp4"), b"video").unwrap();
+        assert!(cached(dir.path(), &video, FULL_HD).is_some());
+        assert_eq!(cached(dir.path(), &video, TWO_K), None, "2K fetches anew");
     }
 
     #[test]
@@ -814,7 +873,10 @@ mod tests {
             programs,
             video,
             dir,
-            "",
+            &Request {
+                proxy: String::new(),
+                tallest: FULL_HD,
+            },
             None,
             &AtomicBool::new(false),
             &Running::default(),
@@ -836,7 +898,7 @@ mod tests {
                 run(&[nowhere, "false".into()], &video, dir.path()),
                 Err(Failure::Failed)
             );
-            assert_eq!(cached(dir.path(), &video), None);
+            assert_eq!(cached(dir.path(), &video, FULL_HD), None);
         }
     }
 
@@ -869,7 +931,7 @@ mod tests {
         let path = run(&[fake], &video, &cache).unwrap();
         assert_eq!(path, cache.join("ig-C1a2B3c4D5e.mp4"));
         assert_eq!(std::fs::read(&path).unwrap(), crate::demo::stock::VIDEO);
-        assert_eq!(cached(&cache, &video), Some(path));
+        assert_eq!(cached(&cache, &video, FULL_HD), Some(path));
         let left = std::fs::read_dir(&cache).unwrap().count();
         assert_eq!(left, 1, "no partial file is left");
     }
@@ -885,7 +947,7 @@ mod tests {
         let cache = dir.path().join("web-video");
         let video = recognize("https://youtu.be/dQw4w9WgXcQ").unwrap();
         assert_eq!(run(&[fake], &video, &cache), Err(Failure::Failed));
-        assert_eq!(cached(&cache, &video), None);
+        assert_eq!(cached(&cache, &video, FULL_HD), None);
         assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
         assert!(!playable(&source));
         std::fs::write(&source, crate::demo::stock::VIDEO).unwrap();
@@ -917,8 +979,13 @@ mod tests {
             running.clone(),
             dir.path().join("web-video"),
         );
-        let thread =
-            std::thread::spawn(move || fetch_with(&[fake], &video, &cache, "", None, &flag, &slot));
+        let thread = std::thread::spawn(move || {
+            let request = Request {
+                proxy: String::new(),
+                tallest: FULL_HD,
+            };
+            fetch_with(&[fake], &video, &cache, &request, None, &flag, &slot)
+        });
         let started = Instant::now();
         while lock(&running).is_none() {
             assert!(started.elapsed() < Duration::from_secs(5), "never started");
@@ -938,10 +1005,10 @@ mod tests {
     fn a_cached_video_is_found_by_its_key() {
         let dir = tempfile::tempdir().unwrap();
         let video = recognize("https://youtu.be/dQw4w9WgXcQ").unwrap();
-        assert_eq!(cached(dir.path(), &video), None);
+        assert_eq!(cached(dir.path(), &video, FULL_HD), None);
         std::fs::write(dir.path().join("yt-dQw4w9WgXcQ.mp4"), b"video").unwrap();
         assert_eq!(
-            cached(dir.path(), &video),
+            cached(dir.path(), &video, FULL_HD),
             Some(dir.path().join("yt-dQw4w9WgXcQ.mp4"))
         );
     }
