@@ -710,9 +710,10 @@ to open it in your browser.
 ### YouTube and Instagram videos
 
 With **Settings > General > Experimental > Play YouTube and Instagram videos
-in Zeus** on, a YouTube video, Short or live link, or an Instagram reel or post
-link, plays in Zeus's media viewer instead of the browser. Ctrl-click
-(Command-click on macOS) still opens the browser.
+in Zeus** on, a YouTube video, Short or past live stream, or an Instagram
+reel, plays in Zeus's media viewer instead of the browser. Ctrl-click
+(Command-click on macOS) still opens the browser, and so do streams still
+live and Instagram photo posts.
 
 Zeus has no browser inside it, so it cannot show the sites' own players.
 Instead it asks [yt-dlp](https://github.com/yt-dlp/yt-dlp), which you install
@@ -722,6 +723,8 @@ proxy set in Settings if there is one. "Loading the video…" shows while it
 downloads, and the viewer opens when it is done. `ffmpeg` lets yt-dlp join the
 picture and the sound when a site serves them apart. Zeus keeps the four most
 recently played videos in its cache, so playing one again is instant.
+Leaving the chat while a video loads stops the download, and a download stops
+at 400 MB or after five minutes.
 
 Only the link you clicked goes to the site it names, as it would in the
 browser. If yt-dlp is not installed, fails, or finds no version Zeus can play,

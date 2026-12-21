@@ -20796,6 +20796,55 @@ mod web_video_tests {
             "the chat's album is not asked for"
         );
     }
+
+    #[test]
+    fn a_fetched_video_the_player_cannot_decode_opens_the_browser() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.open_chat = Some(SAMPLES[0].id.into());
+        app.settings.web_videos_in_app = true;
+        app.video.silence();
+        let dir = crate::web_video::cache_dir(&app.dirs.cache);
+        let path = stock::save(&dir, "yt-dQw4w9WgXcQ.mp4", b"not a video");
+        let mut opened = click(&mut app, &ctx);
+        let started = std::time::Instant::now();
+        while opened.is_empty() && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            opened = click_nothing(&mut app, &ctx);
+        }
+        assert_eq!(opened, [LINK], "the link goes to the browser");
+        assert!(app.image_preview.is_none(), "the viewer closes");
+        assert!(!path.exists(), "the file leaves the cache");
+    }
+
+    /// One frame with nothing clicked.
+    fn click_nothing(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .commands
+            .into_iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]

@@ -17,9 +17,9 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::backend::Waker;
@@ -27,11 +27,15 @@ use crate::backend::Waker;
 /// Formats the player decodes, best first: one file with H.264 and AAC, or
 /// the two tracks merged into one MP4 (which needs `ffmpeg`). Capped at 720p,
 /// the size the viewer shows on most screens, to keep downloads short.
-const FORMAT: &str = "b[vcodec^=avc1][acodec^=mp4a][ext=mp4][height<=720]\
-/bv*[vcodec^=avc1][height<=720]+ba[acodec^=mp4a]\
-/b[vcodec^=avc1][acodec^=mp4a][ext=mp4]";
-/// Largest file `yt-dlp` may fetch.
+/// Only 8-bit H.264 profiles (Baseline 42, Main 4D, Extended 58, High 64):
+/// OpenH264 cannot decode High 10, which yt-dlp also names `avc1`.
+const FORMAT: &str = "b[vcodec~='^avc1\\.(42|4[dD]|58|64)'][acodec^=mp4a][ext=mp4][height<=720]\
+/bv*[vcodec~='^avc1\\.(42|4[dD]|58|64)'][height<=720]+ba[acodec^=mp4a]\
+/b[vcodec~='^avc1\\.(42|4[dD]|58|64)'][acodec^=mp4a][ext=mp4][height<=1080]";
+/// Largest file `yt-dlp` may fetch, per track.
 const MAX_SIZE: &str = "400M";
+/// Most bytes one fetch may write, every track together.
+const MAX_BYTES: u64 = 400 << 20;
 /// How long one fetch may take before it is given up.
 const DEADLINE: Duration = Duration::from_secs(5 * 60);
 /// How many fetched videos the cache keeps.
@@ -90,8 +94,9 @@ pub fn site_name(message: &str) -> Option<&'static str> {
     }
 }
 
-/// Recognises a YouTube video, Short or live link, or an Instagram reel or
-/// post link. Anything else is `None` and opens as any link.
+/// Recognises a YouTube video, Short or live link, or an Instagram reel
+/// link. Anything else, Instagram photo posts included, is `None` and opens
+/// as any link.
 pub fn recognize(link: &str) -> Option<Video> {
     let url = reqwest::Url::parse(link.trim()).ok()?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -99,44 +104,62 @@ pub fn recognize(link: &str) -> Option<Video> {
     }
     let host = url.host_str()?.to_ascii_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host);
-    let mut segments = url.path_segments()?.filter(|segment| !segment.is_empty());
-    match host {
-        "youtu.be" => youtube(segments.next()?),
-        "youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtube-nocookie.com" => {
-            match segments.next()? {
-                "watch" => {
-                    let id = url
-                        .query_pairs()
-                        .find(|(name, _)| name == "v")
-                        .map(|(_, value)| value.into_owned())?;
-                    youtube(&id)
-                }
-                "shorts" | "live" | "embed" | "v" => youtube(segments.next()?),
+    let segments: Vec<&str> = url
+        .path_segments()?
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    match (host, segments.as_slice()) {
+        ("youtu.be", [id]) => youtube(id),
+        ("youtube.com" | "m.youtube.com" | "music.youtube.com" | "youtube-nocookie.com", path) => {
+            match path {
+                ["watch"] => url
+                    .query_pairs()
+                    .filter(|(name, _)| name == "v")
+                    .find_map(|(_, value)| youtube(&value)),
+                ["shorts" | "live" | "embed" | "v", id] => youtube(id),
                 _ => None,
             }
         }
-        "instagram.com" | "m.instagram.com" => {
-            let first = segments.next()?;
-            // A profile's own reel link: instagram.com/<name>/reel/<code>.
-            let (kind, code) = match first {
-                "reel" | "reels" | "p" | "tv" => (first, segments.next()?),
-                _ => (segments.next()?, segments.next()?),
+        ("instagram.com" | "m.instagram.com", path) => {
+            let (kind, code) = match path {
+                [kind @ ("reel" | "reels" | "tv"), code] => (*kind, *code),
+                // A profile's own reel link: instagram.com/<name>/reel/<code>.
+                [name, kind @ ("reel" | "reels" | "tv"), code] if !RESERVED.contains(name) => {
+                    (*kind, *code)
+                }
+                _ => return None,
             };
-            if !matches!(kind, "reel" | "reels" | "p" | "tv") || !id_like(code, 5, 64) {
+            if !id_like(code, 5, 64) {
                 return None;
             }
+            let kind = if kind == "tv" { "tv" } else { "reel" };
             Some(Video {
                 site: Site::Instagram,
                 id: code.to_owned(),
-                url: format!("https://www.instagram.com/reel/{code}/"),
+                url: format!("https://www.instagram.com/{kind}/{code}/"),
             })
         }
         _ => None,
     }
 }
 
+/// Instagram paths that are not a profile's name.
+const RESERVED: &[&str] = &[
+    "about",
+    "accounts",
+    "developer",
+    "direct",
+    "explore",
+    "legal",
+    "p",
+    "reel",
+    "reels",
+    "stories",
+    "tv",
+];
+
 fn youtube(id: &str) -> Option<Video> {
-    (id.len() == 11 && id_like(id, 11, 11)).then(|| Video {
+    id_like(id, 11, 11).then(|| Video {
         site: Site::YouTube,
         id: id.to_owned(),
         url: format!("https://www.youtube.com/watch?v={id}"),
@@ -156,10 +179,17 @@ pub fn cache_dir(cache: &Path) -> PathBuf {
     cache.join("web-video")
 }
 
-/// The cached file for `video`, if one was fetched before.
+/// The cached file for `video`, if one was fetched before. Finding it marks
+/// it as just used, so the cache lets go of the videos played longest ago.
 pub fn cached(dir: &Path, video: &Video) -> Option<PathBuf> {
     let path = dir.join(format!("{}.mp4", video.key()));
-    path.is_file().then_some(path)
+    if !path.is_file() {
+        return None;
+    }
+    if let Ok(file) = std::fs::File::options().write(true).open(&path) {
+        let _ = file.set_modified(std::time::SystemTime::now());
+    }
+    Some(path)
 }
 
 /// Why a video could not be fetched.
@@ -167,9 +197,14 @@ pub fn cached(dir: &Path, video: &Video) -> Option<PathBuf> {
 pub enum Failure {
     /// No `yt-dlp` was found.
     Missing,
-    /// `yt-dlp` ran and failed, ran out of time, or made no playable file.
+    /// `yt-dlp` ran and failed, ran out of time or room, or made a file the
+    /// player cannot decode.
     Failed,
 }
+
+/// The running `yt-dlp`, shared between the fetch's thread, which waits for
+/// it, and [`Fetch`], which stops it when let go of.
+type Running = Arc<Mutex<Option<Child>>>;
 
 /// One fetch running on its own thread.
 pub struct Fetch {
@@ -177,42 +212,60 @@ pub struct Fetch {
     /// The link as clicked, which opens in the browser if the video cannot
     /// play here.
     pub link: String,
-    /// The chat whose link it was: the video opens only while it is open.
+    /// The chat whose link it was: leaving it stops the fetch.
     pub chat: String,
     cancel: Arc<AtomicBool>,
+    child: Running,
     done: Receiver<Result<PathBuf, Failure>>,
 }
 
 impl Fetch {
     /// Starts fetching `video` into `dir` with `yt-dlp`, through `proxy`
-    /// when one is set, and wakes the window when it ends.
+    /// when one is set, and wakes the window when it ends. `playing`, the
+    /// file the viewer has open, is never removed to make room.
     pub fn start(
         video: Video,
         link: String,
         chat: String,
         dir: PathBuf,
         proxy: String,
+        playing: Option<PathBuf>,
         waker: Waker,
     ) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
+        let child: Running = Arc::default();
         let (sender, done) = channel();
         let flag = cancel.clone();
+        let running = child.clone();
         let job = video.clone();
-        std::thread::Builder::new()
+        let spawned = std::thread::Builder::new()
             .name("web-video".into())
             .spawn(move || {
-                let result = fetch(&job, &dir, &proxy, &flag);
+                let result = fetch_with(
+                    &candidates(),
+                    &job,
+                    &dir,
+                    &proxy,
+                    playing.as_deref(),
+                    &flag,
+                    &running,
+                );
                 if !flag.load(Ordering::Relaxed) {
                     let _ = sender.send(result);
                     waker.wake();
                 }
-            })
-            .expect("the web video thread starts");
+            });
+        // With no thread the sender is gone, which `poll` reports as a
+        // failure, so the link opens in the browser.
+        if let Err(error) = spawned {
+            log::warn!("could not start the web video thread: {error}");
+        }
         Self {
             video,
             link,
             chat,
             cancel,
+            child,
             done,
         }
     }
@@ -228,26 +281,79 @@ impl Fetch {
 }
 
 impl Drop for Fetch {
-    /// A fetch let go of stops `yt-dlp` and leaves no partial file.
+    /// A fetch let go of, by a new link, by leaving its chat or by closing
+    /// Zeus, stops `yt-dlp` and whatever it started at once; its thread then
+    /// removes the partial files.
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        if let Some(mut child) = lock(&self.child).take() {
+            stop(&mut child);
+        }
     }
+}
+
+fn lock(running: &Running) -> std::sync::MutexGuard<'_, Option<Child>> {
+    running
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Stops `yt-dlp` and, where the system allows, the `ffmpeg` it started to
+/// join the tracks: on Linux and macOS they share a process group of their
+/// own. Windows stops `yt-dlp` alone.
+fn stop(child: &mut Child) {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Ok(group) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: `kill` takes no pointers; a negative id names the group
+        // `yt-dlp` leads, made for it in `fetch_with`.
+        unsafe {
+            libc::kill(-group, libc::SIGKILL);
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// Places `yt-dlp` may be when it is not on the `PATH` a desktop app gets,
 /// which on macOS leaves out Homebrew's folders.
 fn candidates() -> Vec<PathBuf> {
     let mut list = vec![PathBuf::from("yt-dlp")];
+    for folder in extra_folders() {
+        list.push(folder.join("yt-dlp"));
+    }
+    list
+}
+
+/// Folders a desktop app's `PATH` may leave out, where `yt-dlp` and the
+/// `ffmpeg` it merges with are often installed.
+fn extra_folders() -> Vec<PathBuf> {
+    let mut folders = Vec::new();
     if cfg!(target_os = "macos") {
-        list.push("/opt/homebrew/bin/yt-dlp".into());
-        list.push("/usr/local/bin/yt-dlp".into());
+        folders.push("/opt/homebrew/bin".into());
+        folders.push("/usr/local/bin".into());
     }
     if cfg!(unix)
         && let Some(home) = std::env::var_os("HOME")
     {
-        list.push(Path::new(&home).join(".local/bin/yt-dlp"));
+        folders.push(Path::new(&home).join(".local/bin"));
     }
-    list
+    folders
+}
+
+/// The `PATH` `yt-dlp` runs with: the folder it was found in and the usual
+/// install folders first, so it finds `ffmpeg` beside it.
+fn search_path(program: &Path) -> Option<std::ffi::OsString> {
+    let mut folders: Vec<PathBuf> = program
+        .parent()
+        .filter(|folder| !folder.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(extra_folders())
+        .collect();
+    if let Some(path) = std::env::var_os("PATH") {
+        folders.extend(std::env::split_paths(&path));
+    }
+    std::env::join_paths(folders).ok()
 }
 
 /// The arguments `yt-dlp` runs with to fetch `url` into `output`.
@@ -258,6 +364,11 @@ pub fn arguments(url: &str, output: &Path, proxy: &str) -> Vec<std::ffi::OsStrin
         "--quiet",
         "--no-warnings",
         "--no-mtime",
+        // A stream still live would record until the size or time ran out.
+        "--match-filter",
+        "!is_live & !is_upcoming",
+        "--force-overwrites",
+        "--no-continue",
         "--format",
         FORMAT,
         "--merge-output-format",
@@ -280,26 +391,32 @@ pub fn arguments(url: &str, output: &Path, proxy: &str) -> Vec<std::ffi::OsStrin
     arguments
 }
 
-fn fetch(video: &Video, dir: &Path, proxy: &str, cancel: &AtomicBool) -> Result<PathBuf, Failure> {
-    fetch_with(&candidates(), video, dir, proxy, cancel)
-}
-
 /// Fetches with the first of `programs` that starts.
 fn fetch_with(
     programs: &[PathBuf],
     video: &Video,
     dir: &Path,
     proxy: &str,
+    playing: Option<&Path>,
     cancel: &AtomicBool,
+    running: &Running,
 ) -> Result<PathBuf, Failure> {
     std::fs::create_dir_all(dir).map_err(|error| {
         log::warn!("could not make the web video folder: {error}");
         Failure::Failed
     })?;
     let key = video.key();
-    let partial = dir.join(format!("{key}.download.mp4"));
+    // Each fetch writes under a name of its own, so one stopping never
+    // removes another's files, even for the same video.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let prefix = format!(
+        "{key}.download-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let partial = dir.join(format!("{prefix}.mp4"));
     let finished = dir.join(format!("{key}.mp4"));
-    let mut child = None;
+    let mut started = false;
     for program in programs {
         let mut command = Command::new(program);
         command
@@ -307,6 +424,15 @@ fn fetch_with(
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        if let Some(path) = search_path(program) {
+            command.env("PATH", path);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            // A group of its own, so stopping it stops `ffmpeg` too.
+            command.process_group(0);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -314,9 +440,14 @@ fn fetch_with(
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
+        let mut slot = lock(running);
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Failure::Failed);
+        }
         match command.spawn() {
             Ok(spawned) => {
-                child = Some(spawned);
+                *slot = Some(spawned);
+                started = true;
                 break;
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {}
@@ -326,12 +457,14 @@ fn fetch_with(
             }
         }
     }
-    let child = child.ok_or(Failure::Missing)?;
-    let outcome = wait(child, cancel);
+    if !started {
+        return Err(Failure::Missing);
+    }
+    let outcome = wait(dir, &prefix, cancel, running);
     let result = match outcome {
         // The address and yt-dlp's words may name the video, so neither is
         // logged.
-        Some(true) if partial.is_file() => std::fs::rename(&partial, &finished)
+        Some(true) if playable(&partial) => std::fs::rename(&partial, &finished)
             .map(|()| finished)
             .map_err(|error| {
                 log::warn!("could not keep a fetched web video: {error}");
@@ -343,51 +476,107 @@ fn fetch_with(
         }
         None => Err(Failure::Failed),
     };
-    clean_partials(dir, &key);
-    trim(dir, KEEP);
+    clean_partials(dir, &prefix);
+    trim(dir, KEEP, playing);
     result
 }
 
 /// Waits for `yt-dlp` and says whether it succeeded, or `None` when it was
-/// cancelled or ran out of time and was stopped.
-fn wait(mut child: Child, cancel: &AtomicBool) -> Option<bool> {
+/// cancelled, ran out of time, or wrote more than [`MAX_BYTES`] (yt-dlp's own
+/// limit counts each track apart and cannot see a stream of unknown size).
+fn wait(dir: &Path, prefix: &str, cancel: &AtomicBool, running: &Running) -> Option<bool> {
     let deadline = Instant::now() + DEADLINE;
+    let mut polls = 0u32;
     loop {
+        let mut slot = lock(running);
+        // Taken by `Fetch::drop`, which stopped it.
+        let child = slot.as_mut()?;
+        let over = {
+            polls += 1;
+            polls.is_multiple_of(10) && written(dir, prefix) > MAX_BYTES
+        };
         match child.try_wait() {
-            Ok(Some(status)) => return Some(status.success()),
-            Ok(None) if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline => {
-                if !cancel.load(Ordering::Relaxed) {
+            Ok(Some(status)) => {
+                slot.take();
+                return Some(status.success());
+            }
+            Ok(None) if cancel.load(Ordering::Relaxed) || over || Instant::now() >= deadline => {
+                if over {
+                    log::warn!("a web video grew past its limit");
+                } else if !cancel.load(Ordering::Relaxed) {
                     log::warn!("yt-dlp ran out of time");
                 }
-                let _ = child.kill();
-                let _ = child.wait();
+                if let Some(mut child) = slot.take() {
+                    stop(&mut child);
+                }
                 return None;
             }
-            Ok(None) => std::thread::sleep(POLL),
+            Ok(None) => {}
             Err(error) => {
                 log::warn!("could not wait for yt-dlp: {error}");
+                if let Some(mut child) = slot.take() {
+                    stop(&mut child);
+                }
                 return None;
             }
         }
+        drop(slot);
+        std::thread::sleep(POLL);
     }
 }
 
-/// Removes what a stopped or failed fetch of `key` left behind: the partial
-/// file and the separate tracks `yt-dlp` merges.
-fn clean_partials(dir: &Path, key: &str) {
-    let prefix = format!("{key}.download");
+/// Bytes the fetch named `prefix` has written so far, every track together.
+fn written(dir: &Path, prefix: &str) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with(prefix))
+        .filter_map(|entry| entry.metadata().ok())
+        .map(|metadata| metadata.len())
+        .sum()
+}
+
+/// Whether the player can decode `path`: an MP4 whose picture is H.264 in
+/// an 8-bit profile (Baseline, Main, Extended or High). yt-dlp may name a
+/// format `avc1` that is High 10, or hand over a file that is no MP4.
+pub fn playable(path: &Path) -> bool {
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let Ok(size) = file.metadata().map(|metadata| metadata.len()) else {
+        return false;
+    };
+    if size == 0 {
+        return false;
+    }
+    let Ok(mp4) = crate::mp4_guard::read_header(std::io::BufReader::new(file), size) else {
+        return false;
+    };
+    mp4.tracks()
+        .values()
+        .find(|track| track.track_type().ok() == Some(mp4::TrackType::Video))
+        .and_then(|track| track.trak.mdia.minf.stbl.stsd.avc1.as_ref())
+        .is_some_and(|avc1| matches!(avc1.avcc.avc_profile_indication, 66 | 77 | 88 | 100))
+}
+
+/// Removes what one fetch left behind: its partial file and the separate
+/// tracks `yt-dlp` merges.
+fn clean_partials(dir: &Path, prefix: &str) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+        if entry.file_name().to_string_lossy().starts_with(prefix) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
 }
 
-/// Keeps the `keep` most recently fetched videos in `dir` and removes the rest.
-pub fn trim(dir: &Path, keep: usize) {
+/// Keeps the `keep` most recently used videos in `dir` and removes the rest,
+/// never `playing`, the one the viewer has open.
+pub fn trim(dir: &Path, keep: usize, playing: Option<&Path>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -405,7 +594,9 @@ pub fn trim(dir: &Path, keep: usize) {
         .collect();
     videos.sort_by_key(|video| std::cmp::Reverse(video.0));
     for (_, path) in videos.into_iter().skip(keep) {
-        let _ = std::fs::remove_file(path);
+        if Some(path.as_path()) != playing {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -423,6 +614,7 @@ mod tests {
         for link in [
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             "https://youtube.com/watch?feature=share&v=dQw4w9WgXcQ&list=PL123",
+            "https://youtube.com/watch?v=bad&v=dQw4w9WgXcQ",
             "http://m.youtube.com/watch?v=dQw4w9WgXcQ",
             "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
             "https://youtu.be/dQw4w9WgXcQ?si=tracking",
@@ -449,7 +641,6 @@ mod tests {
         for link in [
             "https://www.instagram.com/reel/C1a2B3c4D5e/",
             "https://instagram.com/reels/C1a2B3c4D5e?igsh=abc",
-            "https://www.instagram.com/p/C1a2B3c4D5e/",
             "https://www.instagram.com/someone/reel/C1a2B3c4D5e/",
         ] {
             assert_eq!(
@@ -459,10 +650,16 @@ mod tests {
             );
         }
         assert_eq!(
-            recognize("https://instagram.com/p/C1a2B3c4D5e")
+            recognize("https://instagram.com/reels/C1a2B3c4D5e")
                 .unwrap()
                 .url,
             "https://www.instagram.com/reel/C1a2B3c4D5e/"
+        );
+        assert_eq!(
+            recognize("https://instagram.com/tv/C1a2B3c4D5e")
+                .unwrap()
+                .url,
+            "https://www.instagram.com/tv/C1a2B3c4D5e/"
         );
     }
 
@@ -477,6 +674,11 @@ mod tests {
             "https://youtu.be/",
             "https://www.instagram.com/someone/",
             "https://www.instagram.com/stories/someone/123/",
+            // A photo post fails in yt-dlp, so it is left to the browser.
+            "https://www.instagram.com/p/C1a2B3c4D5e/",
+            "https://www.instagram.com/accounts/reel/login123/",
+            "https://youtu.be/dQw4w9WgXcQ/extra",
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ/extra",
             "https://example.com/watch?v=dQw4w9WgXcQ",
             "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
             "ftp://youtube.com/watch?v=dQw4w9WgXcQ",
@@ -506,6 +708,11 @@ mod tests {
         let proxy = arguments.iter().position(|a| a == "--proxy").unwrap();
         assert_eq!(arguments[proxy + 1], "socks5://127.0.0.1:1080");
         assert!(arguments.iter().any(|a| a == "--no-playlist"));
+        let filter = arguments
+            .iter()
+            .position(|a| a == "--match-filter")
+            .unwrap();
+        assert_eq!(arguments[filter + 1], "!is_live & !is_upcoming");
         let without = super::arguments("https://x", Path::new("/o"), "");
         assert!(!without.iter().any(|a| a == "--proxy"));
     }
@@ -522,62 +729,146 @@ mod tests {
                 .unwrap();
         }
         std::fs::write(dir.path().join("yt-9.download.mp4"), b"part").unwrap();
-        trim(dir.path(), 2);
+        let playing = dir.path().join("yt-0.mp4");
+        trim(dir.path(), 2, Some(&playing));
         let mut left: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         left.sort();
-        assert_eq!(left, ["yt-4.mp4", "yt-5.mp4", "yt-9.download.mp4"]);
+        assert_eq!(
+            left,
+            ["yt-0.mp4", "yt-4.mp4", "yt-5.mp4", "yt-9.download.mp4"],
+            "the newest two and the one playing stay"
+        );
         clean_partials(dir.path(), "yt-9");
         assert!(!dir.path().join("yt-9.download.mp4").exists());
+    }
+
+    /// Runs `fetch_with` as a fetch nobody stops.
+    fn run(programs: &[PathBuf], video: &Video, dir: &Path) -> Result<PathBuf, Failure> {
+        fetch_with(
+            programs,
+            video,
+            dir,
+            "",
+            None,
+            &AtomicBool::new(false),
+            &Running::default(),
+        )
     }
 
     #[test]
     fn no_yt_dlp_is_missing_and_a_failed_one_leaves_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let video = recognize("https://youtu.be/dQw4w9WgXcQ").unwrap();
-        let cancel = AtomicBool::new(false);
         let nowhere = dir.path().join("no-such-yt-dlp");
         assert_eq!(
-            fetch_with(
-                std::slice::from_ref(&nowhere),
-                &video,
-                dir.path(),
-                "",
-                &cancel
-            ),
+            run(std::slice::from_ref(&nowhere), &video, dir.path()),
             Err(Failure::Missing)
         );
         if cfg!(unix) {
             // `false` exits with a failure whatever it is given.
             assert_eq!(
-                fetch_with(&[nowhere, "false".into()], &video, dir.path(), "", &cancel),
+                run(&[nowhere, "false".into()], &video, dir.path()),
                 Err(Failure::Failed)
             );
             assert_eq!(cached(dir.path(), &video), None);
         }
     }
 
+    /// A stand-in `yt-dlp` that copies `source` to the file it is asked for.
     #[cfg(unix)]
-    #[test]
-    fn a_finished_fetch_is_kept_under_the_videos_key() {
+    fn fake_yt_dlp(dir: &Path, source: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let fake = dir.path().join("fake-yt-dlp");
+        let fake = dir.join("fake-yt-dlp");
         std::fs::write(
             &fake,
-            "#!/bin/sh\nwhile [ \"$1\" != --output ]; do shift; done\nprintf video > \"$2\"\n",
+            format!(
+                "#!/bin/sh\nwhile [ \"$1\" != --output ]; do shift; done\ncp '{}' \"$2\"\n",
+                source.display()
+            ),
         )
         .unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fake
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_finished_fetch_is_kept_under_the_videos_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mp4");
+        std::fs::write(&source, crate::demo::stock::VIDEO).unwrap();
+        let fake = fake_yt_dlp(dir.path(), &source);
         let cache = dir.path().join("web-video");
         let video = recognize("https://www.instagram.com/reel/C1a2B3c4D5e/").unwrap();
-        let path = fetch_with(&[fake], &video, &cache, "", &AtomicBool::new(false)).unwrap();
+        let path = run(&[fake], &video, &cache).unwrap();
         assert_eq!(path, cache.join("ig-C1a2B3c4D5e.mp4"));
-        assert_eq!(std::fs::read(&path).unwrap(), b"video");
+        assert_eq!(std::fs::read(&path).unwrap(), crate::demo::stock::VIDEO);
         assert_eq!(cached(&cache, &video), Some(path));
-        assert!(!cache.join("ig-C1a2B3c4D5e.download.mp4").exists());
+        let left = std::fs::read_dir(&cache).unwrap().count();
+        assert_eq!(left, 1, "no partial file is left");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_the_player_cannot_decode_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.mp4");
+        // Not an MP4 at all, as a site's error page would be.
+        std::fs::write(&source, b"<html>sign in</html>").unwrap();
+        let fake = fake_yt_dlp(dir.path(), &source);
+        let cache = dir.path().join("web-video");
+        let video = recognize("https://youtu.be/dQw4w9WgXcQ").unwrap();
+        assert_eq!(run(&[fake], &video, &cache), Err(Failure::Failed));
+        assert_eq!(cached(&cache, &video), None);
+        assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 0);
+        assert!(!playable(&source));
+        std::fs::write(&source, crate::demo::stock::VIDEO).unwrap();
+        assert!(playable(&source));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn letting_go_of_a_fetch_stops_yt_dlp_and_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("still-running");
+        // Starts a child of its own, as yt-dlp starts ffmpeg, and both wait.
+        let fake = dir.path().join("slow-yt-dlp");
+        std::fs::write(
+            &fake,
+            format!(
+                "#!/bin/sh\n(sleep 2; touch '{}') &\nsleep 30\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let video = recognize("https://youtu.be/dQw4w9WgXcQ").unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let running = Running::default();
+        let (flag, slot, cache) = (
+            cancel.clone(),
+            running.clone(),
+            dir.path().join("web-video"),
+        );
+        let thread =
+            std::thread::spawn(move || fetch_with(&[fake], &video, &cache, "", None, &flag, &slot));
+        let started = Instant::now();
+        while lock(&running).is_none() {
+            assert!(started.elapsed() < Duration::from_secs(5), "never started");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // What `Fetch::drop` does.
+        cancel.store(true, Ordering::Relaxed);
+        if let Some(mut child) = lock(&running).take() {
+            stop(&mut child);
+        }
+        assert_eq!(thread.join().unwrap(), Err(Failure::Failed));
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(!marker.exists(), "the grandchild was stopped too");
     }
 
     #[test]

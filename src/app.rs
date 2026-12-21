@@ -857,6 +857,9 @@ pub struct App {
     video_wanted: Option<(ChatId, String)>,
     /// A YouTube or Instagram video being fetched to play in the viewer.
     web_video: Option<crate::web_video::Fetch>,
+    /// The fetched web video last opened in the viewer and the link it came
+    /// from, which opens in the browser if the player cannot decode it.
+    web_video_shown: Option<(PathBuf, String)>,
     /// Chat whose voice messages carry on into the next unheard one when a
     /// clip ends. Leaving the chat, or playing a video, ends the run.
     voice_chat: Option<ChatId>,
@@ -1877,6 +1880,7 @@ impl App {
             video_chat: None,
             video_wanted: None,
             web_video: None,
+            web_video_shown: None,
             voice_chat: None,
             voice_clip_chat: None,
             voice_wanted: None,
@@ -12307,6 +12311,18 @@ impl App {
         // otherwise. Only a clip on the viewer plays while it is open.
         self.video.set_expanded(self.image_preview.is_some());
         if let Some(crate::video::Notice::Unsupported(path)) = self.video.poll(ctx) {
+            // A web video the player cannot decode goes to the browser, not
+            // to another app, and leaves the cache so a click fetches it anew.
+            if let Some((_, link)) = self.web_video_shown.take_if(|(shown, _)| *shown == path) {
+                let _ = std::fs::remove_file(&path);
+                self.toast(crate::i18n::gettext(
+                    self.locale,
+                    "This video can't play in Zeus. Opening it in your browser.",
+                ));
+                self.actions.push(Action::CloseImagePreview);
+                self.actions.push(Action::OpenUrl(link));
+                return;
+            }
             self.toast(crate::i18n::gettext(
                 self.locale,
                 "This video opens in your system player",
@@ -12326,7 +12342,7 @@ impl App {
         let dir = crate::web_video::cache_dir(&self.dirs.cache);
         if let Some(path) = crate::web_video::cached(&dir, &video) {
             self.web_video = None;
-            self.expand_video(video.message(), path, ctx);
+            self.show_web_video(video.message(), path, url, ctx);
             return;
         }
         if self
@@ -12337,6 +12353,13 @@ impl App {
             return;
         }
         self.toast(crate::i18n::gettext(self.locale, "Loading the video…"));
+        // The video on the viewer stays in the cache while it plays.
+        let playing = self
+            .video
+            .message()
+            .filter(|message| crate::web_video::is_web_video(message))
+            .and(self.video.path())
+            .map(std::path::Path::to_path_buf);
         // A new link replaces one still loading, which stops.
         self.web_video = Some(crate::web_video::Fetch::start(
             video,
@@ -12344,13 +12367,36 @@ impl App {
             chat,
             dir,
             self.settings.proxy_url(),
+            playing,
             self.waker.clone(),
         ));
+    }
+
+    /// Plays a fetched web video in the viewer, remembering its link.
+    fn show_web_video(
+        &mut self,
+        message: String,
+        path: PathBuf,
+        link: String,
+        ctx: &egui::Context,
+    ) {
+        self.web_video_shown = Some((path.clone(), link));
+        self.expand_video(message, path, ctx);
     }
 
     /// Opens a fetched YouTube or Instagram video in the viewer while its
     /// chat is still open, or its link in the browser when it cannot play.
     fn tick_web_video(&mut self, ctx: &egui::Context) {
+        // Leaving the chat stops its fetch: a link opening in the browser
+        // minutes later, from a chat already left, would surprise.
+        if self
+            .web_video
+            .as_ref()
+            .is_some_and(|fetch| self.open_chat.as_deref() != Some(fetch.chat.as_str()))
+        {
+            self.web_video = None;
+            return;
+        }
         let Some(result) = self.web_video.as_ref().and_then(|fetch| fetch.poll()) else {
             return;
         };
@@ -12358,11 +12404,10 @@ impl App {
             return;
         };
         match result {
-            Ok(path) if self.open_chat.as_deref() == Some(fetch.chat.as_str()) => {
-                self.expand_video(fetch.video.message(), path, ctx);
+            Ok(path) => {
+                let link = fetch.link.clone();
+                self.show_web_video(fetch.video.message(), path, link, ctx);
             }
-            // Kept for the next click, which plays it at once.
-            Ok(_) => {}
             Err(failure) => {
                 let message = match failure {
                     crate::web_video::Failure::Missing => {
