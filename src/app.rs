@@ -994,6 +994,8 @@ pub struct App {
     /// The new-contact dialog's "Save to phone" box.
     pub new_contact_to_phone: bool,
     pub sidebar_visible: bool,
+    /// The snow of the open chat while the festive look is on.
+    pub(crate) snow: Option<Box<crate::ui::snow::Snow>>,
     /// Demo/test: keep this starred row's context menu open.
     #[cfg(any(test, feature = "demo"))]
     pub open_list_menu: Option<(ChatId, String)>,
@@ -1932,6 +1934,7 @@ impl App {
             group_description_edit: None,
             new_contact_to_phone: true,
             sidebar_visible: true,
+            snow: None,
             #[cfg(any(test, feature = "demo"))]
             open_list_menu: None,
             label_name: String::new(),
@@ -2422,6 +2425,12 @@ impl App {
         }
     }
 
+    /// The part of the festive season on show: `None` out of season or with
+    /// the look off in Settings.
+    pub fn festive(&self) -> Option<crate::festive::Season> {
+        crate::festive::season().filter(|_| self.settings.festive)
+    }
+
     /// What the conversation shows behind its bubbles, for the chat and the
     /// wallpaper preview alike.
     pub fn wallpaper(&self) -> crate::wallpaper::Look {
@@ -2434,7 +2443,13 @@ impl App {
             // Messages draws its conversations on a plain background.
             doodles: self.settings.show_wallpaper
                 && self.palette.look != crate::theme::BubbleStyle::Messages,
-            style: self.settings.doodle_style,
+            // Doodles someone picked stay theirs.
+            style: match self.settings.doodle_style {
+                crate::settings::DoodleStyle::Classic if self.festive().is_some() => {
+                    crate::settings::DoodleStyle::Festive
+                }
+                style => style,
+            },
             intensity: self.settings.doodle_intensity,
             density: self.settings.doodle_density,
             accent: crate::wallpaper::doodle_accent(

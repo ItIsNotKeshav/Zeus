@@ -603,6 +603,30 @@ msgstr "取消发送"
 msgid "{current} of {count}"
 msgstr "第 {current} 个，共 {count} 个"
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Christmas and New Year"
+msgstr "圣诞与新年"
+
+#: src/ui/settings.rs
+msgid "Snow"
+msgstr "雪"
+
+#: src/ui/settings.rs
+msgid "Snowman"
+msgstr "雪人"
+
+#: src/ui/settings.rs
+msgid "Festive"
+msgstr "节日"
+
+#: src/ui/settings/festive.rs
+msgid "Snow settles on the message field. Drag it to roll a snowball, and stack three for a snowman."
+msgstr "雪会落在消息输入框上。拖动积雪可滚出雪球，叠起三个就是雪人。"
+
+#: src/ui/snow.rs
+msgid "Happy New Year!"
+msgstr "新年快乐！"
+
 #: src/ui/settings/appearance.rs
 msgid "iMessage style"
 msgstr "iMessage 样式"

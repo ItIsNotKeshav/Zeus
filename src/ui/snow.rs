@@ -1,0 +1,725 @@
+//! The Christmas and New Year look in the open chat (`crate::festive`): snow
+//! that falls behind the bubbles and settles on the composer, where it rolls
+//! into snowballs and three of them make a snowman, and the new year's
+//! fireworks.
+//!
+//! egui lays the whole window out again for every frame, so what costs here
+//! is the frames asked for, not the snow. Hence:
+//!
+//! - Falling snow asks for a [`LOOP_FRAME`](crate::motion::LOOP_FRAME) like
+//!   the typing dots, and only what is thrown or held for every frame.
+//! - [`REST`] seconds after the last input no more flakes come in, and once
+//!   those in the air are down nothing is asked for: an idle window is as
+//!   idle as without snow. The next input brings the snow back.
+//! - A window in the background asks for nothing, and with motion reduced
+//!   the snow only lies there.
+//! - The flakes are one mesh over one small texture, and all of it goes when
+//!   the look does.
+
+mod scene;
+
+use egui::{Color32, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
+
+use crate::app::App;
+use crate::festive::Season;
+use crate::theme;
+use scene::{Bit, Body, COLUMN, Kind, Place, Scene};
+
+/// How long after the last input snow keeps falling, in seconds.
+const REST: f64 = 20.0;
+
+/// The snow of the open chat, kept while the look is on.
+pub struct Snow {
+    scene: Scene,
+    /// When it last moved on, and when the window last had input.
+    stepped: Option<f64>,
+    stirred: f64,
+    /// The new year has been greeted in this run.
+    greeted: bool,
+}
+
+impl Default for Snow {
+    fn default() -> Self {
+        Self {
+            scene: Scene::new(),
+            stepped: None,
+            stirred: 0.0,
+            greeted: false,
+        }
+    }
+}
+
+/// The frames a scene asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Pace {
+    /// Nothing moves.
+    Still,
+    /// Snow falls: the slow frames of looping decoration.
+    Loop,
+    /// Something is held, thrown or bursting.
+    Every,
+}
+
+impl Pace {
+    fn of(scene: &Scene, falling: bool) -> Self {
+        if scene.lively() {
+            Self::Every
+        } else if falling || scene.moving() {
+            Self::Loop
+        } else {
+            Self::Still
+        }
+    }
+}
+
+/// The snow's own colours: white on a dark chat, and on a light one a cool
+/// grey that still reads as snow.
+#[derive(Clone, Copy)]
+struct Tints {
+    flake: Color32,
+    top: Color32,
+    foot: Color32,
+    rim: Color32,
+}
+
+impl Tints {
+    fn new(dark: bool) -> Self {
+        if dark {
+            Self {
+                flake: Color32::from_white_alpha(205),
+                top: Color32::from_rgb(0xf6, 0xfa, 0xff),
+                foot: Color32::from_rgb(0xc4, 0xd3, 0xe8),
+                rim: Color32::from_rgba_unmultiplied(0xc4, 0xd3, 0xe8, 90),
+            }
+        } else {
+            Self {
+                flake: Color32::from_rgba_unmultiplied(0x86, 0xa3, 0xc6, 190),
+                top: Color32::WHITE,
+                foot: Color32::from_rgb(0xbd, 0xd2, 0xea),
+                rim: Color32::from_rgba_unmultiplied(0x7a, 0x99, 0xc0, 215),
+            }
+        }
+    }
+}
+
+/// The fireworks' colours; the last is the glitter among the others.
+const HUES: [Color32; 6] = [
+    Color32::from_rgb(0xff, 0x5d, 0x5d),
+    Color32::from_rgb(0xff, 0xc2, 0x3d),
+    Color32::from_rgb(0x4c, 0xd9, 0x8a),
+    Color32::from_rgb(0x4d, 0xa8, 0xff),
+    Color32::from_rgb(0xd0, 0x7b, 0xff),
+    Color32::from_rgb(0xff, 0xf4, 0xd6),
+];
+
+/// The falling snow, drawn over the wallpaper and beneath the messages, and
+/// the scene's step for this frame.
+pub(super) fn fall(app: &mut App, ui: &egui::Ui) {
+    let on = app.festive().is_some();
+    let ctx = ui.ctx().clone();
+    let shown = theme::animate(&ctx, shown_id(), on, theme::MOTION_SCREEN);
+    if !on && shown <= 0.0 {
+        if app.snow.take().is_some() {
+            ctx.data_mut(|data| data.remove::<egui::TextureHandle>(texture_id()));
+        }
+        return;
+    }
+    let snow = app.snow.get_or_insert_default();
+    let area = ui.max_rect();
+    let (now, stirred) = ctx.input(|input| (input.time, !input.events.is_empty()));
+    if stirred || snow.stepped.is_none() {
+        snow.stirred = now;
+    }
+    let passed = (now - snow.stepped.unwrap_or(now)).max(0.0) as f32;
+    snow.stepped = Some(now);
+    let calm = crate::motion::reduced(&ctx);
+    let awake = now - snow.stirred < REST;
+    if calm {
+        snow.scene.flakes.clear();
+        snow.scene.regrow(passed);
+    }
+    snow.scene.step(passed, on && awake && !calm);
+    greet(app, &ctx);
+    let Some(snow) = &app.snow else {
+        return;
+    };
+    match Pace::of(&snow.scene, on && awake && !calm) {
+        Pace::Every => crate::motion::request_frame(&ctx),
+        Pace::Loop => crate::motion::request_loop_frame(&ctx),
+        Pace::Still => {}
+    }
+    if snow.scene.flakes.is_empty() {
+        return;
+    }
+    let tint = Tints::new(app.palette.dark).flake.gamma_multiply(shown);
+    let mut mesh = Mesh::with_texture(texture(&ctx));
+    for flake in &snow.scene.flakes {
+        let at = area.min + vec2(flake.x, flake.y);
+        let (cell, size) = if flake.star {
+            (Cell::Star, flake.size * 2.0)
+        } else {
+            (Cell::Dot, flake.size * 1.3)
+        };
+        quad(&mut mesh, cell, at, size, tint);
+    }
+    ui.painter().add(Shape::mesh(mesh));
+}
+
+/// Sends the fireworks up as the year turns, with a word, once.
+fn greet(app: &mut App, ctx: &egui::Context) {
+    if app.festive() != Some(Season::NewYear) {
+        return;
+    }
+    if let Some(left) = crate::festive::until_new_year() {
+        // One frame at midnight, however still the window is.
+        ctx.request_repaint_after(left + std::time::Duration::from_secs(1));
+    }
+    let Some(snow) = &mut app.snow else {
+        return;
+    };
+    if snow.greeted || !crate::festive::year_just_began() || crate::motion::window_resting(ctx) {
+        return;
+    }
+    snow.greeted = true;
+    if !crate::motion::reduced(ctx) {
+        snow.scene.fireworks(12, 7.0);
+    }
+    app.toast(crate::i18n::gettext(app.locale, "Happy New Year!").into_owned());
+}
+
+/// What lies on the composer, drawn over it, with the pointer's hold on it.
+/// `area` is the chat's, `composing` whether the field is on screen: a
+/// selection's bar or a read-only note has no snow on it.
+pub(super) fn settle(app: &mut App, ui: &mut egui::Ui, chat: &str, area: Rect, composing: bool) {
+    let ctx = ui.ctx().clone();
+    let shown = theme::animate(
+        &ctx,
+        shown_id().with("composer"),
+        composing && app.festive().is_some(),
+        theme::MOTION_PANEL,
+    );
+    let field = ctx.data(|data| {
+        data.get_temp::<Rect>(super::conversation::composer_pill_id())
+            .zip(data.get_temp::<Rect>(super::composer_rect_id()))
+    });
+    let (Some(snow), Some((pill, panel))) = (&mut app.snow, field) else {
+        return;
+    };
+    // On whatever stands highest: the field, a strip opening over it, or a
+    // list of suggestions, which has no spring of its own to follow.
+    let strips = pill.top() - super::conversation::strip_room(&ctx, chat);
+    let other = (strips - panel.top() - f32::from(super::conversation::COMPOSER_MARGIN)).max(0.0);
+    let other = theme::animate_value(&ctx, shown_id().with("lift"), other, theme::MOTION_QUICK);
+    let top = strips - other;
+    snow.scene.settle_on(Place {
+        width: area.width(),
+        height: area.height(),
+        left: pill.left() - area.left(),
+        top: top - area.top(),
+        field: pill.width(),
+        radius: f32::from(super::conversation::COMPOSER_RADIUS).min(pill.height() / 2.0),
+    });
+    if shown <= 0.0 {
+        return;
+    }
+    let origin = pos2(pill.left(), top);
+    if composing {
+        handle(app, ui, origin, pill.width());
+    }
+    let Some(snow) = &app.snow else {
+        return;
+    };
+    let tints = Tints::new(app.palette.dark);
+    let texture = texture(&ctx);
+    let mut painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    painter.multiply_opacity(shown);
+    paint_drift(&painter, origin, &snow.scene, tints);
+    for body in &snow.scene.bodies {
+        paint_body(&painter, texture, origin, body, tints, app.festive());
+    }
+    paint_bits(&painter, texture, area.min, &snow.scene.bits, tints);
+}
+
+/// The pointer on the snow: pressing and dragging it rolls a ball, dragging
+/// a ball rolls or lifts it, letting go drops or throws it, and a click makes
+/// it hop.
+fn handle(app: &mut App, ui: &mut egui::Ui, origin: Pos2, width: f32) {
+    let season = app.festive();
+    let Some(snow) = &mut app.snow else {
+        return;
+    };
+    let scene = &mut snow.scene;
+    let on_ground = |at: Pos2| (at.x - origin.x, origin.y - at.y);
+    let id = egui::Id::new("festive-snow");
+    // The snow itself: only its own band over the field, so the field and
+    // the messages keep every press of theirs.
+    let band = Rect::from_min_max(
+        pos2(origin.x + 10.0, origin.y - scene::DEPTH),
+        pos2(origin.x + width - 10.0, origin.y + 1.0),
+    );
+    let mut touched = vec![(None, ui.interact(band, id, Sense::drag()))];
+    for body in &scene.bodies {
+        let foot = pos2(origin.x + body.x, origin.y - body.y);
+        let around = Rect::from_min_max(
+            pos2(foot.x - body.reach(), foot.y - body.height()),
+            pos2(foot.x + body.reach(), foot.y),
+        );
+        let response = ui.interact(around, id.with(body.id), Sense::click_and_drag());
+        touched.push((Some(body.id), response));
+    }
+    let ctx = ui.ctx();
+    let (dt, pressed_at, pointer, down) = ctx.input(|input| {
+        (
+            input.stable_dt.min(0.1),
+            input.pointer.press_origin(),
+            input.pointer.latest_pos(),
+            input.pointer.primary_down(),
+        )
+    });
+    for (body, response) in &touched {
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(at) = pressed_at
+        {
+            let (x, y) = on_ground(at);
+            // The body's box has corners its balls do not reach.
+            let y = if body.is_some() && scene.body_at(x, y).is_none() {
+                y.min(0.0)
+            } else {
+                y
+            };
+            scene.grab(x, y);
+        }
+        if let Some(body) = body
+            && response.clicked()
+            && scene.poke(*body)
+            && !crate::motion::reduced(ctx)
+        {
+            match season {
+                Some(Season::NewYear) => scene.fireworks(3, 0.6),
+                _ => scene.gust(),
+            }
+        }
+    }
+    if scene.holding().is_some() {
+        if let Some(at) = pointer.filter(|_| down) {
+            let (x, y) = on_ground(at);
+            scene.drag(x, y, dt);
+        } else {
+            scene.release();
+        }
+        ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        // The pointer may hold still while a heavy ball catches up.
+        ctx.request_repaint();
+    } else if touched
+        .iter()
+        .any(|(body, response)| response.hovered() && (body.is_some() || !scene.drift.is_empty()))
+    {
+        ctx.set_cursor_icon(egui::CursorIcon::Grab);
+    }
+    if touched.iter().any(|(_, response)| response.clicked()) || scene.lively() {
+        ctx.request_repaint();
+    }
+}
+
+fn shown_id() -> egui::Id {
+    egui::Id::new("festive-shown")
+}
+
+fn texture_id() -> egui::Id {
+    egui::Id::new("festive-snow-texture")
+}
+
+/// What the snow's texture holds, side by side.
+#[derive(Clone, Copy)]
+enum Cell {
+    /// A soft round dot.
+    Dot,
+    /// A six-armed flake.
+    Star,
+    /// A ball of snow lit from above, in white and blue-greys.
+    Ball,
+}
+
+const CELLS: usize = 3;
+/// Pixels along a side of a cell.
+const CELL: usize = 64;
+
+/// The snow's texture, made once for a window and dropped with the look.
+fn texture(ctx: &egui::Context) -> egui::TextureId {
+    if let Some(texture) = ctx.data(|data| data.get_temp::<egui::TextureHandle>(texture_id())) {
+        return texture.id();
+    }
+    let mut image = egui::ColorImage::filled([CELL * CELLS, CELL], Color32::TRANSPARENT);
+    let half = CELL as f32 / 2.0;
+    for y in 0..CELL {
+        for x in 0..CELL {
+            // From the middle of the cell, 1 at its edge.
+            let at = vec2(
+                (x as f32 + 0.5 - half) / (half - 1.0),
+                (y as f32 + 0.5 - half) / (half - 1.0),
+            );
+            let out = at.length();
+            let white = |alpha: f32| Color32::from_white_alpha((alpha * 255.0) as u8);
+            let soft = 1.0 - smooth(0.35, 1.0, out);
+            // An arm every 60 degrees with a pair of twigs on it.
+            let sixth = std::f32::consts::TAU / 6.0;
+            let turn = at.y.atan2(at.x).rem_euclid(sixth) - sixth / 2.0;
+            let (along, across) = (out * turn.cos(), (out * turn.sin()).abs());
+            let twig = (across - (along - 0.5)).abs();
+            let line = across.min(if (0.5..0.8).contains(&along) {
+                twig
+            } else {
+                1.0
+            });
+            let star = (1.0 - smooth(0.05, 0.16, line)) * (1.0 - smooth(0.86, 0.98, out));
+            // Lit from the upper left.
+            let light = ((at - vec2(-0.32, -0.42)).length() / 1.45).clamp(0.0, 1.0);
+            let shade = light * light;
+            let edge = 1.0 - smooth(0.965, 1.0, out);
+            let mix = |bright: f32, dark: f32| (bright + (dark - bright) * shade) * edge;
+            let ball = Color32::from_rgba_premultiplied(
+                mix(255.0, 168.0) as u8,
+                mix(255.0, 188.0) as u8,
+                mix(255.0, 218.0) as u8,
+                (255.0 * edge) as u8,
+            );
+            for (cell, color) in [white(soft), white(star), ball].into_iter().enumerate() {
+                image.pixels[y * CELL * CELLS + cell * CELL + x] = color;
+            }
+        }
+    }
+    let texture = ctx.load_texture(
+        "festive-snow",
+        image,
+        egui::TextureOptions {
+            mipmap_mode: Some(egui::TextureFilter::Linear),
+            ..egui::TextureOptions::LINEAR
+        },
+    );
+    let id = texture.id();
+    ctx.data_mut(|data| data.insert_temp(texture_id(), texture));
+    id
+}
+
+fn smooth(from: f32, to: f32, value: f32) -> f32 {
+    let t = ((value - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Adds a cell of the texture, `reach` points to each side of `at`.
+fn quad(mesh: &mut Mesh, cell: Cell, at: Pos2, reach: f32, tint: Color32) {
+    let left = cell as usize as f32 / CELLS as f32;
+    let uv = Rect::from_min_size(pos2(left, 0.0), vec2(1.0 / CELLS as f32, 1.0));
+    mesh.add_rect_with_uv(
+        Rect::from_center_size(at, Vec2::splat(reach * 2.0)),
+        uv,
+        tint,
+    );
+}
+
+/// The settled snow, from its surface down to the field's edge, with a soft
+/// top so its slope has no steps.
+fn paint_drift(painter: &Painter, origin: Pos2, scene: &Scene, tints: Tints) {
+    let mut mesh = Mesh::default();
+    let mut rows = 0;
+    for (index, depth) in scene.drift.iter().enumerate() {
+        let x = (index as f32 * COLUMN).min(scene.place.field);
+        let foot = origin.y + scene.place.drop(x);
+        let top = foot - depth;
+        // Bare field shows no line of snow.
+        let there = (depth / 1.2).clamp(0.0, 1.0);
+        let at = |y: f32| pos2(origin.x + x, y);
+        mesh.colored_vertex(at(top - 0.9), Color32::TRANSPARENT);
+        mesh.colored_vertex(at(top - 0.1), tints.rim.gamma_multiply(there));
+        mesh.colored_vertex(at(top + 0.5), tints.top.gamma_multiply(there));
+        mesh.colored_vertex(at(foot + 0.6 * there), tints.foot.gamma_multiply(there));
+        mesh.colored_vertex(at(foot + 1.4 * there), Color32::TRANSPARENT);
+        rows += 1;
+    }
+    for row in 1..rows {
+        let (last, this) = ((row - 1) * 5, row * 5);
+        for step in 0..4 {
+            mesh.add_triangle(last + step, this + step, last + step + 1);
+            mesh.add_triangle(last + step + 1, this + step, this + step + 1);
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// A snowball, or a snowman with what it wears for the season.
+fn paint_body(
+    painter: &Painter,
+    texture: egui::TextureId,
+    origin: Pos2,
+    body: &Body,
+    tints: Tints,
+    season: Option<Season>,
+) {
+    let foot = pos2(origin.x + body.x, origin.y - body.y);
+    let balls: Vec<(Pos2, f32)> = body
+        .centres()
+        .map(|(at, radius)| (foot - vec2(0.0, at), radius))
+        .collect();
+    let dressed = (body.dressed / scene::DRESSING).clamp(0.0, 1.0);
+    // A wave dies away over its time.
+    let waving = 1.0 - (body.waved / scene::WAVING).clamp(0.0, 1.0);
+    let wave = (body.waved * 16.0).sin() * waving;
+    if let [_, (middle, radius), _] = balls[..] {
+        arms(painter, middle, radius, theme::ease_out(dressed), wave);
+    }
+    let mut mesh = Mesh::with_texture(texture);
+    for &(at, radius) in &balls {
+        // A cool edge sets it off from a light chat.
+        quad(&mut mesh, Cell::Ball, at, radius + 0.7, tints.rim);
+        quad(&mut mesh, Cell::Ball, at, radius, Color32::WHITE);
+        if let [_] = balls[..] {
+            // Dents that show it rolling.
+            for dent in 0..5 {
+                let angle = body.turn + dent as f32 * 2.4;
+                let far = radius * (0.32 + 0.09 * dent as f32);
+                let spot = at + vec2(angle.cos(), angle.sin()) * far;
+                let tint = Color32::from_rgba_unmultiplied(0x6f, 0x8c, 0xb4, 85);
+                quad(&mut mesh, Cell::Dot, spot, radius * 0.2, tint);
+            }
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+    if let [_, (middle, radius), (head, small)] = balls[..] {
+        let shown = theme::ease_out(dressed);
+        let mut painter = painter.clone();
+        painter.multiply_opacity(shown);
+        for button in [-0.35, 0.15] {
+            painter.circle_filled(middle + vec2(0.0, radius * button), radius * 0.09, COAL);
+        }
+        scarf(&painter, head, small, season);
+        face(&painter, head, small);
+        // The hat drops onto it, and is lifted as it waves.
+        let lift = (1.0 - shown) * 16.0 + waving * small * 0.7;
+        let brow = head - vec2(0.0, small * 0.62 + lift);
+        match season {
+            Some(Season::NewYear) => party_hat(&painter, brow, small),
+            _ => santa_hat(&painter, brow, small),
+        }
+    }
+}
+
+const COAL: Color32 = Color32::from_rgb(0x2a, 0x2d, 0x36);
+const CARROT: Color32 = Color32::from_rgb(0xf5, 0x82, 0x2c);
+const RED: Color32 = Color32::from_rgb(0xd9, 0x2f, 0x3a);
+const DEEP_RED: Color32 = Color32::from_rgb(0xb0, 0x1f, 0x2c);
+const GOLD: Color32 = Color32::from_rgb(0xf4, 0xb9, 0x3c);
+const NAVY: Color32 = Color32::from_rgb(0x3b, 0x4f, 0xc4);
+const TWIG: Color32 = Color32::from_rgb(0x8c, 0x60, 0x40);
+const FUR: Color32 = Color32::from_rgb(0xf7, 0xfa, 0xff);
+
+/// Two twigs that grow out of the middle ball, the right one waving.
+fn arms(painter: &Painter, middle: Pos2, radius: f32, grown: f32, wave: f32) {
+    let stroke = Stroke::new(1.7, TWIG);
+    for side in [-1.0, 1.0] {
+        let up = if side > 0.0 { 0.55 + wave * 0.45 } else { 0.4 };
+        let way = vec2(side, -up).normalized();
+        let from = middle + vec2(side * radius * 0.8, -radius * 0.2);
+        let to = from + way * radius * 1.05 * grown;
+        painter.line_segment([from, to], stroke);
+        let fork = from + way * radius * 0.7 * grown;
+        let twig = fork + (way.rot90() * -side * 0.8 + way).normalized() * radius * 0.35 * grown;
+        painter.line_segment([fork, twig], Stroke::new(1.3, TWIG));
+    }
+}
+
+fn face(painter: &Painter, head: Pos2, r: f32) {
+    for side in [-1.0, 1.0] {
+        painter.circle_filled(head + vec2(side * r * 0.32, -r * 0.2), r * 0.12, COAL);
+    }
+    for dot in -2i32..=2 {
+        let along = dot as f32 / 2.0;
+        let at = vec2(along * r * 0.42, r * (0.56 - 0.18 * along * along));
+        painter.circle_filled(head + at, r * 0.06, COAL);
+    }
+    painter.add(Shape::convex_polygon(
+        vec![
+            head + vec2(-r * 0.05, -r * 0.04),
+            head + vec2(r * 0.85, r * 0.2),
+            head + vec2(-r * 0.05, r * 0.24),
+        ],
+        CARROT,
+        Stroke::NONE,
+    ));
+}
+
+fn scarf(painter: &Painter, head: Pos2, r: f32, season: Option<Season>) {
+    let (wool, shade) = match season {
+        Some(Season::NewYear) => (NAVY, Color32::from_rgb(0x2c, 0x3b, 0x9b)),
+        _ => (RED, DEEP_RED),
+    };
+    let neck = head + vec2(0.0, r * 0.93);
+    let tail = Rect::from_min_size(neck + vec2(r * 0.3, 0.0), vec2(r * 0.42, r * 0.95));
+    painter.rect_filled(tail, r * 0.12, shade);
+    let wrap = Rect::from_center_size(neck, vec2(r * 1.85, r * 0.46));
+    painter.rect_filled(wrap, r * 0.23, wool);
+}
+
+/// `brow` is the middle of the brim.
+fn santa_hat(painter: &Painter, brow: Pos2, r: f32) {
+    let at = |x: f32, y: f32| brow + vec2(x * r, y * r);
+    let tip = at(1.12, -0.5);
+    painter.add(Shape::convex_polygon(
+        vec![at(0.1, -1.12), at(0.62, -1.02), tip, at(0.35, -0.5)],
+        DEEP_RED,
+        Stroke::NONE,
+    ));
+    painter.add(Shape::convex_polygon(
+        vec![
+            at(-0.78, 0.0),
+            at(-0.42, -0.8),
+            at(0.1, -1.12),
+            at(0.5, -0.9),
+            at(0.8, 0.0),
+        ],
+        RED,
+        Stroke::NONE,
+    ));
+    painter.circle_filled(tip, r * 0.23, FUR);
+    let brim = Rect::from_center_size(brow, vec2(r * 1.9, r * 0.42));
+    painter.rect_filled(brim, r * 0.21, FUR);
+}
+
+fn party_hat(painter: &Painter, brow: Pos2, r: f32) {
+    let tip = brow + vec2(r * 0.12, -r * 1.75);
+    let (left, right) = (brow + vec2(-r * 0.72, 0.0), brow + vec2(r * 0.72, 0.0));
+    painter.add(Shape::convex_polygon(
+        vec![left, tip, right],
+        GOLD,
+        Stroke::NONE,
+    ));
+    // Two bands round the cone.
+    for (low, high) in [(0.18, 0.36), (0.56, 0.74)] {
+        painter.add(Shape::convex_polygon(
+            vec![
+                left.lerp(tip, low),
+                left.lerp(tip, high),
+                right.lerp(tip, high),
+                right.lerp(tip, low),
+            ],
+            NAVY,
+            Stroke::NONE,
+        ));
+    }
+    painter.circle_filled(tip, r * 0.24, RED);
+}
+
+/// Loose snow, and the fireworks with the trails their speed draws out.
+fn paint_bits(
+    painter: &Painter,
+    texture: egui::TextureId,
+    origin: Pos2,
+    bits: &[Bit],
+    tints: Tints,
+) {
+    if bits.is_empty() {
+        return;
+    }
+    let mut mesh = Mesh::with_texture(texture);
+    for bit in bits {
+        let at = origin + vec2(bit.x, bit.y);
+        if bit.kind == Kind::Snow {
+            let tint = tints.flake.gamma_multiply(bit.left().min(0.5) * 2.0);
+            quad(&mut mesh, Cell::Dot, at, bit.size * 1.4, tint);
+            continue;
+        }
+        let hue = HUES[usize::from(bit.hue).min(HUES.len() - 1)];
+        let tint = hue.gamma_multiply(bit.left().sqrt());
+        let trail = vec2(bit.vx, bit.vy) * 0.045;
+        for (step, share) in [(0.0, 1.0), (0.33, 0.6), (0.66, 0.35), (1.0, 0.18)] {
+            let tint = tint.gamma_multiply(share);
+            quad(
+                &mut mesh,
+                Cell::Dot,
+                at - trail * step,
+                bit.size * 1.6,
+                tint,
+            );
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// The picture on the card in Settings: a composer in the snow with a
+/// snowman on it, `lit` from 0, bare, to 1 as the look is on. It stands
+/// still, so it asks for no frames of its own.
+pub(super) fn paint_sample(ui: &egui::Ui, field: Rect, area: Rect, dark: bool, lit: f32) {
+    let season = crate::festive::season();
+    let mut scene = Scene::new();
+    scene.settle_on(Place {
+        width: area.width(),
+        height: area.height(),
+        left: field.left() - area.left(),
+        top: field.top() - area.top(),
+        field: field.width(),
+        radius: field.height() / 2.0,
+    });
+    let spot = field.width() * 0.74;
+    scene.place_snowman(spot);
+    let texture = texture(ui.ctx());
+    let tints = Tints::new(dark);
+    let mut painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    painter.multiply_opacity(lit);
+    let mut flakes = Mesh::with_texture(texture);
+    // Only the sky: none lies over the field or its words.
+    let sky = field.top() - scene::DEPTH - area.top();
+    for _ in 0..(area.width() / 11.0) as usize {
+        let (along, down, size) = (scene.random(), scene.random(), scene.random());
+        let at = area.min + vec2(along * area.width(), down * sky);
+        let size = 1.1 + size * 1.5;
+        if size > 2.2 {
+            quad(&mut flakes, Cell::Star, at, size * 2.0, tints.flake);
+        } else {
+            quad(&mut flakes, Cell::Dot, at, size * 1.3, tints.flake);
+        }
+    }
+    painter.add(Shape::mesh(flakes));
+    let origin = field.left_top();
+    paint_drift(&painter, origin, &scene, tints);
+    for body in &scene.bodies {
+        paint_body(&painter, texture, origin, body, tints, season);
+    }
+}
+
+/// Runs the snow on for a while without a clock, for demo screenshots: with
+/// `snowman`, one stands on the composer beside a ball.
+#[cfg(any(test, feature = "demo"))]
+pub(crate) fn sample(app: &mut App, snowman: bool, fireworks: bool) {
+    let snow = app.snow.get_or_insert_default();
+    let place = Place {
+        width: 900.0,
+        height: 760.0,
+        left: 60.0,
+        top: 700.0,
+        field: 780.0,
+        radius: 24.0,
+    };
+    snow.scene.settle_on(place);
+    for _ in 0..900 {
+        snow.scene.step(0.05, true);
+    }
+    if snowman {
+        snow.scene.place_snowman(340.0);
+    }
+    if fireworks {
+        snow.scene.fireworks(30, 8.0);
+        for _ in 0..30 {
+            snow.scene.step(0.05, true);
+        }
+    }
+}
+
+/// The balls on the composer, bottom to top for each body, and where each
+/// stands along it.
+#[cfg(test)]
+pub(crate) fn bodies(app: &App) -> Vec<(f32, usize)> {
+    let scene = app.snow.iter().flat_map(|snow| &snow.scene.bodies);
+    scene.map(|body| (body.x, body.balls.len())).collect()
+}
+
+#[cfg(test)]
+mod tests;

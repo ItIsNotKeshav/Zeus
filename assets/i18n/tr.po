@@ -610,6 +610,30 @@ msgstr "Göndermeyi iptal et"
 msgid "{current} of {count}"
 msgstr "{current} / {count}"
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Christmas and New Year"
+msgstr "Noel ve Yeni Yıl"
+
+#: src/ui/settings.rs
+msgid "Snow"
+msgstr "Kar"
+
+#: src/ui/settings.rs
+msgid "Snowman"
+msgstr "Kardan adam"
+
+#: src/ui/settings.rs
+msgid "Festive"
+msgstr "Bayram"
+
+#: src/ui/settings/festive.rs
+msgid "Snow settles on the message field. Drag it to roll a snowball, and stack three for a snowman."
+msgstr "Kar mesaj alanına birikir. Kartopu yuvarlamak için sürükleyin, üçünü üst üste koyup kardan adam yapın."
+
+#: src/ui/snow.rs
+msgid "Happy New Year!"
+msgstr "Mutlu Yıllar!"
+
 #: src/ui/settings/appearance.rs
 msgid "iMessage style"
 msgstr "iMessage stili"

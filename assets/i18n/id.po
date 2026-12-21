@@ -612,6 +612,30 @@ msgstr "Batalkan pengiriman"
 msgid "{current} of {count}"
 msgstr "{current} dari {count}"
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Christmas and New Year"
+msgstr "Natal dan Tahun Baru"
+
+#: src/ui/settings.rs
+msgid "Snow"
+msgstr "Salju"
+
+#: src/ui/settings.rs
+msgid "Snowman"
+msgstr "Manusia salju"
+
+#: src/ui/settings.rs
+msgid "Festive"
+msgstr "Meriah"
+
+#: src/ui/settings/festive.rs
+msgid "Snow settles on the message field. Drag it to roll a snowball, and stack three for a snowman."
+msgstr "Salju menumpuk di kolom pesan. Seret untuk menggulung bola salju, lalu susun tiga menjadi manusia salju."
+
+#: src/ui/snow.rs
+msgid "Happy New Year!"
+msgstr "Selamat Tahun Baru!"
+
 #: src/ui/settings/appearance.rs
 msgid "iMessage style"
 msgstr "Gaya iMessage"

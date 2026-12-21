@@ -715,6 +715,30 @@ msgstr ""
 msgid "{current} of {count}"
 msgstr ""
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Christmas and New Year"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Snow"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Snowman"
+msgstr ""
+
+#: src/ui/settings.rs
+msgid "Festive"
+msgstr ""
+
+#: src/ui/settings/festive.rs
+msgid "Snow settles on the message field. Drag it to roll a snowball, and stack three for a snowman."
+msgstr ""
+
+#: src/ui/snow.rs
+msgid "Happy New Year!"
+msgstr ""
+
 #: src/ui/settings/appearance.rs
 msgid "iMessage style"
 msgstr ""

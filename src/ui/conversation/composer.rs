@@ -343,7 +343,7 @@ pub(super) fn strip_rooms_id(chat: &str) -> egui::Id {
 /// The room the strips over `chat`'s composer take in this pass, while they
 /// open, close or show: 0 when none was drawn. The messages rise and sink
 /// with it exactly.
-pub(super) fn strip_room(ctx: &egui::Context, chat: &str) -> f32 {
+pub(crate) fn strip_room(ctx: &egui::Context, chat: &str) -> f32 {
     ctx.data(|data| data.get_temp::<StripRooms>(strip_rooms_id(chat)))
         .filter(|rooms| rooms.pass == ctx.cumulative_pass_nr())
         .map_or(0.0, |rooms| rooms.total)

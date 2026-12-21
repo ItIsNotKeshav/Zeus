@@ -21,6 +21,7 @@ fn svg(style: DoodleStyle) -> &'static [u8] {
         DoodleStyle::Food => include_bytes!("../assets/doodles/food.svg"),
         DoodleStyle::Travel => include_bytes!("../assets/doodles/travel.svg"),
         DoodleStyle::Play => include_bytes!("../assets/doodles/play.svg"),
+        DoodleStyle::Festive => include_bytes!("../assets/doodles/festive.svg"),
     }
 }
 
@@ -934,7 +935,7 @@ mod tests {
 
     #[test]
     fn every_doodle_tile_keeps_its_lattice_dimensions() {
-        for style in DoodleStyle::ALL {
+        for style in DoodleStyle::ALL.into_iter().chain([DoodleStyle::Festive]) {
             let image = rasterize(style, FULL).expect("doodle SVG renders");
             assert_eq!(image.size, [352, 686], "{style:?}");
             assert!(image.pixels.iter().any(|pixel| pixel.a() != 0), "{style:?}");
@@ -1148,7 +1149,7 @@ mod tests {
 
     #[test]
     fn every_density_keeps_the_doodles_evenly_spaced() {
-        for style in DoodleStyle::ALL {
+        for style in DoodleStyle::ALL.into_iter().chain([DoodleStyle::Festive]) {
             let source = String::from_utf8_lossy(svg(style)).replace("currentColor", "#ffffff");
             for level in [10, 15, 20, 30, FULL] {
                 let tile = tile_svg(&source, level).expect("lays out");

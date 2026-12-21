@@ -26,6 +26,7 @@ THEMES = {
     "food": "coffee pizza cake cake-slice cookie ice-cream-cone ice-cream-bowl apple banana cherry grape citrus carrot croissant egg-fried beer wine martini soup sandwich salad popcorn candy lollipop utensils chef-hat milk drumstick",
     "travel": "plane car bus train-front bike ship sailboat tent map map-pin compass luggage camera backpack umbrella tickets hotel mountain-snow palmtree anchor fuel signpost ferris-wheel castle landmark",
     "play": "music guitar piano headphones mic gamepad-2 dices puzzle trophy medal drama clapperboard film popcorn palette brush paintbrush pen-tool dumbbell volleyball swords drum radio tv bike joystick ghost smile party-popper",
+    "festive": "snowflake tree-pine gift bell candy-cane star cookie party-popper sparkles wine coffee mountain-snow cloud-snow cake flame moon-star ribbon bird candy sparkle music heart",
 }
 
 # Small marks for the holes, in the icons' 24-unit box around (12, 12).

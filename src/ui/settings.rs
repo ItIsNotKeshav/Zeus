@@ -22,6 +22,7 @@ mod account_card;
 mod appearance;
 pub(crate) use appearance::close_accent_picker;
 mod camera;
+mod festive;
 
 /// The settings search field, which Ctrl+F focuses on this page.
 pub const SEARCH_ID: &str = "settings-search";
@@ -880,6 +881,19 @@ fn sections(app: &App) -> Vec<Section> {
     let palette = app.palette;
 
     let mut appearance = Section::new(translated(locale, "Appearance"));
+    // In season the festive look comes before everything else.
+    if crate::festive::season().is_some() {
+        appearance.bare(
+            vec![
+                translated(locale, "Christmas and New Year"),
+                translated(locale, "Snow"),
+                translated(locale, "Snowman"),
+                translated(locale, "Festive"),
+            ],
+            festive::card,
+        );
+        appearance.separator();
+    }
     // Each topic is a page card of its own, as under Chats: the theme card
     // (the preview flush at the top, the tiles and the accent swatches,
     // drawn bare), then Mode, Glass and the wallpaper tint, the Doodles
