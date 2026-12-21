@@ -1721,6 +1721,12 @@ impl Content {
         matches!(self, Self::Unsupported { .. } | Self::PhoneOnly { .. })
     }
 
+    /// Whether this tells of a change to a group's members, which is never
+    /// unread.
+    pub fn is_group_notice(&self) -> bool {
+        matches!(self, Self::GroupNotice { .. })
+    }
+
     /// Whether this is a system row between the messages, drawn as a centred
     /// chip: nobody wrote it, so it has no bubble, menu or delivery state.
     pub fn is_notice(&self) -> bool {

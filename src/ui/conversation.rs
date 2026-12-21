@@ -3851,7 +3851,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                     .messages
                     .iter()
                     .rev()
-                    .filter(|message| !message.from_me)
+                    .filter(|message| !message.from_me && !message.content.is_group_notice())
                     .nth(divider.count.saturating_sub(1) as usize)
                     .map(|message| message.id.clone())
             })?;

@@ -259,6 +259,28 @@ mod tests {
         worker.archive.messages(GROUP, None, 20).unwrap()
     }
 
+    fn text_from_ada(id: &str, timestamp: i64) -> Message {
+        Message {
+            id: id.to_owned(),
+            chat: GROUP.to_owned(),
+            sender: ADA.to_owned(),
+            sender_name: None,
+            from_me: false,
+            timestamp,
+            content: Content::text(id),
+            status: Delivery::None,
+            delivered_at: None,
+            read_at: None,
+            quoted: None,
+            reactions: Vec::new(),
+            edited: false,
+            mentions: Vec::new(),
+            forwarded: false,
+            thumbnail: None,
+            history_order: None,
+        }
+    }
+
     fn notice_of(event: GroupEvent, people: &[&str]) -> Content {
         Content::GroupNotice {
             event,
@@ -313,6 +335,72 @@ mod tests {
                 .try_iter()
                 .any(|event| matches!(event, Event::Incoming { .. }))
         );
+    }
+
+    /// A notice newer than an unread message takes neither its receipt nor
+    /// its place in the unread count.
+    #[test]
+    fn a_notice_is_not_read_in_a_messages_place() {
+        let (mut worker, _events) = group_worker();
+        let now = crate::util::now();
+        for (id, at) in [("m1", now - 60), ("m2", now - 50)] {
+            let row = text_from_ada(id, at);
+            worker.archive.insert_message(&row, None).unwrap();
+        }
+        worker.archive.set_unread(GROUP, 2).unwrap();
+        worker.file_group_notice(
+            GROUP,
+            "zapfast-group-1",
+            ADA.to_owned(),
+            now - 10,
+            GroupEvent::Added,
+            vec![GRACE.to_owned()],
+        );
+        assert_eq!(
+            worker.archive.unread_incoming(GROUP, 1).unwrap(),
+            [("m2".to_owned(), ADA.to_owned())]
+        );
+        worker.archive.mark_read_to(GROUP, "m2").unwrap();
+        assert_eq!(worker.archive.chat(GROUP).unwrap().unwrap().unread, 0);
+        worker.archive.set_unread(GROUP, 2).unwrap();
+        worker.archive.mark_read_through(GROUP, now - 50).unwrap();
+        assert_eq!(worker.archive.chat(GROUP).unwrap().unwrap().unread, 0);
+    }
+
+    /// History that ends in a notice keeps the time of its last message.
+    #[test]
+    fn a_notice_in_history_does_not_move_the_chat() {
+        use wa::web_message_info::StubType;
+        let entry = |id: &str, at: u64| {
+            let mut key = wa::MessageKey::default();
+            key.id = Some(id.to_owned());
+            key.remote_jid = Some(GROUP.to_owned());
+            key.participant = Some(ADA.to_owned());
+            let mut info = wa::WebMessageInfo::default();
+            info.key = MessageField::some(key);
+            info.message_timestamp = Some(at);
+            info
+        };
+        let mut text = entry("m1", 1_000);
+        let mut body = wa::Message::default();
+        body.conversation = Some("hello".to_owned());
+        text.message = MessageField::some(body);
+        let mut joined = entry("n1", 2_000);
+        joined.message_stub_type = Some(StubType::GROUP_PARTICIPANT_ADD);
+        joined.message_stub_parameters = vec![GRACE.to_owned()];
+        let mut conversation = wa::Conversation::default();
+        conversation.id = GROUP.to_owned();
+        conversation.messages = [text, joined]
+            .into_iter()
+            .map(|info| {
+                let mut entry = wa::HistorySyncMsg::default();
+                entry.message = MessageField::some(info);
+                entry
+            })
+            .collect();
+        let parsed = parse_conversation(conversation);
+        assert_eq!(parsed.messages.len(), 2);
+        assert_eq!(parsed.last_activity, 1_000);
     }
 
     #[test]

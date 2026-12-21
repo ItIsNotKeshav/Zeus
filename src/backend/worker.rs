@@ -15844,7 +15844,10 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
                     id
                 };
                 let timestamp = info.message_timestamp.unwrap_or(0) as i64;
-                newest = newest.max(timestamp);
+                // A change to the group's members does not move the chat.
+                if !is_notice {
+                    newest = newest.max(timestamp);
+                }
                 messages.push(ParsedMessage {
                     id,
                     sender: info
@@ -15884,8 +15887,10 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
         };
         let from_me = key.from_me.unwrap_or(false);
         let timestamp = info.message_timestamp.unwrap_or(0) as i64;
-        newest = newest.max(timestamp);
         let base = original.base_message();
+        if group_notices::from_history_notice(base).is_none() {
+            newest = newest.max(timestamp);
+        }
         if let Some(protocol) = base.protocol_message.as_option()
             && protocol.r#type == Some(wa::message::protocol_message::Type::MESSAGE_EDIT)
         {
