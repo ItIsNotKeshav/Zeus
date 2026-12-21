@@ -691,6 +691,10 @@ msgstr "在文件夹中显示"
 msgid "Open in new window"
 msgstr "在新窗口中打开"
 
+#: src/ui/conversation.rs
+msgid "Open in new tab"
+msgstr "在新标签页中打开"
+
 msgid "Open in default app"
 msgstr "在默认应用中打开"
 

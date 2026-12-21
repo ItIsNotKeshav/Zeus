@@ -119,7 +119,7 @@ fn carried_id() -> egui::Id {
     egui::Id::new("document-tab-carried")
 }
 
-fn open_id() -> egui::Id {
+pub(crate) fn open_id() -> egui::Id {
     egui::Id::new("document-windows-open")
 }
 

@@ -16745,6 +16745,8 @@ mod reaction_tests {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         crate::theme::install(&ctx);
+        // With a document window open, a document can also join its tabs.
+        ctx.data_mut(|data| data.insert_temp(crate::ui::documents::open_id(), true));
         let mut actions = Vec::new();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             list_menu(&app, ui, &chat, message, row.marks, &mut actions);

@@ -804,6 +804,10 @@ msgstr ""
 msgid "Open in new window"
 msgstr ""
 
+#: src/ui/conversation.rs
+msgid "Open in new tab"
+msgstr ""
+
 #: src/ui/conversation.rs src/ui/pdf.rs src/ui/markdown.rs
 msgid "Open in default app"
 msgstr ""
@@ -3720,4 +3724,40 @@ msgid "Add a sound from a file, up to 10 seconds. It plays when someone clicks t
 msgstr ""
 
 msgid "The video's sound"
+msgstr ""
+
+#: src/ui/documents.rs
+msgid "Split right"
+msgstr ""
+
+#: src/ui/documents.rs
+msgid "Split left"
+msgstr ""
+
+#: src/ui/documents.rs
+msgid "Split down"
+msgstr ""
+
+#: src/ui/documents.rs
+msgid "Split up"
+msgstr ""
+
+#: src/ui/documents.rs
+msgid "Close tab"
+msgstr ""
+
+#: src/ui/documents.rs
+msgid "Close other tabs"
+msgstr ""
+
+#: src/ui/documents.rs
+msgid "Move to new window"
+msgstr ""
+
+#: src/ui/documents.rs
+msgid "Move to “{window}”"
+msgstr ""
+
+#: src/ui/pdf.rs src/ui/markdown.rs
+msgid "Pop out (Shift+click for a new window)"
 msgstr ""

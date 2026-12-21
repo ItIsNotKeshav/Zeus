@@ -698,6 +698,10 @@ msgstr "Klasörde göster"
 msgid "Open in new window"
 msgstr "Yeni pencerede aç"
 
+#: src/ui/conversation.rs
+msgid "Open in new tab"
+msgstr "Yeni sekmede aç"
+
 msgid "Open in default app"
 msgstr "Varsayılan uygulamada aç"
 
