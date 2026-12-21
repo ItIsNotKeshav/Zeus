@@ -718,10 +718,12 @@ live and Instagram photo posts.
 Zeus has no browser inside it, so it cannot show the sites' own players.
 Instead it asks [yt-dlp](https://github.com/yt-dlp/yt-dlp), which you install
 yourself (`brew install yt-dlp`, `winget install yt-dlp`, or your Linux
-distribution's package), for an MP4 of the video at up to 720p, through the
+distribution's package), for an MP4 of the video at up to 1080p, through the
 proxy set in Settings if there is one. "Loading the video…" shows while it
-downloads, and the viewer opens when it is done. `ffmpeg` lets yt-dlp join the
-picture and the sound when a site serves them apart. Zeus keeps the four most
+downloads, and the viewer opens when it is done. Sites serve 1080p and 720p as
+separate picture and sound, which yt-dlp joins with `ffmpeg`, so install
+`ffmpeg` too for the sharper versions: without it YouTube often has only 360p.
+A video too long for 1080p within the 400 MB limit comes in 720p. Zeus keeps the four most
 recently played videos in its cache, so playing one again is instant.
 Leaving the chat while a video loads stops the download, and a download stops
 at 400 MB or after five minutes.

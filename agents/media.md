@@ -72,7 +72,8 @@ Read before touching `markup`, `emoji`, `animation`, `video`, `mp4_guard`,
 - `src/web_video.rs` plays YouTube and Instagram links in the viewer
   (experimental `Settings::web_videos_in_app`, off by default): no browser
   engine, so `App::open_link` hands a recognised link to the person's own
-  `yt-dlp` on a thread, which fetches an H.264/AAC MP4 of up to 720p into
+  `yt-dlp` on a thread, which fetches an H.264/AAC MP4 of up to 1080p
+  (720p past 300 MB; one-file formats only without `ffmpeg`) into
   `cache/web-video/` (the newest four kept), and `expand_video` plays it under
   the key `web-video:<site>-<id>`, which no message uses; the viewer asks for
   no album then. A missing or failing `yt-dlp` opens the link in the browser.

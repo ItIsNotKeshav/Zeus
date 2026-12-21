@@ -24,14 +24,29 @@ use std::time::{Duration, Instant};
 
 use crate::backend::Waker;
 
-/// Formats the player decodes, best first: one file with H.264 and AAC, or
-/// the two tracks merged into one MP4 (which needs `ffmpeg`). Capped at 720p,
-/// the size the viewer shows on most screens, to keep downloads short.
-/// Only 8-bit H.264 profiles (Baseline 42, Main 4D, Extended 58, High 64):
-/// OpenH264 cannot decode High 10, which yt-dlp also names `avc1`.
-const FORMAT: &str = "b[vcodec~='^avc1\\.(42|4[dD]|58|64)'][acodec^=mp4a][ext=mp4][height<=720]\
-/bv*[vcodec~='^avc1\\.(42|4[dD]|58|64)'][height<=720]+ba[acodec^=mp4a]\
-/b[vcodec~='^avc1\\.(42|4[dD]|58|64)'][acodec^=mp4a][ext=mp4][height<=1080]";
+/// H.264 in an 8-bit profile (Baseline 42, Main 4D, Extended 58, High 64),
+/// the only kind the player decodes: OpenH264 cannot decode High 10, which
+/// yt-dlp also names `avc1`.
+const H264: &str = "[vcodec~='^avc1\\.(42|4[dD]|58|64)']";
+
+/// The formats to ask for, best first. Sites serve 1080p and 720p as a
+/// picture track and a sound track apart, which `yt-dlp` joins with
+/// `ffmpeg` (`merge`): 1080p when its picture is under 300 MB, so the whole
+/// stays within [`MAX_BYTES`], else 720p. Without `ffmpeg`, or when neither
+/// exists, one file with both tracks, up to 1080p (often only 360p on
+/// YouTube).
+fn formats(merge: bool) -> String {
+    let single = format!("b{H264}[acodec^=mp4a][ext=mp4][height<=1080]");
+    if merge {
+        format!(
+            "bv*{H264}[height<=1080][filesize_approx<?300M]+ba[acodec^=mp4a]\
+/bv*{H264}[height<=720]+ba[acodec^=mp4a]/{single}"
+        )
+    } else {
+        single
+    }
+}
+
 /// Largest file `yt-dlp` may fetch, per track.
 const MAX_SIZE: &str = "400M";
 /// Most bytes one fetch may write, every track together.
@@ -357,7 +372,7 @@ fn search_path(program: &Path) -> Option<std::ffi::OsString> {
 }
 
 /// The arguments `yt-dlp` runs with to fetch `url` into `output`.
-pub fn arguments(url: &str, output: &Path, proxy: &str) -> Vec<std::ffi::OsString> {
+pub fn arguments(url: &str, output: &Path, proxy: &str, merge: bool) -> Vec<std::ffi::OsString> {
     let mut arguments: Vec<std::ffi::OsString> = [
         "--no-playlist",
         "--no-progress",
@@ -370,7 +385,7 @@ pub fn arguments(url: &str, output: &Path, proxy: &str) -> Vec<std::ffi::OsStrin
         "--force-overwrites",
         "--no-continue",
         "--format",
-        FORMAT,
+        &formats(merge),
         "--merge-output-format",
         "mp4",
         "--max-filesize",
@@ -389,6 +404,27 @@ pub fn arguments(url: &str, output: &Path, proxy: &str) -> Vec<std::ffi::OsStrin
     arguments.push("--".into());
     arguments.push(url.into());
     arguments
+}
+
+/// Whether `ffmpeg` runs on `path`, the `PATH` `yt-dlp` gets, so it can
+/// join a picture track and a sound track.
+fn has_ffmpeg(path: Option<&std::ffi::OsStr>) -> bool {
+    let mut command = Command::new("ffmpeg");
+    command
+        .arg("-version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(path) = path {
+        command.env("PATH", path);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command.status().is_ok_and(|status| status.success())
 }
 
 /// Fetches with the first of `programs` that starts.
@@ -418,13 +454,19 @@ fn fetch_with(
     let finished = dir.join(format!("{key}.mp4"));
     let mut started = false;
     for program in programs {
+        let path = search_path(program);
         let mut command = Command::new(program);
         command
-            .args(arguments(&video.url, &partial, proxy))
+            .args(arguments(
+                &video.url,
+                &partial,
+                proxy,
+                has_ffmpeg(path.as_deref()),
+            ))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        if let Some(path) = search_path(program) {
+        if let Some(path) = path {
             command.env("PATH", path);
         }
         #[cfg(unix)]
@@ -694,6 +736,7 @@ mod tests {
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
             Path::new("/cache/yt.download.mp4"),
             " socks5://127.0.0.1:1080 ",
+            true,
         );
         let arguments: Vec<_> = arguments
             .iter()
@@ -713,8 +756,28 @@ mod tests {
             .position(|a| a == "--match-filter")
             .unwrap();
         assert_eq!(arguments[filter + 1], "!is_live & !is_upcoming");
-        let without = super::arguments("https://x", Path::new("/o"), "");
+        let without = super::arguments("https://x", Path::new("/o"), "", false);
         assert!(!without.iter().any(|a| a == "--proxy"));
+    }
+
+    #[test]
+    fn up_to_1080p_is_asked_for_and_joined_only_with_ffmpeg() {
+        let merged = formats(true);
+        let alternatives: Vec<&str> = merged.split('/').collect();
+        assert_eq!(alternatives.len(), 3);
+        assert!(alternatives[0].contains("[height<=1080]") && alternatives[0].contains('+'));
+        assert!(alternatives[0].contains("[filesize_approx<?300M]"));
+        assert!(alternatives[1].contains("[height<=720]") && alternatives[1].contains('+'));
+        assert!(!alternatives[2].contains('+'));
+        assert!(
+            merged
+                .split('/')
+                .all(|alternative| alternative.contains("avc1"))
+        );
+        let single = formats(false);
+        assert!(!single.contains('+'), "nothing to join without ffmpeg");
+        assert!(single.contains("[height<=1080]"));
+        assert_eq!(single, alternatives[2]);
     }
 
     #[test]
