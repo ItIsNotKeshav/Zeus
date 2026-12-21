@@ -12365,19 +12365,32 @@ impl Worker {
                         .acquire_owned()
                         .await
                         .map_err(|error| error.to_string())?;
-                    let bytes = tokio::fs::read(&path)
-                        .await
-                        .map_err(|error| format!("{}: {error}", path.display()))?;
                     let mime = mime_guess2::from_path(&path)
                         .first_or_octet_stream()
                         .to_string();
                     let file_name = path
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned());
-                    let mut prepared = if documents {
-                        prepare_document(&client, bytes, &mime, file_name.as_deref()).await?
+                    // A video goes as one phones play; one that cannot be
+                    // made so arrives as the original file instead.
+                    let clip = if !documents && mime.starts_with("video/") {
+                        playable_video(&path).await?
                     } else {
-                        prepare_media(&client, bytes, &mime, file_name.as_deref(), false).await?
+                        None
+                    };
+                    let mut prepared = if let Some(bytes) = clip {
+                        prepare_media(&client, bytes, "video/mp4", file_name.as_deref(), false)
+                            .await?
+                    } else {
+                        let bytes = tokio::fs::read(&path)
+                            .await
+                            .map_err(|error| format!("{}: {error}", path.display()))?;
+                        if documents || mime.starts_with("video/") {
+                            prepare_document(&client, bytes, &mime, file_name.as_deref()).await?
+                        } else {
+                            prepare_media(&client, bytes, &mime, file_name.as_deref(), false)
+                                .await?
+                        }
                     };
                     if view_once {
                         mark_view_once_photo(&mut prepared)?;
@@ -12393,7 +12406,10 @@ impl Worker {
                         album.leave(video);
                     }
                 };
-                if !matches!(outcome, Some(Ok(_))) {
+                // A clip that goes as a document is no member of the album.
+                let member = matches!(&outcome, Some(Ok((row, _)))
+                    if !matches!(row.content, Content::Document { .. }));
+                if !member {
                     leave();
                 }
                 // One that failed or ended early still lets the next go.
@@ -12405,12 +12421,15 @@ impl Worker {
                     && let Some(Ok((row, _))) = outcome.take()
                 {
                     discard_unsent(&row);
-                    leave();
+                    if member {
+                        leave();
+                    }
                 }
                 let outcome = outcome.map(|outcome| {
                     let (mut row, mut raw) = outcome?;
                     if let Some(parent) = album
                         .as_ref()
+                        .filter(|_| member)
                         .and_then(|album| album.join(&commands, &chat))
                     {
                         raw = join_album(&mut row, &raw, &parent)?;
@@ -14862,6 +14881,21 @@ async fn prepare_voice(
         mime,
         file_name: None,
     })
+}
+
+/// The video at `path` as an MP4 phones play, converted when it is not one,
+/// or `None` when it cannot be. Stopping the upload stops the conversion.
+async fn playable_video(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let reporter = UPLOAD.try_with(UploadReporter::clone).ok();
+    let source = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        crate::video_send::ready(&source, &|| {
+            reporter.as_ref().is_some_and(UploadReporter::stopped)
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// The mimetype an attached audio file is sent under as an audio message,

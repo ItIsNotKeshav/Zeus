@@ -1,7 +1,7 @@
 # Media: text, emoji, stickers, video, voice and audio
 
-Read before touching `markup`, `emoji`, `animation`, `video`, `mp4_guard`,
-`voice`, `audio` or the picker.
+Read before touching `markup`, `emoji`, `animation`, `video`, `video_send`,
+`mp4_guard`, `voice`, `audio` or the picker.
 
 - `src/markup.rs` turns WhatsApp's text markup, links, and mentions into an
   egui `LayoutJob`; `src/emoji.rs` hands emoji to fastframe-emoji, which
@@ -69,6 +69,13 @@ Read before touching `markup`, `emoji`, `animation`, `video`, `mp4_guard`,
   searches on the channels' average and copies every channel, so stereo stays
   stereo. A second heard covers `factor` seconds of video (`sound_position`),
   so the sound keeps steering the clock at any speed.
+- `src/video_send.rs` decides how a video file is sent. WhatsApp relays a
+  video as uploaded and phones play only H.264 (Baseline, Main or High) with
+  AAC in a plain MP4, so `ready` checks the file's boxes itself, moves an
+  index (`moov`) at the end to the front, and converts everything else:
+  Windows' `MediaTranscoder` first, then `ffmpeg`. What neither converts goes
+  as a document and leaves its album. `MediaTranscoder` turns rotated
+  pictures upright and reports half an MKV's frame rate (`converted_rate`).
 - `src/voice.rs` is the codec for voice messages: OGG/Opus in and out
   (the `ogg` crate for the container, `opus` with libopus bundled and
   built by cmake for the codec, so cmake is a build dependency), plus
