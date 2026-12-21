@@ -313,7 +313,7 @@ impl App {
     /// last, or in a window of its own when `new_window` asks for one or none
     /// is open.
     fn add_document(&mut self, id: u64, doc: Doc, new_window: bool) {
-        self.trim_document_tabs();
+        self.trim_document_tabs(None);
         let tab = Tab { id, doc };
         let open = self.doc_windows.len();
         let last = self
@@ -342,14 +342,15 @@ impl App {
     }
 
     /// Makes room for one more tab: past [`MAX_DOC_TABS`] the oldest goes,
-    /// one not on show if there is any.
-    fn trim_document_tabs(&mut self) {
+    /// one not on show if there is any. `keep` stays whatever its age.
+    fn trim_document_tabs(&mut self, keep: Option<u64>) {
         while self.doc_windows.iter().map(DocWindow::count).sum::<usize>() >= MAX_DOC_TABS {
             let oldest = self
                 .doc_windows
                 .iter()
                 .flat_map(|window| window.root.panes())
                 .flat_map(|pane| pane.tabs.iter().map(|tab| (tab.id == pane.active, tab.id)))
+                .filter(|(_, tab)| Some(*tab) != keep)
                 .min();
             let Some((_, tab)) = oldest else { return };
             self.close_document_tab(tab);
@@ -511,7 +512,6 @@ impl App {
     }
 
     fn split_document_tab(&mut self, tab: u64, edge: Edge, ctx: &egui::Context) {
-        self.trim_document_tabs();
         let Some((window, pane)) = self
             .doc_windows
             .iter()
@@ -529,6 +529,8 @@ impl App {
             .map(|held| Self::copy_document(&held.doc, id, ctx));
         match copy {
             Some(Ok(doc)) => {
+                // Its pane stays too, as the tab being split is in it.
+                self.trim_document_tabs(Some(tab));
                 let spot = Spot::Edge { window, pane, edge };
                 self.place_document_tab(Tab { id, doc }, spot, ctx);
             }
@@ -918,5 +920,28 @@ mod tests {
         // The oldest tab behind another went; the first is still on show.
         assert!(app.document_tab_of(&files[0]).is_some());
         assert!(app.document_tab_of(&files[MAX_DOC_WINDOWS - 1]).is_none());
+    }
+
+    #[test]
+    fn splitting_the_oldest_tab_at_the_limit_keeps_it() {
+        let (mut app, ctx, files, _root) = app(MAX_DOC_TABS);
+        let tabs: Vec<u64> = files
+            .iter()
+            .map(|path| open(&mut app, &ctx, path, false))
+            .collect();
+        app.document_window_command(
+            DocCommand::Split {
+                tab: tabs[0],
+                edge: Edge::Right,
+            },
+            &ctx,
+        );
+        let window = &app.doc_windows[0];
+        assert_eq!(window.count(), MAX_DOC_TABS);
+        assert!(window.holds(tabs[0]));
+        assert_eq!(window.root.panes().len(), 2);
+        assert_eq!(window.focused().unwrap().tabs[0].doc.path(), files[0]);
+        // The next oldest made the room.
+        assert!(!window.holds(tabs[1]));
     }
 }
