@@ -398,6 +398,20 @@ fn converted_bitrate(width: u32, height: u32, fps: f64) -> u32 {
     (f64::from(width) * f64::from(height) * fps * 0.08).clamp(600_000.0, 8_000_000.0) as u32
 }
 
+/// The frame rate, as a fraction, a picture said to run at `frames` over
+/// `every` is converted at. Windows says 15 for a 30 frames a second MKV, so a
+/// rate below film's is not believed: too high a rate only repeats frames,
+/// too low a one drops half of them.
+#[cfg(any(windows, test))]
+fn converted_rate(frames: u32, every: u32) -> (u32, u32) {
+    let rate = f64::from(frames) / f64::from(every.max(1));
+    if every > 0 && (23.0..=60.0).contains(&rate) {
+        (frames, every)
+    } else {
+        (30, 1)
+    }
+}
+
 /// Windows' own transcoder: it reads what the system has decoders for, which
 /// is MP4, MOV, MKV, AVI, WMV and WebM, with HEVC and AV1 through Microsoft's
 /// video extensions.
@@ -467,10 +481,7 @@ mod system {
         let picture = read.Video()?;
         let (width, height) = super::converted_size(picture.Width()?, picture.Height()?);
         let rate = picture.FrameRate()?;
-        let (mut frames, mut every) = (rate.Numerator()?, rate.Denominator()?);
-        if frames == 0 || every == 0 || frames / every > 60 {
-            (frames, every) = (30, 1);
-        }
+        let (frames, every) = super::converted_rate(rate.Numerator()?, rate.Denominator()?);
         let profile = MediaEncodingProfile::CreateMp4(VideoEncodingQuality::HD1080p)?;
         let video = profile.Video()?;
         video.SetWidth(width)?;
@@ -486,5 +497,193 @@ mod system {
             profile.SetAudio(None::<&AudioEncodingProperties>)?;
         }
         Ok(profile)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// H.264 and AAC, as WhatsApp sends a video.
+    const SAMPLE: &[u8] = include_bytes!("../tests/fixtures/video/sample.mp4");
+
+    /// The sample with the first `from` after its `after` changed to `to`.
+    fn sample_with(after: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+        assert_eq!(from.len(), to.len());
+        let find = |bytes: &[u8], wanted: &[u8]| {
+            bytes
+                .windows(wanted.len())
+                .position(|window| window == wanted)
+                .expect("the sample holds it")
+        };
+        let mut bytes = SAMPLE.to_vec();
+        let start = find(&bytes, after);
+        let at = start + find(&bytes[start..], from);
+        bytes[at..at + to.len()].copy_from_slice(to);
+        bytes
+    }
+
+    fn file(bytes: &[u8]) -> tempfile::NamedTempFile {
+        let file = tempfile::Builder::new()
+            .suffix(".mp4")
+            .tempfile()
+            .expect("a file");
+        std::fs::write(file.path(), bytes).expect("written");
+        file
+    }
+
+    fn refusal(bytes: &[u8]) -> String {
+        playable(file(bytes).path()).expect_err("phones refuse it")
+    }
+
+    fn quicktime() -> Vec<u8> {
+        let mut bytes = SAMPLE.to_vec();
+        bytes[8..12].copy_from_slice(b"qt  ");
+        bytes
+    }
+
+    fn order(bytes: &[u8]) -> Vec<[u8; 4]> {
+        boxes(bytes, 0, bytes.len())
+            .into_iter()
+            .map(|found| found.kind)
+            .filter(|kind| matches!(kind, b"moov" | b"mdat"))
+            .collect()
+    }
+
+    #[test]
+    fn a_video_phones_play_goes_as_it_is() {
+        let file = file(SAMPLE);
+        assert_eq!(playable(file.path()), Ok(()));
+        let sent = ready(file.path(), &|| false)
+            .expect("read")
+            .expect("a video");
+        assert_eq!(sent.len(), SAMPLE.len());
+    }
+
+    #[test]
+    fn a_video_phones_refuse_says_why() {
+        assert!(refusal(&sample_with(b"stsd", b"avc1", b"hvc1")).contains("not H.264"));
+        assert!(refusal(&sample_with(b"stsd", b"avc1", b"av01")).contains("not H.264"));
+        assert!(refusal(&sample_with(b"stsd", b"mp4a", b"Opus")).contains("not AAC"));
+        assert!(refusal(&quicktime()).contains("QuickTime"));
+        assert!(refusal(b"\x1a\x45\xdf\xa3 a Matroska file").contains("not an MP4"));
+        assert!(refusal(b"").contains("no index"));
+        assert!(refusal(&SAMPLE[..32]).contains("no index"));
+        // High 4:4:4 Predictive, as some screen recorders write.
+        let avcc = SAMPLE
+            .windows(4)
+            .position(|window| window == b"avcC")
+            .expect("a configuration");
+        let mut deep = SAMPLE.to_vec();
+        deep[avcc + 5] = 244;
+        assert!(refusal(&deep).contains("profile is 244"));
+    }
+
+    #[test]
+    fn mp3_in_an_mp4_is_not_taken_for_aac() {
+        let sound = |object: u8| [3, 4, 0, 1, 0, 4, 1, object];
+        assert_eq!(object_type(&sound(0x40)), Some(0x40));
+        assert_eq!(object_type(&sound(0x6b)), Some(0x6b));
+        // Lengths of four bytes, as many recorders write them.
+        let long = [
+            3, 0x80, 0x80, 0x80, 25, 0, 1, 0, 4, 0x80, 0x80, 0x80, 17, 0x40,
+        ];
+        assert_eq!(object_type(&long), Some(0x40));
+        assert_eq!(object_type(&[3, 4, 0]), None);
+        assert_eq!(object_type(&[]), None);
+    }
+
+    #[test]
+    fn an_index_at_the_end_moves_to_the_front_with_its_offsets() {
+        // The sample both ways round: its index moved to the end by hand,
+        // each chunk's offset with it, then brought back.
+        let front = index_first(SAMPLE).unwrap_or_else(|| SAMPLE.to_vec());
+        assert_eq!(order(&front), [*b"moov", *b"mdat"]);
+        assert_eq!(index_first(&front), None, "it is in front already");
+        let top = boxes(&front, 0, front.len());
+        let index = *top.iter().find(|found| found.kind == *b"moov").unwrap();
+        let mut moov = front[index.start..index.end].to_vec();
+        for list in 0..moov.len() - 4 {
+            if &moov[list..list + 4] != b"stco" {
+                continue;
+            }
+            let count = u32::from_be_bytes(moov[list + 8..list + 12].try_into().unwrap());
+            for entry in 0..count as usize {
+                let at = list + 12 + entry * 4;
+                let offset = u32::from_be_bytes(moov[at..at + 4].try_into().unwrap());
+                let offset = offset - (index.end - index.start) as u32;
+                moov[at..at + 4].copy_from_slice(&offset.to_be_bytes());
+            }
+        }
+        let mut last = front[..index.start].to_vec();
+        last.extend_from_slice(&front[index.end..]);
+        last.extend_from_slice(&moov);
+        assert_eq!(order(&last), [*b"mdat", *b"moov"]);
+
+        let moved = index_first(&last).expect("the index moves");
+        assert_eq!(order(&moved), [*b"moov", *b"mdat"]);
+        let picture = |bytes: &[u8]| {
+            crate::animation::poster(bytes)
+                .and_then(|poster| poster.picture)
+                .expect("it decodes")
+                .into_raw()
+        };
+        assert_eq!(picture(&moved), picture(SAMPLE));
+    }
+
+    #[test]
+    fn a_video_phones_refuse_is_converted() {
+        let ffmpeg = std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok();
+        // Windows converts it itself; elsewhere only ffmpeg does.
+        if !cfg!(windows) && !ffmpeg {
+            return;
+        }
+        let source = file(&quicktime());
+        let sent = ready(source.path(), &|| false)
+            .expect("converted")
+            .expect("a video");
+        assert_eq!(playable(file(&sent).path()), Ok(()));
+        assert_eq!(order(&sent), [*b"moov", *b"mdat"]);
+        let before = crate::animation::poster(SAMPLE).expect("a poster");
+        let after = crate::animation::poster(&sent).expect("a poster");
+        assert_eq!(
+            (after.width, after.height, after.seconds),
+            (before.width, before.height, before.seconds)
+        );
+        assert!(after.picture.is_some());
+    }
+
+    #[test]
+    fn what_is_no_video_is_left_for_a_document() {
+        // TypeScript shares its ending with MPEG transport streams.
+        let code = file(b"export const answer = 42;\n");
+        assert_eq!(ready(code.path(), &|| false), Ok(None));
+    }
+
+    #[test]
+    fn a_stopped_upload_does_not_convert() {
+        assert!(ready(file(&quicktime()).path(), &|| true).is_err());
+    }
+
+    #[test]
+    fn a_converted_picture_keeps_its_shape_within_the_limit() {
+        assert_eq!(converted_size(1280, 720), (1280, 720));
+        assert_eq!(converted_size(3840, 2160), (1920, 1080));
+        assert_eq!(converted_size(2160, 3840), (1080, 1920));
+        assert_eq!(converted_size(641, 361), (640, 360));
+        assert_eq!(converted_size(1, 1), (2, 2));
+        assert_eq!(converted_rate(30_000, 1001), (30_000, 1001));
+        assert_eq!(converted_rate(60, 1), (60, 1));
+        assert_eq!(converted_rate(15, 1), (30, 1));
+        assert_eq!(converted_rate(1000, 1), (30, 1));
+        assert_eq!(converted_rate(30, 0), (30, 1));
+        assert!(converted_bitrate(1920, 1080, 30.0) > converted_bitrate(1280, 720, 30.0));
+        assert_eq!(converted_bitrate(3840, 2160, 60.0), 8_000_000);
+        assert_eq!(converted_bitrate(64, 64, 30.0), 600_000);
     }
 }

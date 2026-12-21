@@ -14,4 +14,4 @@ jobs:
       - run: rustup show active-toolchain
       - run: cargo run --manifest-path winprobe/Cargo.toml -- winprobe/samples out
       - shell: bash
-        run: for f in rotated.mov big_silent.mkv rec.mkv old.avi frag.mp4; do echo "@@ $f"; base64 -w 4000 "out/$f.mp4"; done; echo "@@ end"
+        run: for f in rec.mkv big_silent.mkv patched.mov; do echo "@@ $f"; base64 -w 4000 "out/$f.mp4"; done; echo "@@ end"
