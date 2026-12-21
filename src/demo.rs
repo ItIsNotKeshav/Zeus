@@ -23247,7 +23247,12 @@ mod festive_tests {
     const SIZE: egui::Vec2 = egui::vec2(1180.0, 780.0);
 
     /// Draws a frame `time` seconds in.
-    fn frame(app: &mut App, ctx: &egui::Context, time: f64, events: Vec<egui::Event>) {
+    fn frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::Shape> {
         let mut output = ctx.run_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
@@ -23261,6 +23266,7 @@ mod festive_tests {
             },
         );
         output.textures_delta.clear();
+        output.shapes.into_iter().map(|shape| shape.shape).collect()
     }
 
     fn window(page: &str) -> (App, egui::Context) {
@@ -23367,6 +23373,34 @@ mod festive_tests {
         act(&mut app, vec![button(text, false)]);
         act(&mut app, vec![]);
         assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+    }
+
+    /// A chat with no message field still shows its fireworks, also when no
+    /// field was drawn before it, and they end: rockets that never went up
+    /// would ask for every frame from then on.
+    #[test]
+    fn fireworks_show_in_a_read_only_chat_and_end() {
+        let (mut app, ctx) = window("chat");
+        crate::festive::pin(Some(crate::festive::Season::NewYear));
+        for chat in &mut app.chats {
+            chat.read_only = true;
+        }
+        snow::launch(&mut app);
+        let mut seen = false;
+        for step in 0..240 {
+            let shapes = frame(&mut app, &ctx, f64::from(step) / 30.0, vec![]);
+            let (bits, texture) = snow::in_the_air(&app, &ctx);
+            // The flakes are one mesh and the fireworks another.
+            let meshes = shapes.iter().filter(
+                |shape| matches!(shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture),
+            );
+            seen |= bits > 0 && meshes.count() == 2;
+        }
+        assert!(seen, "the fireworks are drawn");
+        assert_eq!(snow::in_the_air(&app, &ctx).0, 0, "they are over");
+        let pill: Option<egui::Rect> =
+            ctx.data(|data| data.get_temp(crate::ui::conversation::composer_pill_id()));
+        assert!(pill.is_none(), "no field was drawn");
     }
 
     /// In season the switch comes before everything else in Settings.

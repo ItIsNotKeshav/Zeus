@@ -178,6 +178,18 @@ pub struct Place {
 }
 
 impl Place {
+    /// A chat with no field in it: the snow comes down to its foot.
+    pub fn bare(chat: egui::Vec2) -> Self {
+        Self {
+            width: chat.x,
+            height: chat.y,
+            left: 0.0,
+            top: chat.y,
+            field: chat.x.max(COLUMN * 8.0),
+            radius: 0.0,
+        }
+    }
+
     /// How far below its top the field's rounded end is at `x`.
     pub fn drop(&self, x: f32) -> f32 {
         let r = self.radius;

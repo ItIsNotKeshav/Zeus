@@ -202,42 +202,67 @@ pub(super) fn settle(app: &mut App, ui: &mut egui::Ui, chat: &str, area: Rect, c
         data.get_temp::<Rect>(super::conversation::composer_pill_id())
             .zip(data.get_temp::<Rect>(super::composer_rect_id()))
     });
-    let (Some(snow), Some((pill, panel))) = (&mut app.snow, field) else {
+    let Some(snow) = &mut app.snow else {
         return;
     };
-    // On whatever stands highest: the field, a strip opening over it, or a
-    // list of suggestions, which has no spring of its own to follow.
-    let strips = pill.top() - super::conversation::strip_room(&ctx, chat);
-    let other = (strips - panel.top() - f32::from(super::conversation::COMPOSER_MARGIN)).max(0.0);
-    let other = theme::animate_value(&ctx, shown_id().with("lift"), other, theme::MOTION_QUICK);
-    let top = strips - other;
-    snow.scene.settle_on(Place {
-        width: area.width(),
-        height: area.height(),
-        left: pill.left() - area.left(),
-        top: top - area.top(),
-        field: pill.width(),
-        radius: f32::from(super::conversation::COMPOSER_RADIUS).min(pill.height() / 2.0),
-    });
-    if shown <= 0.0 {
+    if let Some((pill, panel)) = field {
+        // On whatever stands highest: the field, a strip opening over it, or
+        // a list of suggestions, which has no spring of its own to follow.
+        let strips = pill.top() - super::conversation::strip_room(&ctx, chat);
+        let margin = f32::from(super::conversation::COMPOSER_MARGIN);
+        let other = (strips - panel.top() - margin).max(0.0);
+        let other = theme::animate_value(&ctx, shown_id().with("lift"), other, theme::MOTION_QUICK);
+        let top = strips - other;
+        snow.scene.settle_on(Place {
+            width: area.width(),
+            height: area.height(),
+            left: pill.left() - area.left(),
+            top: top - area.top(),
+            field: pill.width(),
+            radius: f32::from(super::conversation::COMPOSER_RADIUS).min(pill.height() / 2.0),
+        });
+        if shown > 0.0 {
+            let origin = pos2(pill.left(), top);
+            if composing {
+                handle(app, ui, origin, pill.width());
+            }
+            paint_settled(app, ui, origin, area, shown);
+        }
+    } else {
+        // No field yet, as in a read-only chat: the snow falls to the chat's
+        // foot, and fireworks go up from there.
+        snow.scene.settle_on(Place::bare(area.size()));
+    }
+    // Fireworks need no field to be seen over.
+    let Some(snow) = app.snow.as_ref().filter(|snow| !snow.scene.bits.is_empty()) else {
         return;
-    }
-    let origin = pos2(pill.left(), top);
-    if composing {
-        handle(app, ui, origin, pill.width());
-    }
+    };
+    let look = theme::animate(
+        &ctx,
+        shown_id(),
+        app.festive().is_some(),
+        theme::MOTION_SCREEN,
+    );
+    let mut painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
+    painter.multiply_opacity(look);
+    let tints = Tints::new(app.palette.dark);
+    paint_bits(&painter, texture(&ctx), area.min, &snow.scene.bits, tints);
+}
+
+/// The settled snow and what was made of it, from the field's top left at
+/// `origin`.
+fn paint_settled(app: &App, ui: &egui::Ui, origin: Pos2, area: Rect, shown: f32) {
     let Some(snow) = &app.snow else {
         return;
     };
     let tints = Tints::new(app.palette.dark);
-    let texture = texture(&ctx);
+    let texture = texture(ui.ctx());
     let mut painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
     painter.multiply_opacity(shown);
     paint_drift(&painter, origin, &snow.scene, tints);
     for body in &snow.scene.bodies {
         paint_body(&painter, texture, origin, body, tints, app.festive());
     }
-    paint_bits(&painter, texture, area.min, &snow.scene.bits, tints);
 }
 
 /// The pointer on the snow: pressing and dragging it rolls a ball, dragging
@@ -719,6 +744,20 @@ pub(crate) fn sample(app: &mut App, snowman: bool, fireworks: bool) {
 pub(crate) fn bodies(app: &App) -> Vec<(f32, usize)> {
     let scene = app.snow.iter().flat_map(|snow| &snow.scene.bodies);
     scene.map(|body| (body.x, body.balls.len())).collect()
+}
+
+/// Sends one firework up, as midnight does.
+#[cfg(test)]
+pub(crate) fn launch(app: &mut App) {
+    app.snow.get_or_insert_default().scene.fireworks(1, 0.0);
+}
+
+/// How many bits of snow and sparks are in the air, and the snow's texture
+/// they are drawn with.
+#[cfg(test)]
+pub(crate) fn in_the_air(app: &App, ctx: &egui::Context) -> (usize, egui::TextureId) {
+    let bits = app.snow.as_ref().map_or(0, |snow| snow.scene.bits.len());
+    (bits, texture(ctx))
 }
 
 #[cfg(test)]
