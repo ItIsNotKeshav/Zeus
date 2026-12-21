@@ -13458,9 +13458,10 @@ mod tests {
             let chat = sample_ids()[0].to_owned();
             let conversation = app.conversations.get_mut(&chat).unwrap();
             let mut document = conversation.message("ada-doc").unwrap().clone();
+            let file = std::path::Path::new("synthetic-selection-document.pdf");
             if let Content::Document { media, .. } = &mut document.content {
                 // Exercise the downloaded-file control that normally opens a PDF.
-                media.path = Some(std::path::PathBuf::from("synthetic-selection-document.pdf"));
+                media.path = Some(file.to_owned());
             }
             document.from_me = true;
             document.timestamp = crate::util::now();
@@ -13475,6 +13476,23 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
             app.attach(&ctx);
+            for _ in 0..3 {
+                render(&mut app, &ctx);
+            }
+            // The missing file's preview fails off this thread, and its card
+            // then gives up the preview's room: wait for that, or the rows
+            // move in the middle of a click.
+            let started = std::time::Instant::now();
+            while matches!(
+                crate::pdf::preview(&ctx, file, 64, 1.0),
+                crate::pdf::Preview::Pending
+            ) {
+                assert!(
+                    started.elapsed() < std::time::Duration::from_secs(30),
+                    "the preview of a missing file fails"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             for _ in 0..3 {
                 render(&mut app, &ctx);
             }
