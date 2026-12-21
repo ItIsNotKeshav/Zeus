@@ -533,6 +533,36 @@ which the header opens. **Copy text** copies a document's or a
 presentation's text. The older .doc, .xls and .ppt formats, and files over
 100 MB, open in their default app, as do other documents.
 
+### Documents in their own window
+
+The pop-out button in a document's header moves it into a window of its own,
+at the place and zoom you were reading at. The next one you pop out joins that
+window as a tab, whatever its kind: PDFs, Markdown, Word, Excel and PowerPoint
+files sit side by side. Hold Shift while clicking the button for a second
+window instead. The message menu does the same without opening the document
+first: **Open in new tab** (while a document window is open) and **Open in new
+window**. A file linked from a document opens as a tab beside it.
+
+Drag a tab along its row to reorder it, or onto an edge of a document to split
+the window there: left, right, above or below. Each part has its own tabs and
+can be split again; the window grows if it needs the room. Drop a tab in the
+middle of a document to add it to that part's tabs, on another document window
+to move it there, or outside them all to give it a window of its own. Drag the
+handle between two parts to resize them, or double-click it to even them out.
+The button at the end of a row of tabs, and a tab's right-click menu, split
+without dragging: they open the same document a second time, so you can read
+two places in it at once. On Wayland, where an app cannot see where its other
+windows are, use a tab's menu to move it to another window.
+
+Click a tab's X, or the tab with the middle mouse button, to close it. A part
+whose last tab closes gives its room to the one beside it, and the window
+closes with its last tab. Keys work on the part you clicked last, which has the
+coloured outline: Ctrl+W closes the tab, Ctrl+Tab and Ctrl+Shift+Tab (or
+Ctrl+Page Down and Page Up) step through them, Ctrl+1 to 8 pick one and Ctrl+9
+the last, Ctrl+\\ splits to the right and Ctrl+Shift+\\ below, F6 goes to the
+next part, and Escape puts back a tab you are dragging. Up to 8 windows and 32
+tabs can be open; past that, the oldest tab that is not on show closes.
+
 A motion photo has a play button in its corner. Click it to download the short
 clip to the local cache and play it over the photo, muted and in a loop; click
 again to return to the photo. In the viewer, the play button in the header

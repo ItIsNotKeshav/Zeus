@@ -19,6 +19,9 @@ pub(crate) const HEADER: f32 = 56.0;
 /// tall, under the title.
 pub(crate) const ONE_ROW: f32 = 700.0;
 pub(crate) const TOOLS_ROW: f32 = 48.0;
+/// Height of the header in a tab of a document window: always one row, since
+/// the tab above it holds the name and closes the document.
+pub(crate) const TAB_HEADER: f32 = 48.0;
 /// Room between the window's edges and the header's first and last button.
 pub(crate) const EDGE: f32 = 14.0;
 /// Height of the header's round button and of its capsules.
@@ -153,10 +156,12 @@ pub(crate) struct Back {
 pub(crate) struct Bar {
     /// Room before the round button, past the window's own buttons.
     pub inset: f32,
-    pub back: Back,
+    /// Left out in a tab, whose own X closes it.
+    pub back: Option<Back>,
     pub zoom: Option<Zoom>,
     /// Capsules of tools, left to right; empty ones are left out.
     pub groups: Vec<Vec<Tool>>,
+    /// Empty in a tab, which carries the name itself.
     pub title: String,
     pub byline: Option<String>,
     /// What the header is drawn on, which the scrolling title fades into.
@@ -302,27 +307,30 @@ pub(crate) fn show(
     actions: &mut Vec<Action>,
 ) {
     let area = ui.max_rect();
-    let row = Rect::from_min_size(area.min, vec2(area.width(), HEADER));
+    let row = Rect::from_min_size(area.min, vec2(area.width(), HEADER.min(area.height())));
     let two_rows = area.height() > HEADER;
     let place = |left: f32, width: f32, y: f32| {
         Rect::from_min_size(pos2(left, y - CAPSULE / 2.0), vec2(width, CAPSULE))
     };
-    let back = place(row.left() + bar.inset, CAPSULE, row.center().y);
-    let mut corner = ui.new_child(UiBuilder::new().max_rect(back));
-    if theme::circle_button(
-        &mut corner,
-        bar.back.icon,
-        CAPSULE,
-        capsule_fill(palette),
-        palette.surface_hover,
-        palette.text,
-        &bar.back.hint,
-    )
-    .clicked()
-    {
-        actions.extend(bar.back.actions);
+    let mut left = row.left() + bar.inset;
+    if let Some(back) = bar.back {
+        let rect = place(left, CAPSULE, row.center().y);
+        let mut corner = ui.new_child(UiBuilder::new().max_rect(rect));
+        if theme::circle_button(
+            &mut corner,
+            back.icon,
+            CAPSULE,
+            capsule_fill(palette),
+            palette.surface_hover,
+            palette.text,
+            &back.hint,
+        )
+        .clicked()
+        {
+            actions.extend(back.actions);
+        }
+        left = rect.right() + theme::SPACE_S;
     }
-    let mut left = back.right();
     let mut right = row.right() - EDGE;
 
     if let Some(zoom) = bar.zoom {
@@ -331,7 +339,7 @@ pub(crate) fn show(
             right -= width;
             place(right, width, row.center().y)
         } else {
-            left += theme::SPACE_S + width;
+            left += width;
             place(left - width, width, row.center().y)
         };
         zoom_capsule(ui, palette, locale, rect, zoom, actions);
@@ -359,13 +367,32 @@ pub(crate) fn show(
         x += width + theme::SPACE_S;
     }
 
-    let line = |size| ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(size)));
-    let height = line(theme::TEXT_BODY)
-        + bar
-            .byline
-            .as_ref()
-            .map_or(0.0, |_| line(theme::TEXT_CAPTION));
     let span = title_span(area.x_range(), left, right);
+    // A narrow tab leaves its page or line count out rather than scroll it.
+    if bar.title.is_empty()
+        && bar.byline.as_ref().is_none_or(|line| {
+            let line = crate::ui::widgets::line(
+                ui,
+                line,
+                theme::regular(theme::TEXT_CAPTION),
+                palette.secondary,
+                f32::INFINITY,
+                1,
+            );
+            line.size().x > span.span()
+        })
+    {
+        return;
+    }
+    let line = |size| ui.fonts_mut(|fonts| fonts.row_height(&theme::regular(size)));
+    let height = if bar.title.is_empty() {
+        0.0
+    } else {
+        line(theme::TEXT_BODY)
+    } + bar
+        .byline
+        .as_ref()
+        .map_or(0.0, |_| line(theme::TEXT_CAPTION));
     let middle = egui::Rangef::new(row.center().y - height / 2.0, row.center().y + height / 2.0);
     let mut words = ui.new_child(
         UiBuilder::new()
@@ -374,7 +401,8 @@ pub(crate) fn show(
     );
     words.spacing_mut().item_spacing.y = 0.0;
     let lines = [
-        Some((&bar.title, theme::semibold(theme::TEXT_BODY), palette.text)),
+        (!bar.title.is_empty())
+            .then(|| (&bar.title, theme::semibold(theme::TEXT_BODY), palette.text)),
         bar.byline
             .as_ref()
             .map(|line| (line, theme::regular(theme::TEXT_CAPTION), palette.secondary)),
@@ -465,6 +493,15 @@ mod tests {
         // The second row holds the tools across a 380 point window.
         let tools = capsule_width(2) + theme::SPACE_S + capsule_width(3);
         assert!(tools <= 380.0 - 2.0 * EDGE, "{tools}");
+        // A tab's one row holds a Markdown file's five tools and the zoom in
+        // the narrowest pane of a split.
+        let tab = 2.0 * EDGE
+            + zoom_width()
+            + theme::SPACE_S
+            + capsule_width(3)
+            + theme::SPACE_S
+            + capsule_width(2);
+        assert!(tab <= crate::app::documents::MIN_PANE.x, "{tab}");
         // The first row, back and zoom at the edges, leaves the title room.
         assert!(EDGE + CAPSULE + zoom_width() + EDGE + 2.0 * theme::SPACE_L < 380.0);
     }

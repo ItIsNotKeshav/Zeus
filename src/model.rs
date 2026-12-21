@@ -3507,20 +3507,23 @@ pub enum Action {
     ClosePdf,
     /// Closes the Markdown reader's card.
     CloseMarkdown,
-    /// Moves the document on the card (a PDF or Markdown) into a window of
-    /// its own, so several can be open at once.
+    /// Moves the document on the card into a tab of a pop-out window: the
+    /// one used last, or a new one when none is open or Shift is held.
     PopOutDocument,
-    /// Opens a downloaded document from a chat straight in a window of its
-    /// own: a PDF or Markdown, anything else in its default app.
+    /// Opens a downloaded document from a chat straight in a tab of a pop-out
+    /// window: a PDF, Markdown or an Office file, anything else in its
+    /// default app.
     OpenDocumentWindow {
         path: PathBuf,
         title: String,
         mime: String,
         chat: ChatId,
         message: String,
+        /// In a window of its own rather than the one used last.
+        new_window: bool,
     },
-    /// Closes a document's window, by its number.
-    CloseDocumentWindow(u64),
+    /// What a pop-out window's tabs and panes ask for.
+    DocumentWindow(crate::app::documents::DocCommand),
     /// Switches the Markdown reader between the text and its source.
     ToggleMarkdownSource,
     /// Zooms the Markdown reader's text by a factor; 0 sets it back to its

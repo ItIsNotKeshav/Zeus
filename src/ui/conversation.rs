@@ -8568,6 +8568,7 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
         gettext(locale, "Copy file"),
         gettext(locale, "Save as…"),
         gettext(locale, "Show in folder"),
+        gettext(locale, "Open in new tab"),
         gettext(locale, "Open in new window"),
         gettext(locale, "Open in default app"),
         gettext(locale, "Downloading…"),
@@ -9264,12 +9265,34 @@ fn context_menu(
         match &media.path {
             Some(path) => {
                 // A document reads in Zeus on a click; the menu also opens it
-                // in a window of its own, or in the system's app for it.
+                // in a pop-out window (a tab of the one that is open, or a
+                // window of its own), or in the system's app for it.
                 if let Content::Document { file_name, .. } = &message.content {
                     let readable = media.mime.eq_ignore_ascii_case("application/pdf")
                         || file_name.to_ascii_lowercase().ends_with(".pdf")
                         || crate::markdown::is_markdown(file_name, &media.mime)
                         || crate::office::kind_of(file_name, &media.mime).is_some();
+                    let mut open = |new_window| {
+                        actions.push(Action::OpenDocumentWindow {
+                            path: path.clone(),
+                            title: attachment_name(&message.content, path),
+                            mime: media.mime.clone(),
+                            chat: chat.clone(),
+                            message: message.id.clone(),
+                            new_window,
+                        });
+                    };
+                    if readable
+                        && super::documents::any_open(ui.ctx())
+                        && widgets::menu_item(
+                            ui,
+                            &palette,
+                            Some(Icon::FileText),
+                            &crate::i18n::gettext(view.locale, "Open in new tab"),
+                        )
+                    {
+                        open(false);
+                    }
                     if readable
                         && widgets::menu_item(
                             ui,
@@ -9278,13 +9301,7 @@ fn context_menu(
                             &crate::i18n::gettext(view.locale, "Open in new window"),
                         )
                     {
-                        actions.push(Action::OpenDocumentWindow {
-                            path: path.clone(),
-                            title: attachment_name(&message.content, path),
-                            mime: media.mime.clone(),
-                            chat: chat.clone(),
-                            message: message.id.clone(),
-                        });
+                        open(true);
                     }
                     if widgets::menu_item(
                         ui,

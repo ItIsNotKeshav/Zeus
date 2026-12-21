@@ -73,6 +73,9 @@ const CACHE_PAGES: usize = 32;
 /// Seconds a zoom must rest before pages are rendered at the new size; until
 /// then the pages already held are stretched.
 const ZOOM_SETTLE: f64 = 0.18;
+/// How long a document behind another tab keeps its pages' pictures, in
+/// seconds.
+const REST: f64 = 20.0;
 /// Stack for the worker threads: a deeply nested file recurses.
 const STACK: usize = 16 << 20;
 /// Largest PDF the in-app viewer opens; larger files open in the system
@@ -1284,10 +1287,15 @@ pub struct Viewer {
     /// A place to scroll to once the pages are known: where this document
     /// was left the last time it was open.
     pub restore: Option<Vec2>,
+    /// How wide the view was when `offset` or `restore` was read off it, 0
+    /// when that is not known.
+    pub laid_width: f32,
+    /// Since when the viewer has been behind another tab.
+    resting: Option<f64>,
     /// Until the view first draws it, so its flight starts from the message.
     pub fresh: bool,
-    /// Set when the viewer shows in a window of its own, to keep its view
-    /// state apart from the same document's card.
+    /// Set when the viewer shows in a document window, to its tab's number,
+    /// to keep its view state apart from the same document's card.
     pub window: Option<u64>,
 }
 
@@ -1341,6 +1349,8 @@ impl Viewer {
             scroll_to: None,
             offset: Vec2::ZERO,
             restore: None,
+            laid_width: 0.0,
+            resting: None,
             fresh: true,
             window: None,
         }
@@ -1395,6 +1405,26 @@ impl Viewer {
     /// rendered again.
     pub fn zooming(&self, now: f64) -> bool {
         now - self.zoomed_at < ZOOM_SETTLE
+    }
+
+    /// Called for a frame the viewer is not drawn in, behind another tab: once
+    /// it has been so for a while, its pages' pictures are let go. Until then
+    /// they stay, so a tab gone back to shows them at once.
+    pub fn rest(&mut self, ctx: &egui::Context, now: f64) {
+        let since = *self.resting.get_or_insert(now);
+        let left = REST - (now - since);
+        if left <= 0.0 {
+            if self.texture_bytes() > 0 {
+                self.exchange(ctx, &[], 0..0, now);
+            }
+        } else if self.texture_bytes() > 0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+        }
+    }
+
+    /// Called for a frame the viewer is drawn in.
+    pub fn wake(&mut self) {
+        self.resting = None;
     }
 
     /// One frame's exchange with the worker: takes what came back, asks for

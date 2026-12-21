@@ -765,11 +765,11 @@ fn header(
     let bar = Bar {
         // The window's own buttons stand in this corner on macOS and GNOME.
         inset: EDGE.max(theme::traffic_light_inset(ui.ctx())),
-        back: Back {
+        back: Some(Back {
             icon: Icon::ChevronLeft,
             hint: gettext("Close preview (Esc)").into_owned(),
             actions: vec![Action::CloseImagePreview],
-        },
+        }),
         zoom,
         groups,
         title,
