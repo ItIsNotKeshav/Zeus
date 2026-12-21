@@ -1196,8 +1196,11 @@ fn header(app: &mut App, ui: &mut egui::Ui, chat: &Chat, pane: Pane) -> Rect {
                             if widgets::menu_item_inset(ui, &palette, info_label.as_ref()) {
                                 app.actions.push(Action::OpenInfo(chat.id.clone()));
                             }
-                            if widgets::menu_item_inset(ui, &palette, select_messages_label.as_ref())
-                            {
+                            if widgets::menu_item_inset(
+                                ui,
+                                &palette,
+                                select_messages_label.as_ref(),
+                            ) {
                                 app.actions.push(Action::StartSelection);
                             }
                             if widgets::menu_item(
@@ -9161,11 +9164,7 @@ fn context_menu(
         actions.push(Action::OpenInReader(link.clone()));
     }
     if crate::app::can_select(&message.content)
-        && widgets::menu_item_inset(
-            ui,
-            &palette,
-            &crate::i18n::gettext(view.locale, "Select"),
-        )
+        && widgets::menu_item_inset(ui, &palette, &crate::i18n::gettext(view.locale, "Select"))
     {
         if matches!(origin, MenuOrigin::List) {
             actions.push(Action::OpenMessage {
