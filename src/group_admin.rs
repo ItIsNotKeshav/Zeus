@@ -88,6 +88,8 @@ impl Permission {
 pub enum MemberChange {
     Promote,
     Demote,
+    /// Send them the group's recent messages, while WhatsApp still allows it.
+    ShareHistory,
     Remove,
 }
 
@@ -96,6 +98,7 @@ impl MemberChange {
         match self {
             Self::Promote => "promote",
             Self::Demote => "demote",
+            Self::ShareHistory => "share history",
             Self::Remove => "remove",
         }
     }
@@ -115,7 +118,14 @@ pub struct Roles {
     pub manage: bool,
     pub admins: Vec<String>,
     pub creators: Vec<String>,
+    /// Whether we may share the group's recent messages, and with whom.
+    pub shares_history: bool,
+    pub newcomers: Vec<String>,
 }
+
+/// How long after joining WhatsApp still lets someone be sent the recent
+/// messages: its own default. WhatsApp checks it again when asked.
+pub const NEWCOMER_SECS: i64 = 30 * 24 * 60 * 60;
 
 impl Roles {
     pub fn of(chat: &Chat) -> Self {
@@ -124,6 +134,19 @@ impl Roles {
             manage: chat.can_manage_group(),
             admins: settings.map(|s| s.admins.clone()).unwrap_or_default(),
             creators: settings.map(|s| s.super_admins.clone()).unwrap_or_default(),
+            // A disappearing message must not outlive its timer in someone
+            // else's copy, so such groups share nothing.
+            shares_history: chat.can_share_history() && chat.disappearing_timer().is_none(),
+            newcomers: settings
+                .map(|s| {
+                    let since = crate::util::now() - NEWCOMER_SECS;
+                    s.newcomers
+                        .iter()
+                        .filter(|(_, joined)| *joined >= since)
+                        .map(|(id, _)| id.clone())
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -132,15 +155,22 @@ impl Roles {
     }
 
     pub fn changes(&self, member: &str, ours: &[&str]) -> Vec<MemberChange> {
-        if !self.manage || ours.contains(&member) || self.creators.iter().any(|id| id == member) {
+        if ours.contains(&member) {
             return Vec::new();
         }
-        let role = if self.is_admin(member) {
-            MemberChange::Demote
-        } else {
-            MemberChange::Promote
-        };
-        vec![role, MemberChange::Remove]
+        let mut changes = Vec::new();
+        if self.shares_history && self.newcomers.iter().any(|id| id == member) {
+            changes.push(MemberChange::ShareHistory);
+        }
+        if self.manage && !self.creators.iter().any(|id| id == member) {
+            changes.push(if self.is_admin(member) {
+                MemberChange::Demote
+            } else {
+                MemberChange::Promote
+            });
+            changes.push(MemberChange::Remove);
+        }
+        changes
     }
 }
 
@@ -285,6 +315,8 @@ pub enum HistoryShare {
     Unsupported,
     /// No recent text message could be shared.
     NothingToShare,
+    /// They joined too long ago, or were sent the messages already.
+    TooLate,
     /// Sharing was tried and did not go through.
     Failed,
 }
@@ -330,9 +362,14 @@ impl HistoryShare {
                 "There were no recent text messages to share with the new members.",
             )
             .into_owned(),
+            Self::TooLate => gettext(
+                locale,
+                "WhatsApp shares recent messages once, and only with people who joined lately.",
+            )
+            .into_owned(),
             Self::Failed => gettext(
                 locale,
-                "The new members were added, but the recent messages could not be shared.",
+                "Could not share the recent messages. Try again from the member's menu in the group's info.",
             )
             .into_owned(),
         }
@@ -380,6 +417,8 @@ pub fn changed_message(locale: Locale, change: MemberChange, name: &str) -> Stri
         MemberChange::Promote => gettext(locale, "{name} is now a group admin."),
         MemberChange::Demote => gettext(locale, "{name} is no longer a group admin."),
         MemberChange::Remove => gettext(locale, "{name} was removed from the group."),
+        // Its toast says how many messages went (`HistoryShare::message`).
+        MemberChange::ShareHistory => return String::new(),
     }
     .replace("{name}", name)
 }
@@ -459,6 +498,41 @@ mod tests {
         assert!(member_changes(&chat, "9@s.whatsapp.net", &ours).is_empty());
         chat.admin = false;
         assert!(member_changes(&chat, "2@s.whatsapp.net", &ours).is_empty());
+    }
+
+    #[test]
+    fn the_member_menu_shares_history_with_newcomers_only() {
+        let mut chat = group(false);
+        let now = crate::util::now();
+        chat.group_settings = Some(GroupSettings {
+            members_share_history: true,
+            newcomers: vec![
+                ("1@s.whatsapp.net".into(), now - 60),
+                ("2@s.whatsapp.net".into(), now - NEWCOMER_SECS - 60),
+            ],
+            ..GroupSettings::default()
+        });
+        assert_eq!(
+            member_changes(&chat, "1@s.whatsapp.net", &[]),
+            [MemberChange::ShareHistory],
+            "a member who may share is offered that alone"
+        );
+        assert!(member_changes(&chat, "2@s.whatsapp.net", &[]).is_empty());
+        assert!(member_changes(&chat, "1@s.whatsapp.net", &["1@s.whatsapp.net"]).is_empty());
+        chat.ephemeral_expiration = Some(86_400);
+        assert!(member_changes(&chat, "1@s.whatsapp.net", &[]).is_empty());
+        chat.ephemeral_expiration = None;
+        chat.group_settings.as_mut().unwrap().members_share_history = false;
+        assert!(member_changes(&chat, "1@s.whatsapp.net", &[]).is_empty());
+        chat.admin = true;
+        assert_eq!(
+            member_changes(&chat, "1@s.whatsapp.net", &[]),
+            [
+                MemberChange::ShareHistory,
+                MemberChange::Promote,
+                MemberChange::Remove
+            ]
+        );
     }
 
     #[test]

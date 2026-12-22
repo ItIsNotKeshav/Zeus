@@ -1689,6 +1689,8 @@ pub enum Event {
         permission: crate::group_admin::Permission,
         result: Result<(), crate::group_admin::Failure>,
     },
+    /// `MemberChange::ShareHistory` finished.
+    GroupHistoryShared(crate::group_admin::HistoryShare),
     /// `Command::ChangeGroupMember` finished.
     GroupMemberChanged {
         chat: ChatId,
@@ -1788,6 +1790,11 @@ pub enum GroupAnswer {
         result: Result<Vec<MemberAnswer>, crate::group_admin::Failure>,
         /// What became of sharing the group's recent messages, when asked.
         history: Option<crate::group_admin::HistoryShare>,
+    },
+    /// The recent messages were shared with a member who had joined, or not.
+    HistoryShared {
+        member: ChatId,
+        result: crate::group_admin::HistoryShare,
     },
     Permission {
         permission: crate::group_admin::Permission,

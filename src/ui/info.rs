@@ -3230,6 +3230,10 @@ fn member_menu_item(
             Icon::ShieldOff,
             crate::i18n::gettext(locale, "Dismiss as admin").into_owned(),
         ),
+        MemberChange::ShareHistory => (
+            Icon::Forward,
+            crate::i18n::gettext(locale, "Share recent messages").into_owned(),
+        ),
         MemberChange::Remove => (
             Icon::UserMinus,
             crate::i18n::gettext(locale, "Remove from group").into_owned(),
