@@ -622,17 +622,30 @@ fn pdf_keys(app: &mut App, ctx: &egui::Context) {
     app.actions.extend(actions);
 }
 
-/// Handles keys while a Markdown document is open: no chat shortcut runs.
-/// Escape closes it, Ctrl+U switches to its source and back, and +, - and 0
+/// Handles keys while a Markdown document (or a Word, Excel or PowerPoint
+/// file) is open: no chat shortcut runs. Escape closes the search, then the
+/// document; Ctrl+F searches, Ctrl+U switches to its source and back, and
+/// +, - and 0
 /// zoom its text as the media viewer zooms a picture; the arrows,
 /// Page Up and Down, Space, Home and End are left for it to scroll by, and
 /// Ctrl+C for the text swept in it.
 fn markdown_keys(app: &mut App, ctx: &egui::Context) {
     let typing = ctx.text_edit_focused();
+    let searching = app
+        .markdown_viewer
+        .as_ref()
+        .is_some_and(|reader| reader.search.open);
     let mut actions = Vec::new();
     ctx.input_mut(|input| {
         if input.consume_key(Modifiers::NONE, Key::Escape) {
-            actions.push(Action::CloseMarkdown);
+            actions.push(if searching {
+                Action::CloseMarkdownSearch
+            } else {
+                Action::CloseMarkdown
+            });
+        }
+        if input.consume_key(Modifiers::COMMAND, Key::F) {
+            actions.push(Action::FindInMarkdown);
         }
         if input.consume_key(Modifiers::COMMAND, Key::U) {
             actions.push(Action::ToggleMarkdownSource);
@@ -643,9 +656,13 @@ fn markdown_keys(app: &mut App, ctx: &egui::Context) {
                 .map(super::viewer_bar::markdown_zoom),
         );
         if !typing {
-            // Copy stays, for the text swept in the document.
+            // Copy stays, for the text swept in the document, and so does
+            // what is typed while the search opens: its field takes it once
+            // drawn, so letters typed straight after Ctrl+F are kept.
             input.events.retain(|event| {
-                matches!(event, egui::Event::Copy) || !crate::image_preview::consumes_key(event)
+                matches!(event, egui::Event::Copy)
+                    || (searching && matches!(event, egui::Event::Text(_) | egui::Event::Paste(_)))
+                    || !crate::image_preview::consumes_key(event)
             });
         }
     });
@@ -1305,6 +1322,64 @@ mod tests {
         app.search.clear();
         escape(&mut app, &ctx);
         assert!(matches!(app.actions.as_slice(), [Action::CloseChat]));
+    }
+
+    #[test]
+    fn escape_closes_a_readers_search_before_the_reader() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        )
+        .0;
+        let path = root.path().join("notes.md");
+        std::fs::write(&path, "# Notes\n\nSome text.\n").unwrap();
+        let mut reader =
+            crate::markdown::Reader::open(path, "notes.md".into(), "chat".into(), String::new())
+                .unwrap();
+        let ctx = egui::Context::default();
+        reader.find(&ctx);
+        app.markdown_viewer = Some(reader);
+        escape(&mut app, &ctx);
+        assert!(matches!(
+            app.actions.as_slice(),
+            [Action::CloseMarkdownSearch]
+        ));
+        app.actions.clear();
+        app.markdown_viewer.as_mut().unwrap().close_search();
+        escape(&mut app, &ctx);
+        assert!(matches!(app.actions.as_slice(), [Action::CloseMarkdown]));
+    }
+
+    #[test]
+    fn letters_typed_as_a_readers_search_opens_reach_its_field() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = App::headless(
+            crate::paths::AppDirs::under(root.path()),
+            crate::settings::Settings::default(),
+        )
+        .0;
+        let path = root.path().join("notes.md");
+        std::fs::write(&path, "Some text.\n").unwrap();
+        let mut reader =
+            crate::markdown::Reader::open(path, "notes.md".into(), "chat".into(), String::new())
+                .unwrap();
+        let ctx = egui::Context::default();
+        reader.find(&ctx);
+        app.markdown_viewer = Some(reader);
+        let mut kept = Vec::new();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events: vec![egui::Event::Text("d".into())],
+                ..Default::default()
+            },
+            |ui| {
+                handle(&mut app, ui.ctx());
+                kept = ui.ctx().input(|input| input.events.clone());
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(kept, [egui::Event::Text("d".into())]);
     }
 
     #[test]

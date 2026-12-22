@@ -132,12 +132,13 @@ impl App {
         &mut self,
         path: PathBuf,
         title: String,
+        office: Option<crate::office::Kind>,
         chat: ChatId,
         message: String,
         ctx: &egui::Context,
     ) {
         let title = title_or_name(title, &path);
-        match crate::markdown::Reader::open(path.clone(), title, chat, message) {
+        match read(path.clone(), title, office, chat, message, ctx) {
             Ok(reader) => {
                 self.markdown_viewer = Some(reader);
                 self.markdown_retired = None;
@@ -252,11 +253,12 @@ impl App {
         }
         let title = title_or_name(title, &path);
         let id = self.next_window();
+        let office = office_kind(&path, &title, mime);
         let markdown = path.is_file()
             && (crate::markdown::is_markdown(&title, mime)
                 || crate::markdown::is_markdown(&path.to_string_lossy(), ""));
-        if markdown {
-            match crate::markdown::Reader::open(path.clone(), title, chat, message) {
+        if markdown || office.is_some() {
+            match read(path.clone(), title, office, chat, message, ctx) {
                 Ok(mut reader) => {
                     reader.window = Some(id);
                     self.add_window(id, Doc::Markdown(reader));
@@ -350,6 +352,32 @@ impl App {
                 | Action::OpenDocumentWindow { .. }
                 | Action::CloseDocumentWindow(_)
         )
+    }
+}
+
+/// The Office kind of the file at `path`, sent as `title` and `mime`, when
+/// the reader reads it.
+pub(super) fn office_kind(path: &Path, title: &str, mime: &str) -> Option<crate::office::Kind> {
+    if !path.is_file() {
+        return None;
+    }
+    crate::office::kind_of(title, mime)
+        .or_else(|| crate::office::kind_of(&path.to_string_lossy(), ""))
+}
+
+/// Reads a Markdown file, or an Office file of `office`'s kind, into the
+/// reader.
+fn read(
+    path: PathBuf,
+    title: String,
+    office: Option<crate::office::Kind>,
+    chat: ChatId,
+    message: String,
+    ctx: &egui::Context,
+) -> std::io::Result<crate::markdown::Reader> {
+    match office {
+        Some(kind) => crate::markdown::Reader::open_office(path, title, chat, message, kind, ctx),
+        None => crate::markdown::Reader::open(path, title, chat, message),
     }
 }
 
