@@ -265,6 +265,16 @@ to stop it before that: nothing is sent, and its caption returns to an empty
 message box. Text goes out at once, so there is nothing to stop; delete the
 message for everyone instead.
 
+Phones play only one kind of video: an MP4 with H.264 pictures and AAC sound.
+Zeus sends such a file as it is and converts any other, such as an MKV or MOV
+recording or an HEVC clip, on this computer first, while the ring turns. A
+converted video is at most 1920 pixels on its longest side. Windows converts
+with its own encoder, reading every format it has a decoder for; HEVC and AV1
+may need Microsoft's **HEVC Video Extensions** or **AV1 Video Extension**.
+Otherwise, and on Linux and macOS, Zeus uses `ffmpeg` if it is installed. A
+video that cannot be converted goes as a document, so it arrives as the
+original file.
+
 With exactly one supported photo (JPEG, PNG, or WebP) staged, select
 the **View once** icon (a 1 inside a dashed circle) beside Send. It lights up
 when enabled, and sends the photo as a WhatsApp view-once message. You can still
