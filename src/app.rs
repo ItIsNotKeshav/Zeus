@@ -8957,8 +8957,13 @@ impl App {
                 message,
                 new_window,
             } => {
-                self.open_document_window(path, title, &mime, chat, message, new_window, ctx);
+                self.open_document_window(path, title, &mime, chat, message, new_window, true, ctx);
             }
+            Action::OpenDocumentsTogether {
+                chat,
+                documents,
+                new_window,
+            } => self.open_documents_together(&chat, documents, new_window, ctx),
             Action::DocumentWindow(command) => self.document_window_command(command, ctx),
             Action::ClosePdf => {
                 if let Some(viewer) = self.pdf_viewer.take() {

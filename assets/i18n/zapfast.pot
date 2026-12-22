@@ -852,6 +852,10 @@ msgstr ""
 msgid "Open in new tab"
 msgstr ""
 
+#: src/ui/conversation.rs
+msgid "Open together"
+msgstr ""
+
 #: src/ui/conversation.rs src/ui/pdf.rs src/ui/markdown.rs
 msgid "Open in default app"
 msgstr ""

@@ -751,6 +751,10 @@ msgstr "Apri in una nuova finestra"
 msgid "Open in new tab"
 msgstr "Apri in una nuova scheda"
 
+#: src/ui/conversation.rs
+msgid "Open together"
+msgstr "Apri insieme"
+
 msgid "Open in default app"
 msgstr "Apri nell’app predefinita"
 

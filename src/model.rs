@@ -3289,6 +3289,16 @@ impl PinFor {
     }
 }
 
+/// A downloaded document in a chat that Zeus can show itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatDocument {
+    pub path: PathBuf,
+    /// The name and MIME type it was sent with.
+    pub title: String,
+    pub mime: String,
+    pub message: String,
+}
+
 /// Actions queued by views and applied after drawing.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
@@ -3599,6 +3609,14 @@ pub enum Action {
         chat: ChatId,
         message: String,
         /// In a window of its own rather than the one used last.
+        new_window: bool,
+    },
+    /// Opens several downloaded documents of a chat as tabs of one pop-out
+    /// window, the first on show.
+    OpenDocumentsTogether {
+        chat: ChatId,
+        documents: Vec<ChatDocument>,
+        /// In a window of their own rather than the one used last.
         new_window: bool,
     },
     /// What a pop-out window's tabs and panes ask for.
