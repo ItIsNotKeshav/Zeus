@@ -1490,10 +1490,13 @@ impl Reader {
         }
     }
 
-    /// A file named relative to the document's folder (or absolutely), when
-    /// it exists.
+    /// A file named relative to the document's folder (or absolutely, but
+    /// never on another computer), when it exists.
     pub fn local(&self, name: &str) -> Option<PathBuf> {
         let name = percent_decode(name);
+        if names_a_share(&name) {
+            return None;
+        }
         let path = Path::new(&name);
         let path = if path.is_absolute() {
             path.to_path_buf()
@@ -1515,6 +1518,22 @@ pub enum Target {
     Web(String),
     File(PathBuf),
     Nowhere,
+}
+
+/// Whether `name` starts as a Windows network or device path does
+/// (`\\host\share`, `//host/share`). Only looking for such a file signs in
+/// to the host it names.
+fn names_a_share(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    let mut slash = || matches!(bytes.next(), Some(b'/' | b'\\'));
+    slash() && slash()
+}
+
+/// Whether `name` is a path from the document's own folder: no root, drive,
+/// network share or device, on any platform.
+pub(crate) fn is_relative(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    !matches!(bytes.first(), None | Some(b'/' | b'\\')) && bytes.get(1) != Some(&b':')
 }
 
 /// Turns `%20` and the like back into the bytes they stand for. Works on
@@ -1546,6 +1565,28 @@ pub(crate) fn percent_decode(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Looking for a file on a share signs in to the computer it names, so a
+    /// document never leads there.
+    #[test]
+    fn a_path_to_another_computer_is_never_followed() {
+        for name in [
+            r"\\host\share\a.png",
+            "//host/share/a.png",
+            r"\/host\a",
+            r"\\?\UNC\h\s",
+        ] {
+            assert!(names_a_share(name), "{name}");
+            assert!(!is_relative(name), "{name}");
+        }
+        for name in ["/etc/hosts", r"C:\a.png", "C:a.png", r"\a.png", ""] {
+            assert!(!names_a_share(name), "{name}");
+            assert!(!is_relative(name), "{name}");
+        }
+        for name in ["a.png", "images/a.png", "../a.png", "./a b.png"] {
+            assert!(is_relative(name), "{name}");
+        }
+    }
 
     /// A pinch zooms in many small factors a frame; they add up, stay inside
     /// the reader's range, and 0 goes back to the usual size.

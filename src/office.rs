@@ -381,10 +381,12 @@ fn extent(element: &quick_xml::events::BytesStart<'_>) -> Option<[f32; 2]> {
     Some([side(b"cx")?, side(b"cy")?])
 }
 
-/// The extension a picture is drawn under, when the app draws it.
+/// The extension a picture is drawn under, when the app draws it. Not SVG:
+/// its renderer reads whatever file or network share an `<image>` in it
+/// names. Office keeps a PNG beside each SVG, and names that one first.
 fn drawable(name: &str) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
-    ["png", "jpg", "jpeg", "gif", "webp", "svg"]
+    ["png", "jpg", "jpeg", "gif", "webp"]
         .into_iter()
         .find(|extension| {
             lower
@@ -623,6 +625,15 @@ mod tests {
         assert_eq!(extent(&element("-5", "457200")), None);
         assert_eq!(extent(&element("914400", "lots")), None);
         assert_eq!(extent(&element("914400", "99999999999")), None);
+    }
+
+    /// An SVG can name any file on this computer or a share on a network, and
+    /// the renderer would open it.
+    #[test]
+    fn a_picture_that_can_name_other_files_is_not_drawn() {
+        assert_eq!(drawable("word/media/image1.PNG"), Some("png"));
+        assert_eq!(drawable("word/media/image1.svg"), None);
+        assert_eq!(drawable("word/media/image1.SVG"), None);
     }
 
     #[test]
