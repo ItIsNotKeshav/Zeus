@@ -312,25 +312,27 @@ pub fn send_menu(app: &mut App, ui: &egui::Ui, chat: &str, send: &egui::Response
     if !app.settings.scheduled_messages || app.editing.is_some() || !app.pending.is_empty() {
         return;
     }
-    let mut held = false;
-    if send.is_pointer_button_down_on() {
-        let least = ui
-            .ctx()
-            .options(|options| options.input_options.max_click_duration);
-        let left = ui.input(|input| {
-            let since = input.pointer.press_start_time()?;
-            input
-                .pointer
-                .primary_down()
-                .then_some(least - (input.time - since))
-        });
-        if let Some(left) = left {
-            held = left < 0.0;
-            if !held {
-                // Nothing else redraws while the pointer rests.
-                ui.ctx().request_repaint_after_secs(left as f32 + 0.01);
-            }
-        }
+    // Not `is_pointer_button_down_on`: egui drops that once a press is too
+    // long for a click, which is when the menu is due.
+    let least = ui
+        .ctx()
+        .options(|options| options.input_options.max_click_duration);
+    let left = ui.input(|input| {
+        let pointer = &input.pointer;
+        let pressed = pointer.primary_down()
+            && pointer
+                .press_origin()
+                .is_some_and(|origin| send.rect.contains(origin));
+        let since = pointer.press_start_time().filter(|_| pressed)?;
+        Some(least - (input.time - since))
+    });
+    let left = left.filter(|_| send.contains_pointer());
+    let held = left.is_some_and(|left| left < 0.0);
+    if let Some(left) = left
+        && !held
+    {
+        // Nothing else redraws while the pointer rests.
+        ui.ctx().request_repaint_after_secs(left as f32 + 0.01);
     }
     let palette = app.palette;
     let schedule = crate::i18n::gettext(app.locale, "Schedule message");
