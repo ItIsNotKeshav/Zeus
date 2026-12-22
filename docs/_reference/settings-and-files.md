@@ -184,7 +184,8 @@ rows sits in its own white rounded card.
   the message field, with a scarf in the colour of their name; point at one to
   see whose it is. When someone writes, theirs throws a snowball. A reply throws it
   at the snowman of the person it answers and knocks it down; each message that
-  person writes next, other than a reply, puts one of its three balls back, and
+  person writes next puts one of its three balls back, and until it is whole it
+  breaks nobody else's;
   another chat or a restart starts whole. In a direct chat you stand on the
   left, and the other person on the right while they are online; theirs melts
   once they are not. WhatsApp does not say who is online in a group, nor of

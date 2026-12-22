@@ -158,21 +158,18 @@ impl People {
         }
     }
 
-    /// `from` wrote, replying to `to` if anyone. A reply throws at whoever it
-    /// answers. Anything else puts a ball back on a snowman that was knocked
-    /// down, and one that is whole throws into the open snow. Out of sight
-    /// (`seen`) nothing is thrown, but it is still built up.
+    /// `from` wrote, replying to `to` if anyone. A snowman that was knocked
+    /// down gets a ball back, and breaks nobody until it is whole. One that is
+    /// whole throws at whoever a reply answers, or else into the open snow.
+    /// Out of sight (not `seen`) nothing is thrown, but it is still built up.
     pub fn wrote(&mut self, from: &str, to: Option<&str>, seen: bool) {
-        let at = to.filter(|to| *to != from && self.all.iter().any(|person| person.id == *to));
-        if at.is_none()
-            && let Some(person) = self.all.iter_mut().find(|person| person.id == from)
+        let writer = self.all.iter_mut().find(|person| person.id == from);
+        if let Some(person) = writer
             && person.balls < WHOLE
         {
             person.balls += 1;
-            return;
-        }
-        if seen {
-            self.throw(from, at);
+        } else if seen {
+            self.throw(from, to);
         }
     }
 
