@@ -374,7 +374,7 @@ Frameless window away). Other desktops
 and X11 sessions keep the desktop's own frame.
 
 **Scheduled messages (beta)** adds **Schedule message** to the composer's **+**
-menu. Pick a day and a time (local time) and the text waits in the encrypted
+menu, and to the Send button when you right-click it or press and hold it. Pick a day and a time (local time) and the text waits in the encrypted
 archive. At that time Zeus puts it back in the chat's text box (after anything
 already typed there) and shows a notification; clicking it opens the chat.
 **Zeus never sends it for you**: you read it and press Send, because WhatsApp
