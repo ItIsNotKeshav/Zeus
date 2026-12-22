@@ -9,6 +9,7 @@
 use egui::{Align, Layout};
 
 use super::controls;
+use super::widgets::FrostedPopup;
 use crate::app::App;
 use crate::model::{Action, Dialog};
 use crate::scheduled::{self, Draft};
@@ -286,13 +287,65 @@ pub fn menu_items(app: &mut App, ui: &mut egui::Ui, chat: &str) {
     if super::widgets::menu_item(ui, &palette, Some(Icon::Clock), &label) {
         app.actions.push(Action::ComposeScheduled(chat.into()));
     }
-    let count = scheduled::of_chat(&app.scheduled, chat).count();
-    if count > 0 {
-        let label = crate::i18n::gettext(app.locale, "Scheduled ({count})")
-            .replace("{count}", &count.to_string());
-        if super::widgets::menu_item(ui, &palette, Some(Icon::Calendar), &label) {
-            app.actions
-                .push(Action::ShowDialog(Dialog::ScheduledMessages(chat.into())));
-        }
+    if let Some(label) = list_label(app, chat)
+        && super::widgets::menu_item(ui, &palette, Some(Icon::Calendar), &label)
+    {
+        app.actions
+            .push(Action::ShowDialog(Dialog::ScheduledMessages(chat.into())));
     }
+}
+
+/// The menu entry that lists the chat's reminders, when it has any.
+fn list_label(app: &App, chat: &str) -> Option<String> {
+    let count = scheduled::of_chat(&app.scheduled, chat).count();
+    (count > 0).then(|| {
+        crate::i18n::gettext(app.locale, "Scheduled ({count})")
+            .replace("{count}", &count.to_string())
+    })
+}
+
+/// The same entries over the Send button, on a right-click or once it is
+/// held, as on a phone. Egui takes a press that long for no click, so letting
+/// go does not send. Only text can be scheduled, so a message being edited or
+/// files waiting to go have no menu; nor is there one while the beta is off.
+pub fn send_menu(app: &mut App, ui: &egui::Ui, chat: &str, send: &egui::Response) {
+    if !app.settings.scheduled_messages || app.editing.is_some() || !app.pending.is_empty() {
+        return;
+    }
+    // Not `is_pointer_button_down_on`: egui drops that once a press is too
+    // long for a click, which is when the menu is due.
+    let least = ui
+        .ctx()
+        .options(|options| options.input_options.max_click_duration);
+    let left = ui.input(|input| {
+        let pointer = &input.pointer;
+        let pressed = pointer.primary_down()
+            && pointer
+                .press_origin()
+                .is_some_and(|origin| send.rect.contains(origin));
+        let since = pointer.press_start_time().filter(|_| pressed)?;
+        Some(least - (input.time - since))
+    });
+    let left = left.filter(|_| send.contains_pointer());
+    let held = left.is_some_and(|left| left < 0.0);
+    if let Some(left) = left
+        && !held
+    {
+        // Nothing else redraws while the pointer rests.
+        ui.ctx().request_repaint_after_secs(left as f32 + 0.01);
+    }
+    let palette = app.palette;
+    let schedule = crate::i18n::gettext(app.locale, "Schedule message");
+    let list = list_label(app, chat);
+    let mut names: Vec<&str> = vec![&schedule];
+    names.extend(list.as_deref());
+    let width = super::widgets::menu_width(ui, &names, true);
+    let open = (held || send.secondary_clicked()).then_some(egui::SetOpenCommand::Bool(true));
+    egui::Popup::menu(send)
+        .open_memory(open)
+        .align(egui::RectAlign::TOP_END)
+        .gap(theme::SPACE_S)
+        .width(width)
+        .frame(super::widgets::menu_frame(&palette))
+        .show_frosted(ui.ctx(), |ui| menu_items(app, ui, chat));
 }
