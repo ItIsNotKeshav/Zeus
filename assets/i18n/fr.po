@@ -612,6 +612,30 @@ msgstr "Annuler l’envoi"
 msgid "{current} of {count}"
 msgstr "{current} sur {count}"
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Christmas and New Year"
+msgstr "Noël et Nouvel An"
+
+#: src/ui/settings.rs
+msgid "Snow"
+msgstr "Neige"
+
+#: src/ui/settings.rs
+msgid "Snowman"
+msgstr "Bonhomme de neige"
+
+#: src/ui/settings.rs
+msgid "Festive"
+msgstr "Festif"
+
+#: src/ui/settings/festive.rs
+msgid "Snow settles on the message field. Drag it to roll a snowball, and stack three for a snowman."
+msgstr "La neige se dépose sur le champ de message. Faites-la glisser pour rouler une boule, et empilez-en trois pour un bonhomme de neige."
+
+#: src/ui/snow.rs
+msgid "Happy New Year!"
+msgstr "Bonne année !"
+
 #: src/ui/settings/appearance.rs
 msgid "iMessage style"
 msgstr "Style iMessage"

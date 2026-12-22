@@ -361,6 +361,9 @@ Open Settings with `Ctrl+,` or with **Settings** at the bottom of the rail. Chan
 effect immediately. Use the search field at the top (`Ctrl+F`) to find a
 setting by name. The sections are:
 
+- **Christmas and New Year.** From 1 December to 7 January, the first switch in
+  Settings: snow on the message field to roll into snowballs and snowmen, and
+  fireworks for the new year.
 - **Appearance.** Colours (a custom look, or one of twenty built-in themes, each
   in light and dark), **Blur** for the frosted panels, **Always show time**,
   wallpaper and doodles, zoom, and the interface **Language**. Zeus is available

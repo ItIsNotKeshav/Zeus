@@ -776,6 +776,8 @@ fn sample_files(app: &App) -> (std::path::PathBuf, std::path::PathBuf) {
 
 /// Loads the sample account and opens its first chat.
 pub fn populate(app: &mut App) {
+    // The same picture in July and at Christmas, unless a page asks.
+    crate::festive::pin(None);
     app.backend.set_offline(true);
     // With no backend to answer them, the interface's commands are answered
     // here instead.
@@ -2801,6 +2803,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "chat" | "" => {}
             "phone-menu" => phone_menu_sample(app),
             "short-chat" => short_chat_sample(app),
+            // The festive look, whatever the day: snow that has fallen for a
+            // while, a snowman on the composer, or fireworks as well.
+            "christmas" | "snowman" | "new-year" | "fireworks" => {
+                use crate::festive::Season;
+                crate::festive::pin(Some(match part {
+                    "new-year" | "fireworks" => Season::NewYear,
+                    _ => Season::Christmas,
+                }));
+                crate::ui::snow::sample(app, part != "christmas", part == "fireworks");
+            }
             "sound-sticker" => sound_sticker_sample(app, Some(crate::model::MediaState::Idle)),
             "sound-sticker-loading" => {
                 sound_sticker_sample(app, Some(crate::model::MediaState::Downloading))
@@ -23357,5 +23369,212 @@ mod rail_tests {
         assert_eq!(app.page, Page::Calls);
         assert!(app.open_chat.is_none());
         assert!(tabbar_rect(&ctx).is_some() && list_header(&ctx).is_some());
+    }
+}
+
+/// The festive look in the whole window (`crate::festive`, `crate::ui::snow`).
+#[cfg(test)]
+mod festive_tests {
+    use super::tests::app;
+    use crate::app::App;
+    use crate::ui::snow;
+
+    const SIZE: egui::Vec2 = egui::vec2(1180.0, 780.0);
+
+    /// Draws a frame `time` seconds in.
+    fn frame(
+        app: &mut App,
+        ctx: &egui::Context,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::Shape> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                app.background_frame(&ui.ctx().clone());
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output.shapes.into_iter().map(|shape| shape.shape).collect()
+    }
+
+    fn window(page: &str) -> (App, egui::Context) {
+        let mut app = app();
+        super::apply_flags(&mut app, Some(page));
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        (app, ctx)
+    }
+
+    fn pill(ctx: &egui::Context) -> egui::Rect {
+        ctx.data(|data| data.get_temp(crate::ui::conversation::composer_pill_id()))
+            .expect("the composer is drawn")
+    }
+
+    /// Nothing of it is there out of season, nor once it is switched off.
+    #[test]
+    fn the_look_is_gone_out_of_season_and_when_switched_off() {
+        let (mut app, ctx) = window("chat");
+        frame(&mut app, &ctx, 0.0, vec![]);
+        assert!(app.snow.is_none());
+
+        let (mut app, ctx) = window("christmas");
+        frame(&mut app, &ctx, 0.0, vec![]);
+        assert!(app.snow.is_some());
+        assert_eq!(app.wallpaper().style, crate::settings::DoodleStyle::Festive);
+        app.settings.festive = false;
+        for step in 1..60 {
+            frame(&mut app, &ctx, f64::from(step) / 30.0, vec![]);
+        }
+        assert!(app.snow.is_none());
+        assert_eq!(app.wallpaper().style, crate::settings::DoodleStyle::Classic);
+    }
+
+    /// Falling snow asks for frames only while someone is at the window: left
+    /// alone it settles, and then asks for none at all. (The demo window has
+    /// reasons of its own to draw, so this looks at who asked.)
+    #[test]
+    fn snow_asks_for_few_frames_and_for_none_once_left_alone() {
+        let (mut app, ctx) = window("christmas");
+        let asks = |ctx: &egui::Context| {
+            let causes = ctx.repaint_causes();
+            causes.iter().any(|cause| cause.file.contains("snow"))
+        };
+        let mut time = 0.0;
+        while time < 3.0 {
+            frame(&mut app, &ctx, time, vec![]);
+            time += 1.0 / 30.0;
+        }
+        assert!(asks(&ctx), "it falls");
+        while time < 55.0 {
+            frame(&mut app, &ctx, time, vec![]);
+            time += 1.0 / 30.0;
+        }
+        assert!(!asks(&ctx), "it rests");
+        // A pointer back in the window brings it back.
+        let pointer = egui::Event::PointerMoved(egui::pos2(600.0, 300.0));
+        frame(&mut app, &ctx, time, vec![pointer]);
+        frame(&mut app, &ctx, time + 0.03, vec![]);
+        assert!(asks(&ctx), "it falls again");
+    }
+
+    /// A press on the snow and a drag along it rolls a ball, and the message
+    /// field under it still takes a click.
+    #[test]
+    fn the_pointer_rolls_a_ball_and_the_field_keeps_its_clicks() {
+        let (mut app, ctx) = window("christmas");
+        for step in 0..5 {
+            frame(&mut app, &ctx, f64::from(step) / 60.0, vec![]);
+        }
+        let pill = pill(&ctx);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut time = 0.1;
+        let mut act = |app: &mut App, events| {
+            time += 1.0 / 60.0;
+            frame(app, &ctx, time, events);
+        };
+        let start = egui::pos2(pill.left() + 90.0, pill.top() - 4.0);
+        act(&mut app, vec![egui::Event::PointerMoved(start)]);
+        act(&mut app, vec![button(start, true)]);
+        for step in 1..=60 {
+            let at = start + egui::vec2(step as f32 * 4.0, 0.0);
+            act(&mut app, vec![egui::Event::PointerMoved(at)]);
+        }
+        let end = start + egui::vec2(240.0, 0.0);
+        for _ in 0..30 {
+            act(&mut app, vec![]);
+        }
+        act(&mut app, vec![button(end, false)]);
+        act(&mut app, vec![]);
+        let balls = snow::bodies(&app);
+        assert_eq!(balls.len(), 1, "{balls:?}");
+        assert!((balls[0].0 - 330.0).abs() < 25.0, "{balls:?}");
+
+        ctx.memory_mut(|memory| memory.stop_text_input());
+        let text = egui::pos2(pill.center().x, pill.center().y);
+        act(&mut app, vec![egui::Event::PointerMoved(text)]);
+        act(&mut app, vec![button(text, true)]);
+        act(&mut app, vec![button(text, false)]);
+        act(&mut app, vec![]);
+        assert!(ctx.memory(|memory| memory.has_focus(egui::Id::new("composer-text"))));
+    }
+
+    /// A chat with no message field still shows its fireworks, also when no
+    /// field was drawn before it, and they end: rockets that never went up
+    /// would ask for every frame from then on.
+    #[test]
+    fn fireworks_show_in_a_read_only_chat_and_end() {
+        let (mut app, ctx) = window("chat");
+        crate::festive::pin(Some(crate::festive::Season::NewYear));
+        for chat in &mut app.chats {
+            chat.read_only = true;
+        }
+        snow::launch(&mut app);
+        let mut seen = false;
+        for step in 0..240 {
+            let shapes = frame(&mut app, &ctx, f64::from(step) / 30.0, vec![]);
+            let (bits, texture) = snow::in_the_air(&app, &ctx);
+            // The flakes are one mesh and the fireworks another.
+            let meshes = shapes.iter().filter(
+                |shape| matches!(shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture),
+            );
+            seen |= bits > 0 && meshes.count() == 2;
+        }
+        assert!(seen, "the fireworks are drawn");
+        assert_eq!(snow::in_the_air(&app, &ctx).0, 0, "they are over");
+        let pill: Option<egui::Rect> =
+            ctx.data(|data| data.get_temp(crate::ui::conversation::composer_pill_id()));
+        assert!(pill.is_none(), "no field was drawn");
+    }
+
+    /// In season the switch comes before everything else in Settings.
+    #[test]
+    fn the_switch_is_the_first_thing_in_settings() {
+        let (mut app, ctx) = window("christmas,settings");
+        frame(&mut app, &ctx, 0.0, vec![]);
+        app.settings_section = 0;
+        frame(&mut app, &ctx, 0.1, vec![]);
+        frame(&mut app, &ctx, 0.2, vec![]);
+        let column = ctx
+            .data(|data| data.get_temp::<egui::Rangef>(crate::ui::settings::column_id()))
+            .expect("the settings page is drawn");
+        assert!(app.settings.festive);
+        // The switch sits at the end of the card's row, under its picture.
+        let mut time = 0.3;
+        for y in 100..320 {
+            let pos = egui::pos2(column.max - 40.0, y as f32);
+            for pressed in [true, false] {
+                time += 0.02;
+                frame(
+                    &mut app,
+                    &ctx,
+                    time,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            if !app.settings.festive {
+                return;
+            }
+        }
+        panic!("no switch near the top of Settings");
     }
 }

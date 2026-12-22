@@ -170,6 +170,19 @@ fn show_pane(app: &mut App, ui: &mut egui::Ui, chat: Chat, pane: Pane) {
     };
     wallpaper::paint(ui, &app.wallpaper(), radius);
     let card = ui.max_rect();
+    // The festive snow falls between the wallpaper and the messages, and
+    // lies on the open chat's composer alone.
+    let snowy = matches!(pane, Pane::Solo | Pane::Active);
+    if snowy {
+        super::snow::fall(app, ui);
+    }
+    let composing = snowy
+        && chat.can_send()
+        && !app.blocklist.contains(&chat.id)
+        && app
+            .selection
+            .as_ref()
+            .is_none_or(|(selected, _)| *selected != chat.id);
     #[cfg(any(test, feature = "demo"))]
     demo_edit(app, ui.ctx(), &chat.id);
     // While a message is edited in its bubble, the rest of the chat recedes
@@ -253,6 +266,9 @@ fn show_pane(app: &mut App, ui: &mut egui::Ui, chat: Chat, pane: Pane) {
                         Pane::Passive => quiet_composer(app, ui, &chat),
                         _ => composer(app, ui, &chat),
                     }
+                    if snowy {
+                        super::snow::settle(app, ui, &chat.id, card, composing);
+                    }
                     // From a little above the field, or the reply, edit or voice
                     // strip over it, to the bottom, as wide as the chat. Nothing
                     // is blurred under it: the wallpaper and the theme's tint
@@ -294,6 +310,13 @@ fn show_pane(app: &mut App, ui: &mut egui::Ui, chat: Chat, pane: Pane) {
         _ => composer(app, ui, &chat),
     }
     messages_in(app, ui, &chat, 0.0, 0.0, pane);
+    if snowy {
+        // Above the messages, which a snowman stands before.
+        let layer = egui::LayerId::new(egui::Order::Middle, ui.id().with("chat-snow"));
+        ui.scope_builder(egui::UiBuilder::new().layer_id(layer), |ui| {
+            super::snow::settle(app, ui, &chat.id, card, composing);
+        });
+    }
     // Over the messages, which scroll under the header: a hairline, no
     // shadow, as the whole chat is flat.
     widgets::paint_edge_below(

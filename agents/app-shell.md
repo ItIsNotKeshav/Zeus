@@ -83,6 +83,13 @@ themes, updates, scrolling or the app lock.
   `omarchy_previous_templates`, so untouched installed copies are upgraded. Native packages ship optional hooks and templates, preserving
   existing per-user files. `reload-themes` uses the single-instance channel
   without opening a window.
+- The Christmas and New Year look (`Settings::festive`) follows the calendar in
+  `src/festive.rs` (1 December to 7 January, local time); demos and tests have
+  no season unless they `festive::pin` one. `ui/snow/scene.rs` is the physics,
+  `ui/snow.rs` the drawing and pointer. The cost is the frames, not the snow:
+  it falls at `LOOP_FRAME`, stops 20 s after the last input, and asks for
+  nothing in the background or at rest. Keep it so
+  (`festive_tests::snow_asks_for_few_frames_and_for_none_once_left_alone`).
 - `src/theme.rs` owns colours, fonts, and icons; `src/ui/widgets.rs` the
   shared controls. New icons go in `assets/icons/` as 24px Lucide-style SVGs
   and in the `fastframe_icons::icons!` table; an icon fastframe-icons already

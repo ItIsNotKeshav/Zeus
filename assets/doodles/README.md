@@ -1,6 +1,6 @@
 # Doodle tiles
 
-`nature.svg`, `space.svg`, `food.svg`, `travel.svg` and `play.svg` (and the
+`nature.svg`, `space.svg`, `food.svg`, `travel.svg`, `play.svg` and `festive.svg` (and the
 classic `../wallpaper.svg`) are 374 x 666 tiles drawn from [Lucide](https://lucide.dev)
 icons, licensed ISC, Copyright (c) Lucide Icons and Contributors. The licence text
 is in `../icons/LICENSE.txt`.

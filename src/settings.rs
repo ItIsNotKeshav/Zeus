@@ -244,6 +244,10 @@ pub enum DoodleStyle {
     Food,
     Travel,
     Play,
+    /// What the classic ones become while the festive look is on
+    /// (`crate::festive`); never chosen or saved.
+    #[serde(skip)]
+    Festive,
 }
 
 impl DoodleStyle {
@@ -264,6 +268,7 @@ impl DoodleStyle {
             Self::Food => "Food",
             Self::Travel => "Travel",
             Self::Play => "Play",
+            Self::Festive => "Festive",
         }
     }
 }
@@ -1011,6 +1016,9 @@ pub struct Settings {
     /// it had swapped for the accent.
     #[serde(rename = "halloween", skip_serializing)]
     pub legacy_halloween: bool,
+    /// Christmas and New Year in the open chat, in season (`crate::festive`):
+    /// snow, snowmen on the composer and festive doodles.
+    pub festive: bool,
     /// What two-finger touchpad swipes do in the chat list and the open chat.
     pub swipes: Swipes,
     /// Show the default doodle wallpaper behind conversations.
@@ -1235,6 +1243,7 @@ impl Default for Settings {
             send_typing: true,
             auto_download: true,
             legacy_halloween: false,
+            festive: true,
             swipes: Swipes::default(),
             show_wallpaper: true,
             doodle_style: DoodleStyle::Classic,

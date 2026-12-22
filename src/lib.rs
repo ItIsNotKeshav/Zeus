@@ -35,6 +35,7 @@ pub mod demo;
 pub mod diagnostics;
 pub mod drag_out;
 pub mod emoji;
+pub mod festive;
 pub mod geo;
 #[cfg(target_os = "macos")]
 pub mod gpu_idle;
