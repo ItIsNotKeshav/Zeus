@@ -667,6 +667,8 @@ pub struct App {
     /// the next frame: it caches a picture by its URI for as long as it is
     /// on screen, and a chat's picture keeps one file name across changes.
     stale_images: Vec<String>,
+    /// Profile pictures whose files changed, to read again when drawn.
+    stale_avatars: Vec<PathBuf>,
     /// The full-size picture the viewer showed last, let go of once it shows
     /// another or closes ([`App::release_viewer_picture`]).
     viewer_picture: Option<PathBuf>,
@@ -1782,6 +1784,7 @@ impl App {
             wallpaper_image: crate::wallpaper::CustomImage::default(),
             scroll_chats_to_top: false,
             stale_images: Vec::new(),
+            stale_avatars: Vec::new(),
             viewer_picture: None,
             composer: String::new(),
             composer_preview: None,
@@ -3854,16 +3857,7 @@ impl App {
 
     /// Returns or requests a full-size profile picture.
     pub fn avatar_full(&mut self, id: &str) -> Option<PathBuf> {
-        if let Some(known) = self.avatars_full.get(id) {
-            return known.clone();
-        }
-        if self.avatar_full_requests.insert(id.to_owned()) {
-            self.backend.send(Command::FetchAvatar {
-                id: id.to_owned(),
-                full: true,
-            });
-        }
-        None
+        self.account_mut().avatar_full(id)
     }
 
     /// Whether an outgoing message is still editable.
@@ -4712,7 +4706,8 @@ impl App {
             }
             Event::Avatar { id, full, path } => {
                 // A changed picture arrives under the file name of the one it
-                // replaces, which egui would otherwise keep showing.
+                // replaces, which the window would otherwise keep showing.
+                self.stale_avatars.extend(path.clone());
                 self.stale_images
                     .extend(path.iter().map(|path| crate::util::image_uri(path)));
                 let previous = if full {
@@ -7918,6 +7913,7 @@ impl App {
         // so their photos stayed on the blurred thumbnail for ever.
         if self.draws_nothing(ctx) {
             crate::image_cache::release(ctx);
+            crate::avatars::release(ctx);
             crate::animation::release(ctx);
         }
         // Close the window and continue headless when background mode is
@@ -11680,6 +11676,9 @@ impl App {
         for uri in std::mem::take(&mut self.stale_images) {
             crate::image_cache::forget(ctx, &uri);
         }
+        for path in std::mem::take(&mut self.stale_avatars) {
+            crate::avatars::refresh(ctx, &path);
+        }
         self.tick(ctx);
         self.tick_audio(ctx);
         self.tick_video(ctx);
@@ -11843,6 +11842,7 @@ impl App {
         }
         if self.gpu_idle.take_gone() {
             crate::image_cache::release(ctx);
+            crate::avatars::release(ctx);
             crate::animation::release(ctx);
         }
         self.gpu_idle.note_lock(locked, now);
@@ -12739,6 +12739,7 @@ impl App {
         self.theme_reveal.paint(ctx);
         // Release the image caches of everything that scrolled away.
         crate::image_cache::sweep(ctx);
+        crate::avatars::sweep(ctx);
         // And, once idle, the frosts' render targets, after this frame paints.
         crate::ui::glass::release_when_idle(ctx, crate::image_cache::idle_left(ctx));
         // Likewise the decoded frames of stickers and GIFs nothing draws now.

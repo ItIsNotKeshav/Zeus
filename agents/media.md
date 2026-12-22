@@ -31,6 +31,9 @@ Read before touching `markup`, `emoji`, `animation`, `video`, `mp4_guard`,
   (`image_cache::fit_still_uri`). The sticker picker draws only rows near the
   scroll's view and forgets every texture and frame it loaded when it closes
   (`picker::release_stickers`), because macOS keeps the GPU's high-water mark.
+  Profile pictures have a cache of their own (`avatars`), apart from the
+  photos' so scrolling past media never evicts them: a frame waits up to 8 ms
+  for new ones, and a changed one shows its old picture until it is decoded.
   A paused animation decodes only its
   first frame, the poster, and the rest once it plays: full decodes of a
   picker's paused stickers overran the frame budget and evicted each other.

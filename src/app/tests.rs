@@ -10819,6 +10819,40 @@ fn a_changed_chat_picture_is_read_again() {
     assert_eq!(app.avatars.get(group), Some(&Some(path)));
 }
 
+/// A picture already on disk is the answer to the first frame that draws its
+/// chat, without waiting for the backend. One older than a day shows too,
+/// while the backend is asked whether it changed.
+#[test]
+fn a_cached_picture_shows_before_the_backend_answers() {
+    let mut app = app();
+    let (backend, mut commands, _events) = Backend::recording_with_events();
+    app.backend = backend;
+    let mut asked = || {
+        std::iter::from_fn(|| commands.try_recv().ok())
+            .filter(|command| matches!(command, Command::FetchAvatar { full: false, .. }))
+            .count()
+    };
+    let write = |app: &App, id: &str| {
+        let path = app.account().dirs.avatar_file(id, false);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"picture").unwrap();
+        path
+    };
+    let fresh = write(&app, "1@s.whatsapp.net");
+    assert_eq!(app.avatar("1@s.whatsapp.net"), Some(fresh));
+    assert_eq!(asked(), 0);
+
+    let old = write(&app, "2@s.whatsapp.net");
+    crate::avatars::expire(&old);
+    assert_eq!(app.avatar("2@s.whatsapp.net"), Some(old.clone()));
+    assert_eq!(app.avatar("2@s.whatsapp.net"), Some(old));
+    assert_eq!(asked(), 1, "asked for once");
+
+    assert_eq!(app.avatar("3@s.whatsapp.net"), None);
+    assert_eq!(app.avatar("3@s.whatsapp.net"), None);
+    assert_eq!(asked(), 1);
+}
+
 /// A picture a listing drops and the next one lists again, before the
 /// panel draws a frame, stays: it is not freed while it is shown.
 #[test]
