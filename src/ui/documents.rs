@@ -77,11 +77,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                         Doc::Pdf(viewer),
                     ) => toasts.push(pdf_command(viewer, &action, &ctx)),
                     (Action::ToggleMarkdownSource, Doc::Markdown(reader)) => {
-                        reader.show_source = !reader.show_source;
+                        if reader.office.is_none() {
+                            reader.show_source = !reader.show_source;
+                        }
                     }
                     (Action::ZoomMarkdown(factor), Doc::Markdown(reader)) => {
                         reader.zoom_by(*factor);
                     }
+                    (Action::FindInMarkdown, Doc::Markdown(reader)) => reader.find(&ctx),
+                    (Action::CloseMarkdownSearch, Doc::Markdown(reader)) => reader.close_search(),
                     _ if App::document_window_allows(&action) => out.push(action),
                     _ => {}
                 }
@@ -100,7 +104,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 /// A document window's keys: Ctrl+W closes it, and +, - and 0 zoom, with
 /// Ctrl or alone while nothing typed takes them, as in the media viewer; in a
 /// PDF, Escape closes the search, Ctrl+F searches and Ctrl+A and Ctrl+C
-/// select and copy the text; in Markdown, Ctrl+U shows the source.
+/// select and copy the text; in Markdown (and a Word, Excel or PowerPoint
+/// file), Escape closes the search, Ctrl+F searches and Ctrl+U shows the
+/// source.
 fn keys(ctx: &egui::Context, doc: &Doc, actions: &mut Vec<Action>) {
     let typing = ctx.text_edit_focused();
     ctx.input_mut(|input| {
@@ -134,7 +140,13 @@ fn keys(ctx: &egui::Context, doc: &Doc, actions: &mut Vec<Action>) {
                         .map(super::viewer_bar::pdf_zoom),
                 );
             }
-            Doc::Markdown(_) => {
+            Doc::Markdown(reader) => {
+                if reader.search.open && input.consume_key(Modifiers::NONE, Key::Escape) {
+                    actions.push(Action::CloseMarkdownSearch);
+                }
+                if input.consume_key(Modifiers::COMMAND, Key::F) {
+                    actions.push(Action::FindInMarkdown);
+                }
                 if input.consume_key(Modifiers::COMMAND, Key::U) {
                     actions.push(Action::ToggleMarkdownSource);
                 }

@@ -9338,7 +9338,8 @@ fn context_menu(
                 if let Content::Document { file_name, .. } = &message.content {
                     let readable = media.mime.eq_ignore_ascii_case("application/pdf")
                         || file_name.to_ascii_lowercase().ends_with(".pdf")
-                        || crate::markdown::is_markdown(file_name, &media.mime);
+                        || crate::markdown::is_markdown(file_name, &media.mime)
+                        || crate::office::kind_of(file_name, &media.mime).is_some();
                     if readable
                         && widgets::menu_item_inset(
                             ui,
@@ -12931,10 +12932,13 @@ fn attachment(
             Vec2::splat(ATTACHMENT_ACTION),
         );
         match (&media.path, &media.state) {
-            // A PDF reads in the app, anything else opens elsewhere.
+            // A PDF, Markdown or Office file reads in the app, anything else
+            // opens elsewhere.
             (Some(_), _) => {
-                let reads_here =
-                    pdf || (document && crate::markdown::is_markdown(title, &media.mime));
+                let reads_here = pdf
+                    || (document
+                        && (crate::markdown::is_markdown(title, &media.mime)
+                            || crate::office::kind_of(title, &media.mime).is_some()));
                 let icon = if reads_here {
                     Icon::Eye
                 } else {
