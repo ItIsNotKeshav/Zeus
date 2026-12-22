@@ -604,6 +604,30 @@ fn documents_sample(app: &mut App, part: &str) {
         log::warn!("demo: could not write the sample documents: {error}");
         return;
     }
+    if part == "document-select" {
+        for (id, name) in [
+            ("demo-sheet", "Launch budget.xlsx"),
+            ("demo-slides", "Mission review.pptx"),
+        ] {
+            let path = folder.join(name);
+            let size = std::fs::metadata(&path).map_or(0, |file| file.len());
+            let mut attachment = media("application/octet-stream", size, None, None);
+            attachment.path = Some(path);
+            let content = Content::Document {
+                media: attachment,
+                file_name: name.into(),
+                caption: None,
+                pages: None,
+            };
+            let row = message(&chat, id, false, crate::util::now(), content);
+            if let Some(conversation) = app.conversations.get_mut(&chat) {
+                conversation.messages.push(row);
+            }
+        }
+        let picked = ["demo-pdf", "demo-sheet", "demo-slides"];
+        app.selection = Some((chat, picked.map(str::to_owned).to_vec()));
+        return;
+    }
     // The first tab takes a number, then its window and pane theirs, and each
     // later tab the next.
     let first = app.next_document_number();
@@ -4799,6 +4823,16 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "document-tabs" | "document-splits" | "document-windows" => {
                 documents_sample(app, part);
             }
+            // The same files as messages in the chat, three of them selected,
+            // for the bar's Open together.
+            "document-select" => documents_sample(app, part),
+            // The window's buttons hidden until the pointer is near.
+            "frameless-slide" => {
+                app.settings.frameless_window = crate::settings::FramelessWindow::Slide;
+            }
+            "frameless-overlay" => {
+                app.settings.frameless_window = crate::settings::FramelessWindow::Overlay;
+            }
             // A link open in the link reader: an article, one still loading,
             // and a page that has no article.
             "reader" => reader_sample(app, "article"),
@@ -7938,6 +7972,7 @@ mod tests {
             "quotes",
             "quote-jump",
             "select",
+            "document-select",
             "delete-message",
             "delete-message-mine",
             "remove-pack",

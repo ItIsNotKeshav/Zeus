@@ -8976,6 +8976,19 @@ fn selection_menu(
     selected: &[String],
     actions: &mut Vec<Action>,
 ) {
+    let (documents, waiting) = selected_documents(messages, selected);
+    if documents.len() + waiting > 1 {
+        if widgets::menu_item_enabled(
+            ui,
+            &view.palette,
+            Some(Icon::FileText),
+            &crate::i18n::gettext(view.locale, "Open together"),
+            waiting == 0,
+        ) {
+            open_together(ui, &view.chat.id, documents, actions);
+        }
+        widgets::menu_separator(ui, &view.palette);
+    }
     selection_delete_items(
         ui,
         &view.palette,
@@ -8985,6 +8998,22 @@ fn selection_menu(
         selected,
         actions,
     );
+}
+
+/// Opens the selected documents as tabs of one pop-out window, or with Shift
+/// held of a new one, and ends the selection.
+fn open_together(
+    ui: &egui::Ui,
+    chat: &str,
+    documents: Vec<crate::model::ChatDocument>,
+    actions: &mut Vec<Action>,
+) {
+    actions.push(Action::OpenDocumentsTogether {
+        chat: chat.to_owned(),
+        documents,
+        new_window: ui.input(|input| input.modifiers.shift),
+    });
+    actions.push(Action::CancelSelection);
 }
 
 /// The two ways to delete a selection, shared by the selection's context
@@ -9338,10 +9367,7 @@ fn context_menu(
                 // in a pop-out window (a tab of the one that is open, or a
                 // window of its own), or in the system's app for it.
                 if let Content::Document { file_name, .. } = &message.content {
-                    let readable = media.mime.eq_ignore_ascii_case("application/pdf")
-                        || file_name.to_ascii_lowercase().ends_with(".pdf")
-                        || crate::markdown::is_markdown(file_name, &media.mime)
-                        || crate::office::kind_of(file_name, &media.mime).is_some();
+                    let readable = reads_in_zeus(file_name, &media.mime);
                     let mut open = |new_window| {
                         actions.push(Action::OpenDocumentWindow {
                             path: path.clone(),
@@ -13784,6 +13810,28 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
                     theme::pill_button(ui, &palette, &save_label, false)
                 })
                 .inner;
+            let (documents, waiting) = app
+                .conversations
+                .get(chat)
+                .map(|conversation| selected_documents(&conversation.messages, selected))
+                .unwrap_or_default();
+            // A narrow chat has no room for it beside the others; the
+            // selection's right-click menu has it too.
+            if documents.len() + waiting > 1 && ui.available_width() > OPEN_TOGETHER_ROOM {
+                let open = ui
+                    .add_enabled_ui(waiting == 0, |ui| {
+                        theme::pill_button(
+                            ui,
+                            &palette,
+                            &crate::i18n::gettext(locale, "Open together"),
+                            false,
+                        )
+                    })
+                    .inner;
+                if open.clicked() {
+                    open_together(ui, chat, documents, &mut app.actions);
+                }
+            }
             if save.clicked() {
                 if !missing.is_empty() {
                     for id in missing {
@@ -13802,6 +13850,52 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
             }
         });
     });
+}
+
+/// The room the selection bar needs left for Open together.
+const OPEN_TOGETHER_ROOM: f32 = 170.0;
+
+/// Whether Zeus shows a document sent as `file_name` and `mime` itself.
+fn reads_in_zeus(file_name: &str, mime: &str) -> bool {
+    mime.eq_ignore_ascii_case("application/pdf")
+        || file_name.to_ascii_lowercase().ends_with(".pdf")
+        || crate::markdown::is_markdown(file_name, mime)
+        || crate::office::kind_of(file_name, mime).is_some()
+}
+
+/// The documents among `selected` that Zeus shows itself, in chat order, and
+/// how many more are not downloaded yet.
+fn selected_documents(
+    messages: &[Message],
+    selected: &[String],
+) -> (Vec<crate::model::ChatDocument>, usize) {
+    if selected.len() < 2 {
+        return Default::default();
+    }
+    let wanted: HashSet<&str> = selected.iter().map(String::as_str).collect();
+    let mut documents = Vec::new();
+    let mut waiting = 0;
+    for message in messages {
+        let Content::Document { file_name, .. } = &message.content else {
+            continue;
+        };
+        let Some(media) = message.content.media() else {
+            continue;
+        };
+        if !wanted.contains(message.id.as_str()) || !reads_in_zeus(file_name, &media.mime) {
+            continue;
+        }
+        match &media.path {
+            Some(path) => documents.push(crate::model::ChatDocument {
+                path: path.clone(),
+                title: attachment_name(&message.content, path),
+                mime: media.mime.clone(),
+                message: message.id.clone(),
+            }),
+            None => waiting += 1,
+        }
+    }
+    (documents, waiting)
 }
 
 /// Splits the attachments among `selected` into already-downloaded `(path, name)`
@@ -14863,6 +14957,48 @@ END:VCARD"
         assert_eq!(downloaded.len(), 1);
         assert!(missing.is_empty());
         assert!(!pending, "everything on disk is ready to save");
+    }
+
+    /// Open together takes the documents Zeus reads, in chat order, and
+    /// waits for one still to download; other files are left out.
+    #[test]
+    fn selected_documents_are_the_readable_ones_in_chat_order() {
+        let document = |id: &str, file_name: &str, on_disk: bool| {
+            let mut message = album_picture(id, None, "sender@example");
+            let mut media = media(None, None);
+            media.mime = "application/octet-stream".into();
+            media.path = on_disk.then(|| PathBuf::from(format!("/cache/media/{id}")));
+            message.content = Content::Document {
+                media,
+                file_name: file_name.into(),
+                caption: None,
+                pages: None,
+            };
+            message
+        };
+        let messages = [
+            document("sheet", "Budget.xlsx", true),
+            document("archive", "Backup.zip", true),
+            document("report", "Report.pdf", true),
+            document("slides", "Review.pptx", false),
+            album_picture("photo", None, "sender@example"),
+        ];
+        let select = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+
+        let (documents, waiting) =
+            selected_documents(&messages, &select(&["report", "archive", "photo", "sheet"]));
+        let titles: Vec<&str> = documents.iter().map(|found| found.title.as_str()).collect();
+        assert_eq!(titles, ["Budget.xlsx", "Report.pdf"]);
+        assert_eq!(waiting, 0);
+        assert_eq!(
+            selected_documents(&messages, &select(&["sheet", "slides"])).1,
+            1
+        );
+        assert!(
+            selected_documents(&messages, &select(&["sheet"]))
+                .0
+                .is_empty()
+        );
     }
 
     /// Builds synthetic attachment metadata for media-state and album regression tests.

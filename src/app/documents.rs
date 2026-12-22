@@ -13,7 +13,7 @@ use egui::{Pos2, Vec2, vec2};
 
 use super::App;
 pub use super::doc_panes::{Edge, GAP, Grip, MIN_PANE, Node, Pane, Tab};
-use crate::model::{Action, ChatId};
+use crate::model::{Action, ChatDocument, ChatId};
 
 /// The most document windows open at once; past them, a document joins the
 /// window used last.
@@ -258,7 +258,7 @@ impl App {
         ctx: &egui::Context,
     ) {
         let title = title_or_name(title, &path);
-        match read(path.clone(), title, office, chat, message, ctx) {
+        match read(path.clone(), title, office, chat, message, true, ctx) {
             Ok(reader) => {
                 self.markdown_viewer = Some(reader);
                 self.markdown_retired = None;
@@ -424,7 +424,8 @@ impl App {
     /// Opens a downloaded document straight in a tab, from the message's menu
     /// or a link in another tab: in the window used last, or in one of its
     /// own (`new_window`). One that reads in neither viewer opens in its
-    /// default app.
+    /// default app. `wait` is for the document about to be on show
+    /// ([`read`]).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn open_document_window(
         &mut self,
@@ -434,6 +435,7 @@ impl App {
         chat: ChatId,
         message: String,
         new_window: bool,
+        wait: bool,
         ctx: &egui::Context,
     ) {
         if let Some(tab) = self.document_tab_of(&path) {
@@ -450,7 +452,7 @@ impl App {
             && (crate::markdown::is_markdown(&title, mime)
                 || crate::markdown::is_markdown(&path.to_string_lossy(), ""));
         let doc = if markdown || office.is_some() {
-            read(path.clone(), title, office, chat, message, ctx).map(|mut reader| {
+            read(path.clone(), title, office, chat, message, wait, ctx).map(|mut reader| {
                 reader.window = Some(id);
                 Doc::Markdown(reader)
             })
@@ -473,6 +475,62 @@ impl App {
                 log::warn!("could not read a document: {error}");
                 self.actions.push(Action::OpenFile(path));
             }
+        }
+    }
+
+    /// Opens documents picked in a chat as tabs of one window, in the order
+    /// given, and shows the first. One already open in another window joins
+    /// them.
+    pub(super) fn open_documents_together(
+        &mut self,
+        chat: &str,
+        documents: Vec<ChatDocument>,
+        new_window: bool,
+        ctx: &egui::Context,
+    ) {
+        let mut first = None;
+        // Past the most tabs that open, each would only close one before it.
+        for document in documents.into_iter().take(MAX_DOC_TABS) {
+            self.open_document_window(
+                document.path.clone(),
+                document.title,
+                &document.mime,
+                chat.to_owned(),
+                document.message,
+                new_window && first.is_none(),
+                // Only the first is on show.
+                first.is_none(),
+                ctx,
+            );
+            let Some(tab) = self.document_tab_of(&document.path) else {
+                // It went to its default app instead.
+                continue;
+            };
+            let Some(first) = first else {
+                first = Some(tab);
+                continue;
+            };
+            let home = self
+                .doc_windows
+                .iter()
+                .find_map(|window| Some((window.id, window.pane_of(first)?)));
+            if let Some((window, pane)) = home
+                && !self
+                    .doc_windows
+                    .iter()
+                    .any(|held| held.id == window && held.holds(tab))
+            {
+                let index = usize::MAX;
+                let to = Spot::Tabs {
+                    window,
+                    pane,
+                    index,
+                };
+                self.move_document_tab(tab, to, ctx);
+            }
+        }
+        if let Some(first) = first {
+            self.show_document_tab(first);
         }
     }
 
@@ -703,17 +761,20 @@ pub(super) fn office_kind(path: &Path, title: &str, mime: &str) -> Option<crate:
 }
 
 /// Reads a Markdown file, or an Office file of `office`'s kind, into the
-/// reader.
+/// reader. With `wait`, a short Office file is there by the next frame.
 fn read(
     path: PathBuf,
     title: String,
     office: Option<crate::office::Kind>,
     chat: ChatId,
     message: String,
+    wait: bool,
     ctx: &egui::Context,
 ) -> std::io::Result<crate::markdown::Reader> {
     match office {
-        Some(kind) => crate::markdown::Reader::open_office(path, title, chat, message, kind, ctx),
+        Some(kind) => {
+            crate::markdown::Reader::open_office(path, title, chat, message, kind, wait, ctx)
+        }
         None => crate::markdown::Reader::open(path, title, chat, message),
     }
 }
@@ -767,6 +828,7 @@ mod tests {
             chat,
             String::new(),
             new_window,
+            true,
             ctx,
         );
         app.document_tab_of(path).expect("an open tab")
@@ -818,6 +880,30 @@ mod tests {
         // The next goes beside it.
         open(&mut app, &ctx, &files[4], false);
         assert_eq!(shape(&app), [["0 *4 1"], ["2 *3"]]);
+    }
+
+    #[test]
+    fn documents_opened_together_share_a_window_with_the_first_on_show() {
+        let (mut app, ctx, files, _root) = app(5);
+        let picked = |range: std::ops::Range<usize>| -> Vec<ChatDocument> {
+            files[range]
+                .iter()
+                .map(|path| ChatDocument {
+                    path: path.clone(),
+                    title: String::new(),
+                    mime: String::new(),
+                    message: String::new(),
+                })
+                .collect()
+        };
+        app.open_documents_together("chat", picked(0..3), false, &ctx);
+        assert_eq!(shape(&app), [["*0 1 2"]]);
+        // In a window of their own, where one open elsewhere joins them.
+        app.open_documents_together("chat", picked(2..5), true, &ctx);
+        assert_eq!(shape(&app), [["0 *1"], ["*2 3 4"]]);
+        app.open_documents_together("chat", picked(0..3), false, &ctx);
+        assert_eq!(shape(&app), [["*0 1 2"], ["*3 4"]]);
+        assert_eq!(app.doc_window_last, app.doc_windows[0].id);
     }
 
     #[test]

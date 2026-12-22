@@ -45,6 +45,12 @@
 //! and Slide down brings the same strip with them centred in it
 //! (`traffic_lights_bar`).
 //!
+//! Document windows (`ui::documents`) have the same frame on Windows and GNOME
+//! (`begin_document`, `finish_document`). Their row of tabs is their header:
+//! it drags the window and makes room for the buttons ([`tab_row_room`]).
+//! Hidden, the buttons come out only from the top edge, as the row has a
+//! button of its own in that corner. On macOS they keep the system's title bar.
+//!
 //! `ZEUS_SYSTEM_FRAME=1` keeps the system's own frame on every platform,
 //! should this one misbehave on a machine.
 
@@ -161,6 +167,7 @@ pub fn traffic_lights_bar(ctx: &egui::Context) -> Option<f32> {
 /// the window's top edge instead.
 pub fn in_headers(ctx: &egui::Context) -> bool {
     drawn(ctx)
+        && is_main(ctx)
         && fastframe_titlebar::layout().right.is_empty()
         && state(ctx).mode == FramelessWindow::Off
 }
@@ -196,13 +203,46 @@ impl Default for State {
     }
 }
 
-fn state_id() -> Id {
-    Id::new("window-frame")
+/// Each window keeps its own: the main one, and each document window. Asks
+/// the context which window this is, so never call it inside `ctx.data`: that
+/// would take the lock twice and hang.
+fn state_id(ctx: &egui::Context) -> Id {
+    Id::new("window-frame").with(ctx.viewport_id())
+}
+
+/// Whether this is Zeus's main window, whose headers make room for the
+/// buttons; a document window's row of tabs does instead ([`tab_row_room`]).
+fn is_main(ctx: &egui::Context) -> bool {
+    ctx.viewport_id() == egui::ViewportId::ROOT
 }
 
 fn state(ctx: &egui::Context) -> State {
-    ctx.data(|data| data.get_temp::<State>(state_id()))
-        .unwrap_or_default()
+    let (own, main) = (
+        state_id(ctx),
+        Id::new("window-frame").with(egui::ViewportId::ROOT),
+    );
+    // A window with the system's own frame goes by the main window's.
+    ctx.data(|data| {
+        data.get_temp::<State>(own)
+            .or_else(|| data.get_temp::<State>(main))
+    })
+    .unwrap_or_default()
+}
+
+/// How far the buttons have appeared for the pointer: all the way unless
+/// they hide.
+fn reveal(ctx: &egui::Context, mode: FramelessWindow) -> f32 {
+    if mode == FramelessWindow::Off {
+        return 1.0;
+    }
+    // Measured before reading the pointer: asking the context for the
+    // window's size inside `ctx.input` would take its lock twice and
+    // hang the window.
+    let zones = reveal_zones(ctx, mode, state(ctx).shown > 0.0);
+    let near = ctx
+        .input(|input| input.pointer.hover_pos())
+        .is_some_and(|pointer| zones.iter().any(|zone| zone.contains(pointer)));
+    theme::animate(ctx, state_id(ctx).with("reveal"), near, theme::MOTION_QUICK)
 }
 
 /// Settles what the frame shows this frame: the frameless choice, and how
@@ -214,22 +254,12 @@ pub fn begin(app: &App, ctx: &egui::Context) {
     if !drawn(ctx) && !macos {
         // Full screen on macOS: AppKit brings the traffic lights down with
         // the menu bar, so nothing of ours may keep them hidden.
-        ctx.data_mut(|data| data.insert_temp(state_id(), State::default()));
+        let id = state_id(ctx);
+        ctx.data_mut(|data| data.insert_temp(id, State::default()));
         return;
     }
     let mode = app.settings.frameless_window;
-    let shown = if mode == FramelessWindow::Off {
-        1.0
-    } else {
-        // Measured before reading the pointer: asking the context for the
-        // window's size inside `ctx.input` would take its lock twice and
-        // hang the window.
-        let zones = reveal_zones(ctx, mode, state(ctx).shown > 0.0);
-        let near = ctx
-            .input(|input| input.pointer.hover_pos())
-            .is_some_and(|pointer| zones.iter().any(|zone| zone.contains(pointer)));
-        theme::animate(ctx, state_id().with("reveal"), near, theme::MOTION_QUICK)
-    };
+    let shown = reveal(ctx, mode);
     // Windows' buttons in view stay over everything, each screen laid out
     // under them (`under_caption`).
     let covered = !(cfg!(windows) && mode == FramelessWindow::Off)
@@ -241,9 +271,10 @@ pub fn begin(app: &App, ctx: &egui::Context) {
             // The call screen has no close or minimize of its own, and on
             // macOS it leaves the traffic lights their corner.
             || (!cfg!(target_os = "macos") && app.call.is_some() && !app.call_surface_hidden));
+    let id = state_id(ctx);
     ctx.data_mut(|data| {
         data.insert_temp(
-            state_id(),
+            id,
             State {
                 mode,
                 shown,
@@ -392,7 +423,9 @@ fn reveal_zones(ctx: &egui::Context, mode: FramelessWindow, out: bool) -> Vec<Re
         ));
     }
     // AppKit places the traffic lights; `rows` knows only the drawn buttons.
-    if cfg!(target_os = "macos") {
+    // A document window has buttons of its own in its corners, which reaching
+    // for must not cover: there only the top edge brings these out.
+    if cfg!(target_os = "macos") || (!is_main(ctx) && !out) {
         return zones;
     }
     zones.extend(
@@ -469,19 +502,20 @@ pub fn strip_beside_list(app: &App, ui: &mut egui::Ui) {
 fn set_caption(ui: &egui::Ui) {
     let rest = ui.available_rect_before_wrap();
     let caption = rest.with_max_y(rest.top() + STRIP);
-    ui.ctx()
-        .data_mut(|data| data.insert_temp(state_id().with("caption"), caption));
+    let id = state_id(ui.ctx()).with("caption");
+    ui.ctx().data_mut(|data| data.insert_temp(id, caption));
 }
 
 /// Windows' caption strip: it drags the window and holds the buttons, above
 /// every dialog and viewer, so the window can always be moved, minimized and
 /// closed.
 fn caption(app: &App, ctx: &egui::Context) {
-    let Some(strip) = ctx.data(|data| data.get_temp::<Rect>(state_id().with("caption"))) else {
+    let id = state_id(ctx).with("caption");
+    let Some(strip) = ctx.data(|data| data.get_temp::<Rect>(id)) else {
         return;
     };
     let labels = Labels::new(app);
-    egui::Area::new(state_id().with("caption-area"))
+    egui::Area::new(state_id(ctx).with("caption-area"))
         .fixed_pos(strip.min)
         // Above a modal's layer, which stops clicks on everything under it.
         .order(egui::Order::Tooltip)
@@ -523,6 +557,18 @@ pub fn finish(app: &App, ui: &mut egui::Ui) {
     corners(app, ui.ctx());
 }
 
+/// What the buttons and their sliding strip stand on: the window's own
+/// colour, solid in a document window, which has no material behind it.
+fn ground(app: &App, ctx: &egui::Context) -> Color32 {
+    if !is_main(ctx) {
+        app.palette.column().to_opaque()
+    } else if app.is_linked() && !app.app_lock.is_locked() {
+        app.palette.column()
+    } else {
+        app.palette.window
+    }
+}
+
 /// The buttons at each end, each in an area of its own over the window.
 fn buttons(app: &App, ctx: &egui::Context, shown: f32) {
     let labels = Labels::new(app);
@@ -530,7 +576,7 @@ fn buttons(app: &App, ctx: &egui::Context, shown: f32) {
         if buttons.is_empty() {
             continue;
         }
-        egui::Area::new(state_id().with(("buttons", side)))
+        egui::Area::new(state_id(ctx).with(("buttons", side)))
             .fixed_pos(rect.min)
             .order(egui::Order::Foreground)
             .constrain(false)
@@ -540,7 +586,7 @@ fn buttons(app: &App, ctx: &egui::Context, shown: f32) {
                 ui.allocate_rect(rect, Sense::hover());
                 if cfg!(windows) {
                     // Square buttons have no ground of their own to stand on.
-                    ui.painter().rect_filled(rect, 0.0, app.palette.column());
+                    ui.painter().rect_filled(rect, 0.0, ground(app, ui.ctx()));
                 }
                 draw_row(app, ui, rect, buttons, &labels);
             });
@@ -559,13 +605,9 @@ fn sliding_strip(app: &App, ctx: &egui::Context, shown: f32, with_buttons: bool)
         pos2(window.left(), window.top() + height * shown - height),
         vec2(window.width(), height),
     );
-    let fill = if app.is_linked() && !app.app_lock.is_locked() {
-        palette.column()
-    } else {
-        palette.window
-    };
+    let fill = ground(app, ctx);
     let labels = Labels::new(app);
-    egui::Area::new(state_id().with("strip"))
+    egui::Area::new(state_id(ctx).with("strip"))
         .fixed_pos(strip.min)
         .order(egui::Order::Foreground)
         .constrain(false)
@@ -589,6 +631,93 @@ fn sliding_strip(app: &App, ctx: &egui::Context, shown: f32, with_buttons: bool)
                 }
             }
         });
+}
+
+// -- document windows --------------------------------------------------------
+
+/// Makes a document window (`ui::documents`) as the main one is: without the
+/// system's title bar where Zeus draws its own, or with it.
+pub fn document_window(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    builder
+        .with_decorations(!fastframe_titlebar::enabled())
+        .with_transparent(needs_transparency())
+}
+
+/// Settles what a document window's frame shows this frame, as [`begin`] does
+/// for the main one, and lets `row`, its top row of tabs, drag it. Call it in
+/// the window before drawing its contents, so tabs keep their clicks. macOS
+/// keeps the system's title bar on these windows.
+pub fn begin_document(app: &App, ui: &mut egui::Ui, row: Rect) {
+    let ctx = ui.ctx().clone();
+    if !drawn(&ctx) {
+        return;
+    }
+    let mode = app.settings.frameless_window;
+    let shown = reveal(&ctx, mode);
+    let id = state_id(&ctx);
+    ctx.data_mut(|data| {
+        data.insert_temp(
+            id,
+            State {
+                mode,
+                shown,
+                covered: false,
+            },
+        );
+    });
+    super::titlebar_drag(ui, row);
+}
+
+/// The width a document window's top row of tabs leaves free at each end for
+/// the buttons; none while they hide, as they then come down over it.
+pub fn tab_row_room(ctx: &egui::Context) -> [f32; 2] {
+    if !drawn(ctx) || state(ctx).mode != FramelessWindow::Off {
+        return [0.0; 2];
+    }
+    let window = ctx.content_rect();
+    let [(left, on_left), (right, on_right)] = rows(ctx, 1.0);
+    [
+        if on_left.is_empty() {
+            0.0
+        } else {
+            left.right() - window.left()
+        },
+        if on_right.is_empty() {
+            0.0
+        } else {
+            window.right() - right.left()
+        },
+    ]
+}
+
+/// Draws a document window's buttons, lets its edges resize it and rounds its
+/// corners. `title` is the window's, by which Windows finds it. Call it after
+/// the window's contents.
+pub fn finish_document(app: &App, ui: &mut egui::Ui, title: &str) {
+    let ctx = ui.ctx().clone();
+    if !drawn(&ctx) {
+        return;
+    }
+    let state = state(&ctx);
+    if state.shown > 0.01 {
+        if state.mode == FramelessWindow::Slide {
+            sliding_strip(app, &ctx, state.shown, true);
+        } else {
+            buttons(app, &ctx, state.shown);
+        }
+    }
+    fastframe_titlebar::resize(ui);
+    corners(app, &ctx);
+    #[cfg(windows)]
+    {
+        // Asked once for each window, on its first frame.
+        let id = state_id(&ctx).with("rounded");
+        if !ctx.data(|data| data.get_temp::<bool>(id).unwrap_or(false)) && round_titled(title) {
+            ctx.data_mut(|data| data.insert_temp(id, true));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = title;
 }
 
 /// The buttons' names, in the app's language.
@@ -616,7 +745,11 @@ fn draw_row(app: &App, ui: &mut egui::Ui, rect: Rect, buttons: &[Button], labels
     let palette = app.palette;
     let size = button_size(ui.ctx());
     // Over a caller's picture, which is letterboxed in black in every theme.
-    let ink = if cfg!(windows) && app.call_remote_frame.is_some() && !app.call_surface_hidden {
+    let ink = if cfg!(windows)
+        && is_main(ui.ctx())
+        && app.call_remote_frame.is_some()
+        && !app.call_surface_hidden
+    {
         Color32::WHITE
     } else {
         palette.text
@@ -768,7 +901,7 @@ fn corners(app: &App, ctx: &egui::Context) {
     let window = ctx.content_rect();
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Debug,
-        state_id().with("corners"),
+        state_id(ctx).with("corners"),
     ));
     painter.add(egui::Shape::Callback(egui::PaintCallback {
         rect: window,
@@ -901,10 +1034,6 @@ impl Mask {
 pub fn round_corners(frame: &eframe::Frame) {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::Graphics::Dwm::{
-        DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
-        DwmSetWindowAttribute,
-    };
 
     static APPLIED: Mutex<Option<isize>> = Mutex::new(None);
     if !fastframe_titlebar::enabled() {
@@ -923,18 +1052,72 @@ pub fn round_corners(frame: &eframe::Frame) {
     if *applied == Some(key) {
         return;
     }
+    round(HWND(handle.hwnd.get() as *mut _));
+    *applied = Some(key);
+}
+
+#[cfg(windows)]
+fn round(hwnd: windows::Win32::Foundation::HWND) {
+    use windows::Win32::Graphics::Dwm::{
+        DWM_WINDOW_CORNER_PREFERENCE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        DwmSetWindowAttribute,
+    };
     let preference: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
-    // SAFETY: eframe supplies a live window handle on its own thread, and the
+    // SAFETY: the callers give a live window of this thread, and the
     // attribute's value is the size DWM expects.
     unsafe {
         let _ = DwmSetWindowAttribute(
-            HWND(handle.hwnd.get() as *mut _),
+            hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
             (&raw const preference).cast(),
             size_of_val(&preference) as u32,
         );
     }
-    *applied = Some(key);
+}
+
+/// Rounds this thread's windows titled `title`: egui hands out no handle for
+/// a window beside the main one. Two documents of one name are both rounded,
+/// which each wants. Returns whether it found any.
+#[cfg(windows)]
+fn round_titled(title: &str) -> bool {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumThreadWindows, GetWindowTextW};
+    use windows::core::BOOL;
+
+    struct Search {
+        title: Vec<u16>,
+        found: bool,
+    }
+
+    unsafe extern "system" fn visit(hwnd: HWND, search: LPARAM) -> BOOL {
+        // SAFETY: `search` is the `Search` below, which outlives the
+        // enumeration, and nothing else holds it meanwhile.
+        let search = unsafe { &mut *(search.0 as *mut Search) };
+        let mut text = [0_u16; 512];
+        // SAFETY: the window is live while it is enumerated.
+        let length = unsafe { GetWindowTextW(hwnd, &mut text) }.max(0) as usize;
+        // A very long name is cut to the buffer.
+        let wanted = &search.title[..search.title.len().min(text.len() - 1)];
+        if length > 0 && text[..length] == *wanted {
+            round(hwnd);
+            search.found = true;
+        }
+        true.into()
+    }
+
+    let mut search = Search {
+        title: title.encode_utf16().collect(),
+        found: false,
+    };
+    // SAFETY: the callback only runs during the call.
+    unsafe {
+        let _ = EnumThreadWindows(
+            windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+            Some(visit),
+            LPARAM(&raw mut search as isize),
+        );
+    }
+    search.found
 }
 
 #[cfg(test)]

@@ -1249,6 +1249,7 @@ impl Reader {
         chat: ChatId,
         message: String,
         kind: crate::office::Kind,
+        wait: bool,
         ctx: &egui::Context,
     ) -> std::io::Result<Self> {
         if std::fs::metadata(&path)?.len() > crate::office::MAX_FILE_BYTES {
@@ -1271,7 +1272,9 @@ impl Reader {
                     ctx.request_repaint();
                 })?;
         }
-        let _ = arrived.recv_timeout(READ_WAIT);
+        if wait {
+            let _ = arrived.recv_timeout(READ_WAIT);
+        }
         let mut reader = Self::from_source(path.clone(), title, chat, message, String::new());
         reader.office = Some(Office {
             kind,
