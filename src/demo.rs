@@ -1316,6 +1316,7 @@ pub fn populate(app: &mut App) {
         Presence {
             online: true,
             last_seen: None,
+            known: true,
         },
     );
     app.open_chat = Some(ada.to_owned());
@@ -2731,10 +2732,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // Family with its people about, and in a snowball fight that does
             // not end; `snow-pair` is the fight in a direct chat,
             // and in `snow-melt` the other person goes offline after a while.
-            "snow-people" | "snow-fight" | "snow-pair" | "snow-melt" => {
+            // In `snow-hidden` they hide whether they are online, and text.
+            "snow-people" | "snow-fight" | "snow-pair" | "snow-melt" | "snow-hidden" => {
                 crate::festive::pin(Some(crate::festive::Season::Christmas));
                 crate::ui::snow::sample(app, false, false);
-                if part != "snow-pair" && part != "snow-melt" {
+                if matches!(part, "snow-people" | "snow-fight") {
                     app.open_chat = Some(FAMILY.to_owned());
                 }
                 app.settings.festive_direct = true;
@@ -2748,13 +2750,15 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                     app.presence.insert(
                         id,
                         crate::app::Presence {
-                            online: true,
+                            online: part != "snow-hidden",
                             last_seen: None,
+                            known: part != "snow-hidden",
                         },
                     );
                 }
                 match part {
                     "snow-people" => {}
+                    "snow-hidden" => texting(app),
                     "snow-melt" => crate::ui::snow::leave(app, 3.0),
                     _ => crate::ui::snow::fight(app),
                 }
@@ -5383,6 +5387,23 @@ fn contacts_by_id(app: &App) -> HashMap<&str, &Contact> {
         .values()
         .map(|contact| (contact.id.as_str(), contact))
         .collect()
+}
+
+/// Has the open chat's last messages come one every 200 seconds until now, as
+/// far back as the other person's last.
+fn texting(app: &mut App) {
+    let Some(chat) = app.open_chat.clone() else {
+        return;
+    };
+    let mut at = crate::util::now();
+    let messages = &mut app.conversations.entry(chat).or_default().messages;
+    for message in messages.iter_mut().rev() {
+        message.timestamp = at;
+        at -= 200;
+        if !message.from_me {
+            break;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -9028,6 +9049,7 @@ mod tests {
             crate::app::Presence {
                 online: false,
                 last_seen: Some(seen),
+                known: true,
             },
         );
         let ctx = egui::Context::default();
@@ -23526,6 +23548,28 @@ mod festive_tests {
             frame(&mut app, &ctx, 7.0 + f64::from(step) / 30.0, vec![]);
         }
         assert!(snow::people(&app).is_empty());
+    }
+
+    /// Someone who hides whether they are online looks offline to WhatsApp.
+    /// Their snowman stands as long as the two text back and forth.
+    #[test]
+    fn someone_who_hides_being_online_keeps_a_snowman_while_they_text() {
+        let (mut app, ctx) = window("snow-hidden");
+        frame(&mut app, &ctx, 0.0, vec![]);
+        frame(&mut app, &ctx, 0.1, vec![]);
+        let other = app.open_chat.clone().expect("a chat is open");
+        let both = [super::ME.to_owned(), other.clone()];
+        assert_eq!(snow::people(&app), both);
+
+        // Nobody has written for a while.
+        let open = app.conversations.get_mut(&other).expect("it is open");
+        for message in &mut open.messages {
+            message.timestamp -= 3_600;
+        }
+        for step in 0..120 {
+            frame(&mut app, &ctx, 2.0 + f64::from(step) / 30.0, vec![]);
+        }
+        assert_eq!(snow::people(&app), [super::ME]);
     }
 
     /// In season the switch comes before everything else in Settings.

@@ -387,7 +387,8 @@ fn about(app: &App, chat: &Chat, now: i64) -> (Vec<String>, Option<i64>) {
     for (id, _) in app.typing_in(&chat.id) {
         add(if direct { &chat.id } else { &id }, now);
     }
-    let online = |id: &str| app.presence.get(id).map(|presence| presence.online);
+    let presence = |id: &str| app.presence.get(id).filter(|presence| presence.known);
+    let online = |id: &str| presence(id).map(|presence| presence.online);
     let messages = app.conversations.get(&chat.id).map(|open| &open.messages);
     let recent = messages
         .into_iter()
@@ -407,6 +408,14 @@ fn about(app: &App, chat: &Chat, now: i64) -> (Vec<String>, Option<i64>) {
             until = Some(until.map_or(left, |until| until.min(left)));
         }
     }
+    if direct
+        && online(&chat.id).is_none()
+        && let Some(last) = talking(messages.map_or(&[][..], |messages| &messages[..]), now)
+    {
+        let left = last + ABOUT - now;
+        add(&chat.id, last);
+        until = Some(until.map_or(left, |until| until.max(left)));
+    }
     let members = if direct {
         std::slice::from_ref(&chat.id)
     } else {
@@ -420,6 +429,27 @@ fn about(app: &App, chat: &Chat, now: i64) -> (Vec<String>, Option<i64>) {
     others.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
     let others = others.into_iter().map(|(id, _)| id);
     (std::iter::once(me).chain(others).collect(), until)
+}
+
+/// When the last message was written, while two people text back and forth:
+/// no pause as long as `ABOUT` since the other one last wrote.
+fn talking(messages: &[Message], now: i64) -> Option<i64> {
+    let mut last = None;
+    let mut next = now;
+    for message in messages.iter().rev() {
+        if !is_written(&message.content) {
+            continue;
+        }
+        if message.timestamp <= next - ABOUT {
+            return None;
+        }
+        let last = *last.get_or_insert(message.timestamp);
+        if !message.from_me {
+            return Some(last);
+        }
+        next = message.timestamp;
+    }
+    None
 }
 
 /// Sends the fireworks up as the year turns, with a word, once.

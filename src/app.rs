@@ -433,6 +433,9 @@ impl Conversation {
 pub struct Presence {
     pub online: bool,
     pub last_seen: Option<i64>,
+    /// Whether WhatsApp has let on when they are here. Those who hide it look
+    /// offline, with no last seen, whatever they do.
+    pub known: bool,
 }
 
 /// Messages swept by dragging over them (#246): everything from the row
@@ -4732,7 +4735,16 @@ impl App {
                 online,
                 last_seen,
             } => {
-                self.presence.insert(id, Presence { online, last_seen });
+                let before = self.presence.get(&id).is_some_and(|before| before.known);
+                let known = before || online || last_seen.is_some();
+                self.presence.insert(
+                    id,
+                    Presence {
+                        online,
+                        last_seen,
+                        known,
+                    },
+                );
             }
             Event::Avatar { id, full, path } => {
                 // A changed picture arrives under the file name of the one it

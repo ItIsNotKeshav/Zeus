@@ -189,7 +189,8 @@ rows sits in its own white rounded card.
   left, and the other person on the right while they are online; theirs melts
   once they are not. WhatsApp does not say who is online in a group, nor of
   people who hide it, so there it goes by who is typing or wrote in the last 5
-  minutes, and Zeus does not ask WhatsApp about anyone. **Most snowmen at once**
+  minutes, and Zeus does not ask WhatsApp about anyone. In a direct chat what you
+  write counts too, so both stand while you text back and forth. **Most snowmen at once**
   is 2 to 5 in a group, yours included; the latest to write come first. In the
   background, and with **Motion** reduced, no snowballs are thrown.
 - **Wallpaper**: WhatsApp's light and dark chat wallpaper colours, with or
