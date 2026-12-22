@@ -12345,7 +12345,9 @@ impl Worker {
             let upload = uploads.get(index).copied();
             let reporter = self.follow(&chat, upload);
             let stop = reporter.clone();
-            let video = album_kind(&path) == Some(AlbumKind::Video);
+            let mut seat = album
+                .as_ref()
+                .map(|album| album.seat(album_kind(&path) == Some(AlbumKind::Video)));
             let chat = chat.clone();
             let dir = self.dirs.media_cache_dir();
             let me = self.me();
@@ -12378,9 +12380,18 @@ impl Worker {
                     } else {
                         None
                     };
+                    if let Some(seat) = &mut seat {
+                        if mime.starts_with("video/") && clip.is_none() {
+                            // A document is no member of the album.
+                            seat.leave();
+                        } else {
+                            seat.settle();
+                        }
+                    }
                     let mut prepared = if let Some(bytes) = clip {
-                        prepare_media(&client, bytes, "video/mp4", file_name.as_deref(), false)
-                            .await?
+                        // Its copy on disk is an MP4 too, whatever it was.
+                        let name = file_name.map(|name| mp4_name(&name));
+                        prepare_media(&client, bytes, "video/mp4", name.as_deref(), false).await?
                     } else {
                         let bytes = tokio::fs::read(&path)
                             .await
@@ -12401,36 +12412,33 @@ impl Worker {
                     .await
                 })
                 .await;
-                let leave = || {
-                    if let Some(album) = &album {
-                        album.leave(video);
-                    }
-                };
-                // A clip that goes as a document is no member of the album.
+                // A picture can go as a document too.
                 let member = matches!(&outcome, Some(Ok((row, _)))
                     if !matches!(row.content, Content::Document { .. }));
-                if !member {
-                    leave();
+                if !member && let Some(seat) = &mut seat {
+                    seat.leave();
                 }
                 // One that failed or ended early still lets the next go.
                 if let Some(behind) = behind {
                     let _ = behind.await;
+                }
+                // The album is told of with the clips it will have, so its
+                // first member waits until each is known to stay a clip.
+                if let Some(album) = &album {
+                    album.settled().await;
                 }
                 // Stopped while those before it went.
                 if stop.is_some_and(|stop| stop.stopped())
                     && let Some(Ok((row, _))) = outcome.take()
                 {
                     discard_unsent(&row);
-                    if member {
-                        leave();
+                    if let Some(seat) = &mut seat {
+                        seat.leave();
                     }
                 }
                 let outcome = outcome.map(|outcome| {
                     let (mut row, mut raw) = outcome?;
-                    if let Some(parent) = album
-                        .as_ref()
-                        .filter(|_| member)
-                        .and_then(|album| album.join(&commands, &chat))
+                    if let Some(parent) = seat.as_ref().and_then(|seat| seat.join(&commands, &chat))
                     {
                         raw = join_album(&mut row, &raw, &parent)?;
                     }
@@ -14671,6 +14679,52 @@ fn album_kind(path: &Path) -> Option<AlbumKind> {
 struct AlbumGoing {
     parent: String,
     state: Arc<std::sync::Mutex<AlbumState>>,
+    /// How many clips may still turn out to go as documents.
+    unsettled: Arc<tokio::sync::watch::Sender<u32>>,
+}
+
+/// One file's place in an album. A clip's is unsettled until it is known to
+/// go as a clip; dropping the seat settles it, so nobody waits for a file
+/// that is gone.
+struct AlbumSeat {
+    album: AlbumGoing,
+    video: bool,
+    settled: bool,
+    going: bool,
+}
+
+impl AlbumSeat {
+    /// The file goes as what it was picked as.
+    fn settle(&mut self) {
+        if !std::mem::replace(&mut self.settled, true) {
+            self.album.unsettled.send_modify(|count| *count -= 1);
+        }
+    }
+
+    /// The file will not go in the album.
+    fn leave(&mut self) {
+        if std::mem::replace(&mut self.going, false) {
+            self.album.leave(self.video);
+        }
+        self.settle();
+    }
+
+    /// See [`AlbumGoing::join`]; `None` for one that left.
+    fn join(
+        &self,
+        commands: &tokio::sync::mpsc::UnboundedSender<Command>,
+        chat: &str,
+    ) -> Option<String> {
+        self.going
+            .then(|| self.album.join(commands, chat))
+            .flatten()
+    }
+}
+
+impl Drop for AlbumSeat {
+    fn drop(&mut self) {
+        self.settle();
+    }
 }
 
 struct AlbumState {
@@ -14697,7 +14751,26 @@ impl AlbumGoing {
                 videos: videos as u32,
                 announced: false,
             })),
+            unsettled: Arc::new(tokio::sync::watch::Sender::new(videos as u32)),
         })
+    }
+
+    /// The place of one of the album's files, a clip if `video`. Each file
+    /// takes one.
+    fn seat(&self, video: bool) -> AlbumSeat {
+        AlbumSeat {
+            album: self.clone(),
+            video,
+            settled: !video,
+            going: true,
+        }
+    }
+
+    /// Waits until every clip is known to stay one or has left.
+    async fn settled(&self) {
+        let mut unsettled = self.unsettled.subscribe();
+        // The sender lives as long as `self`, so this cannot fail.
+        let _ = unsettled.wait_for(|count| *count == 0).await;
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, AlbumState> {
@@ -14881,6 +14954,12 @@ async fn prepare_voice(
         mime,
         file_name: None,
     })
+}
+
+/// The name a clip's MP4 goes under: the file's own, ending in `.mp4`.
+fn mp4_name(name: &str) -> String {
+    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+    format!("{stem}.mp4")
 }
 
 /// The video at `path` as an MP4 phones play, converted when it is not one,
@@ -18640,6 +18719,44 @@ mod tests {
 
         assert!(album(&["a.jpg"]).is_none());
         assert!(album(&["a.jpg", "notes.pdf"]).is_none());
+    }
+
+    /// The album waits for its clips, and one that goes as a document after
+    /// all is not counted.
+    #[tokio::test]
+    async fn an_album_waits_to_know_which_clips_stay_clips() {
+        const PEER: &str = super::receipt_tests::PEER;
+        let (commands, mut inbox) = tokio::sync::mpsc::unbounded_channel();
+        let paths = ["a.jpg", "b.mkv", "c.mov", "d.mp4"].map(PathBuf::from);
+        let album = AlbumGoing::of(&paths, || "parent".to_owned()).unwrap();
+        let photo = album.seat(false);
+        let [mut document, mut clip, stopped] = [(); 3].map(|()| album.seat(true));
+        document.leave();
+        clip.settle();
+        let soon = Duration::from_millis(20);
+        assert!(tokio::time::timeout(soon, album.settled()).await.is_err());
+        drop(stopped);
+        assert!(tokio::time::timeout(soon, album.settled()).await.is_ok());
+
+        assert_eq!(document.join(&commands, PEER), None);
+        assert_eq!(photo.join(&commands, PEER).as_deref(), Some("parent"));
+        let Ok(Command::AnnounceAlbum { images, videos, .. }) = inbox.try_recv() else {
+            panic!("the album is told of before its first member goes");
+        };
+        // The dropped seat ended without leaving, so it still counts.
+        assert_eq!((images, videos), (1, 2));
+        // Leaving twice takes only one away.
+        clip.leave();
+        clip.leave();
+        assert_eq!(album.state().videos, 1);
+    }
+
+    #[test]
+    fn a_converted_clip_is_named_as_the_mp4_it_is() {
+        assert_eq!(mp4_name("holiday.mkv"), "holiday.mp4");
+        assert_eq!(mp4_name("a.b.MOV"), "a.b.mp4");
+        assert_eq!(mp4_name("clip"), "clip.mp4");
+        assert_eq!(extension_for("video/mp4", Some(&mp4_name("x.webm"))), "mp4");
     }
 
     #[tokio::test]
