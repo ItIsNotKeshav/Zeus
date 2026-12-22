@@ -702,6 +702,10 @@ msgstr "Yeni pencerede aç"
 msgid "Open in new tab"
 msgstr "Yeni sekmede aç"
 
+#: src/ui/conversation.rs
+msgid "Open together"
+msgstr "Birlikte aç"
+
 msgid "Open in default app"
 msgstr "Varsayılan uygulamada aç"
 

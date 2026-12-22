@@ -17,7 +17,8 @@
 //! where a platform does not say (Wayland), the tab's menu moves it instead.
 //!
 //! Like the chat pop-out, each window is an immediate viewport drawn with the
-//! main window's frame.
+//! main window's frame. Where Zeus draws its own title bar, these windows have
+//! it too (`super::frame`): the top row of tabs is their title bar.
 
 use std::collections::HashMap;
 
@@ -180,6 +181,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         if let Some(at) = window.at {
             builder = builder.with_position(at);
         }
+        let builder = super::frame::document_window(builder);
         let focus = std::mem::take(&mut window.focus);
         let mut draw = Draw {
             palette: app.palette,
@@ -208,7 +210,9 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             }
             front = ctx.input(|input| input.viewport().focused == Some(true));
             keys(&ctx, window, &mut draw);
+            super::frame::begin_document(app, ui, title_row(ui.max_rect()));
             contents(ui, window, &mut draw, &mut out, &mut toasts);
+            super::frame::finish_document(app, ui, title);
         });
         if front {
             app.doc_window_last = id;
@@ -233,6 +237,28 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
 
 // -- the window --------------------------------------------------------------
 
+/// A window's top row of tabs with the margin over it, across the window: its
+/// title bar, where Zeus draws that.
+fn title_row(whole: Rect) -> Rect {
+    whole.with_max_y((whole.top() + GAP - 2.0 + STRIP).min(whole.bottom()))
+}
+
+/// A pane's row of tabs beside the title bar's buttons, which take `room` at
+/// each end of the window's top row. A pane gliding to or from the top gives
+/// way as far as it reaches into that row.
+fn beside_buttons(strip: Rect, area: Rect, whole: Rect, room: [f32; 2]) -> Rect {
+    let share = (1.0 - (strip.top() - area.top()) / STRIP).clamp(0.0, 1.0);
+    let left = (whole.left() + room[0] + TAB_GAP - strip.left()).max(0.0);
+    let right = (strip.right() - (whole.right() - room[1] - TAB_GAP)).max(0.0);
+    let left = if room[0] > 0.0 { left * share } else { 0.0 };
+    let right = if room[1] > 0.0 { right * share } else { 0.0 };
+    let min = (strip.left() + left).min(strip.right());
+    Rect::from_min_max(
+        pos2(min, strip.top()),
+        pos2((strip.right() - right).max(min), strip.bottom()),
+    )
+}
+
 fn contents(
     ui: &mut egui::Ui,
     window: &mut DocWindow,
@@ -249,6 +275,7 @@ fn contents(
         whole.min + vec2(GAP, GAP - 2.0),
         whole.max - Vec2::splat(GAP),
     );
+    let buttons = super::frame::tab_row_room(&ctx);
     let (mut panes, mut grips) = (Vec::new(), Vec::new());
     window.root.layout(area, &mut panes, &mut grips);
 
@@ -323,6 +350,7 @@ fn contents(
             continue;
         };
         let strip = Rect::from_min_size(rect.min, vec2(rect.width(), STRIP.min(rect.height())));
+        let strip = beside_buttons(strip, area, whole, buttons);
         let card = Rect::from_min_max(
             pos2(
                 rect.left(),
@@ -1523,6 +1551,28 @@ mod tests {
             window: 1,
             pane: 7,
             index,
+        }
+    }
+
+    #[test]
+    fn a_row_of_tabs_leaves_the_title_bars_buttons_their_room() {
+        let whole = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let area = Rect::from_min_max(pos2(8.0, 6.0), pos2(792.0, 592.0));
+        let row = |left, top, right| Rect::from_min_max(pos2(left, top), pos2(right, top + STRIP));
+        let room = [0.0, 138.0];
+        // Alone, or the right one of two, it ends before the buttons.
+        let alone = beside_buttons(row(8.0, 6.0, 792.0), area, whole, room);
+        assert_eq!(alone.x_range(), egui::Rangef::new(8.0, 658.0));
+        let right = beside_buttons(row(404.0, 6.0, 792.0), area, whole, room);
+        assert_eq!(right.x_range(), egui::Rangef::new(404.0, 658.0));
+        // The left one, one lower down, and one under hidden buttons keep
+        // their whole row.
+        for (strip, room) in [
+            (row(8.0, 6.0, 396.0), room),
+            (row(8.0, 300.0, 792.0), room),
+            (row(8.0, 6.0, 792.0), [0.0; 2]),
+        ] {
+            assert_eq!(beside_buttons(strip, area, whole, room), strip);
         }
     }
 

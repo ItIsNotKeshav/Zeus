@@ -115,9 +115,11 @@ Read before touching `markup`, `emoji`, `animation`, `video`, `mp4_guard`,
   Markdown, text and Office files as tabs in a tree of split panes
   (`src/app/doc_panes.rs`). A pop-out joins the window used last; Shift, the
   message menu's "Open in new window", or a tab dropped outside every window
-  opens another. Views push `Action::DocumentWindow(DocCommand)`; a pane left
+  opens another. Several documents selected in a chat open as tabs of one
+  window (`Action::OpenDocumentsTogether`). The windows wear the frame Zeus
+  draws (`ui/frame.rs`), with the top row of tabs as the title bar. Views push `Action::DocumentWindow(DocCommand)`; a pane left
   empty is pruned and a window left empty closes. Dragging a tab between
   windows needs window positions, which Wayland does not give, so the tab's
   menu offers the same moves. A tab hidden for `pdf::REST` lets go of its page
-  textures. Demo pages: `document-tabs`, `document-splits`,
+  textures. Demo pages: `document-select`, `document-tabs`, `document-splits`,
   `document-windows` (with `--demo`; `--demo-shot` sees only the main window).

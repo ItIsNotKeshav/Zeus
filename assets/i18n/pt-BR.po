@@ -705,6 +705,10 @@ msgstr "Abrir em nova janela"
 msgid "Open in new tab"
 msgstr "Abrir em nova aba"
 
+#: src/ui/conversation.rs
+msgid "Open together"
+msgstr "Abrir juntos"
+
 msgid "Open in default app"
 msgstr "Abrir no app padrão"
 

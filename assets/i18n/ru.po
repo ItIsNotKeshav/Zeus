@@ -708,6 +708,10 @@ msgstr "Открыть в новом окне"
 msgid "Open in new tab"
 msgstr "Открыть в новой вкладке"
 
+#: src/ui/conversation.rs
+msgid "Open together"
+msgstr "Открыть вместе"
+
 msgid "Open in default app"
 msgstr "Открыть в приложении по умолчанию"
 

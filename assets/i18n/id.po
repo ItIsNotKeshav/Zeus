@@ -704,6 +704,10 @@ msgstr "Buka di jendela baru"
 msgid "Open in new tab"
 msgstr "Buka di tab baru"
 
+#: src/ui/conversation.rs
+msgid "Open together"
+msgstr "Buka bersama"
+
 msgid "Open in default app"
 msgstr "Buka di aplikasi default"
 

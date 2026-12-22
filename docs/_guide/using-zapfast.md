@@ -543,6 +543,17 @@ window instead. The message menu does the same without opening the document
 first: **Open in new tab** (while a document window is open) and **Open in new
 window**. A file linked from a document opens as a tab beside it.
 
+To open several at once, [select them](#selecting-messages) and choose **Open
+together** in the bar under the chat, or right-click any selected message.
+They open as tabs of one window, the first on show; hold Shift for a new
+window. It waits until every selected document has downloaded, and leaves out
+files Zeus does not read.
+
+On Windows and GNOME the row of tabs is the window's title bar, with the
+buttons at its end: drag the empty part of the row to move the window, or
+double-click it to maximize. **Frameless window** in Settings hides these
+buttons as it does the main window's, until the pointer reaches the top edge.
+
 Drag a tab along its row to reorder it, or onto an edge of a document to split
 the window there: left, right, above or below. Each part has its own tabs and
 can be split again; the window grows if it needs the room. Drop a tab in the
