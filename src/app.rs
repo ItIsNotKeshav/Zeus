@@ -12421,6 +12421,12 @@ impl App {
                     crate::web_video::Failure::Missing => {
                         "Install yt-dlp to play this video in Zeus. Opening it in your browser."
                     }
+                    crate::web_video::Failure::SignIn => {
+                        "The site wants yt-dlp to sign in. Opening the video in your browser."
+                    }
+                    crate::web_video::Failure::Outdated => {
+                        "Update yt-dlp and install deno to play this video in Zeus. Opening it in your browser."
+                    }
                     crate::web_video::Failure::Failed => {
                         "This video can't play in Zeus. Opening it in your browser."
                     }

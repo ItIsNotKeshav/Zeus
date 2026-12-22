@@ -26,40 +26,32 @@ use crate::backend::Waker;
 
 /// H.264 in an 8-bit profile (Baseline 42, Main 4D, Extended 58, High 64),
 /// the only kind the player decodes: OpenH264 cannot decode High 10, which
-/// yt-dlp also names `avc1`.
-const H264: &str = "[vcodec~='^avc1\\.(42|4[dD]|58|64)']";
+/// yt-dlp also names `avc1`. The `?` lets a format of unknown codec through,
+/// as Instagram's often are; [`playable`] looks at the file itself.
+const H264: &str = "[vcodec~=?'^avc1\\.(42|4[dD]|58|64)|^h264']";
 
-/// The tallest picture asked for by default.
+/// The sharpest picture asked for by default, as sites name it: the pixels
+/// along the shorter side, so a portrait reel of 1080x1920 is 1080p.
 pub const FULL_HD: u32 = 1080;
-/// The tallest picture asked for with the experimental 2K setting on.
+/// The sharpest picture asked for with the experimental 2K setting on.
 pub const TWO_K: u32 = 1440;
 
-/// The formats to ask for, best first, no taller than `tallest`. Sites serve
-/// their sharper versions as a picture track and a sound track apart, which
-/// `yt-dlp` joins with `ffmpeg` (`merge`): `tallest` (2K, when asked for)
-/// and then 1080p when the picture is under 300 MB, so the whole stays
-/// within [`MAX_BYTES`], else 720p. Without `ffmpeg`, or when none of those
-/// exists, one file with both tracks (often only 360p on YouTube). YouTube
-/// offers 2K only as VP9 or AV1, which the player cannot decode, so 2K
-/// mostly ends at 1080p.
-fn formats(merge: bool, tallest: u32) -> String {
-    let single = format!("b{H264}[acodec^=mp4a][ext=mp4][height<={tallest}]");
-    if !merge {
-        return single;
+/// The formats to ask for, best first; [`arguments`] sorts each by the
+/// sharpest up to the size wanted, never by a filter on the height, which
+/// turned away every portrait video. Sites serve their sharper versions as a
+/// picture track and a sound track apart, which `yt-dlp` joins with `ffmpeg`
+/// (`merge`), and a picture under 300 MB keeps the whole within
+/// [`MAX_BYTES`]. Without `ffmpeg`, or when there are none, one file with
+/// both tracks (often only 360p on YouTube), and last any MP4, whose codec a
+/// site may name wrongly. YouTube offers 2K only as VP9 or AV1, which the
+/// player cannot decode, so 2K mostly ends at 1080p.
+fn formats(merge: bool) -> String {
+    let single = format!("b{H264}[ext=mp4]/b[ext=mp4]");
+    if merge {
+        format!("bv{H264}[filesize_approx<?300M]+ba[acodec^=mp4a]/{single}")
+    } else {
+        single
     }
-    let mut alternatives: Vec<String> = [tallest, FULL_HD]
-        .into_iter()
-        .filter(|&height| height <= tallest)
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .rev()
-        .map(|height| {
-            format!("bv*{H264}[height<={height}][filesize_approx<?300M]+ba[acodec^=mp4a]")
-        })
-        .collect();
-    alternatives.push(format!("bv*{H264}[height<=720]+ba[acodec^=mp4a]"));
-    alternatives.push(single);
-    alternatives.join("/")
 }
 
 /// The cache file's name, without its extension: 2K copies apart from the
@@ -237,6 +229,11 @@ pub fn cached(dir: &Path, video: &Video, tallest: u32) -> Option<PathBuf> {
 pub enum Failure {
     /// No `yt-dlp` was found.
     Missing,
+    /// The site wants a sign-in, or took `yt-dlp` for a robot.
+    SignIn,
+    /// `yt-dlp` needs updating, or the JavaScript runtime (deno) YouTube
+    /// makes it need.
+    Outdated,
     /// `yt-dlp` ran and failed, ran out of time or room, or made a file the
     /// player cannot decode.
     Failed,
@@ -416,7 +413,6 @@ pub fn arguments(
         "--no-playlist",
         "--no-progress",
         "--quiet",
-        "--no-warnings",
         "--no-mtime",
         // A stream still live would record until the size or time ran out.
         "--match-filter",
@@ -424,7 +420,11 @@ pub fn arguments(
         "--force-overwrites",
         "--no-continue",
         "--format",
-        &formats(merge, tallest),
+        &formats(merge),
+        "--format-sort",
+        // `res` is the shorter side: the sharpest up to it, and only when
+        // there is none the least sharp above it.
+        &format!("res:{tallest},vcodec:h264"),
         "--merge-output-format",
         "mp4",
         "--max-filesize",
@@ -443,6 +443,32 @@ pub fn arguments(
     arguments.push("--".into());
     arguments.push(url.into());
     arguments
+}
+
+/// Why `yt-dlp` failed, from what it said, which may name the video and so
+/// is never logged or shown itself.
+fn reason(said: &str) -> Failure {
+    let said = said.to_lowercase();
+    let any = |signs: &[&str]| signs.iter().any(|sign| said.contains(sign));
+    if any(&[
+        "sign in to confirm",
+        "login required",
+        "log in",
+        "empty media response",
+        "--cookies",
+        "rate-limit",
+    ]) {
+        Failure::SignIn
+    } else if any(&[
+        "javascript runtime",
+        "challenge solving failed",
+        "signature extraction failed",
+        "http error 403",
+    ]) {
+        Failure::Outdated
+    } else {
+        Failure::Failed
+    }
 }
 
 /// Whether `ffmpeg` runs on `path`, the `PATH` `yt-dlp` gets, so it can
@@ -490,6 +516,8 @@ fn fetch_with(
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
     let partial = dir.join(format!("{prefix}.mp4"));
+    // What yt-dlp says, for `reason`; removed with the partial files.
+    let said = dir.join(format!("{prefix}.txt"));
     let finished = dir.join(format!("{key}.mp4"));
     let mut started = false;
     for program in programs {
@@ -505,7 +533,7 @@ fn fetch_with(
             ))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(std::fs::File::create(&said).map_or_else(|_| Stdio::null(), Stdio::from));
         if let Some(path) = path {
             command.env("PATH", path);
         }
@@ -552,9 +580,14 @@ fn fetch_with(
                 log::warn!("could not keep a fetched web video: {error}");
                 Failure::Failed
             }),
-        Some(_) => {
-            log::warn!("yt-dlp made no playable video");
-            Err(Failure::Failed)
+        Some(succeeded) => {
+            let said = std::fs::read(&said).unwrap_or_default();
+            let failure = reason(&String::from_utf8_lossy(&said));
+            log::warn!(
+                "yt-dlp made no playable video (exit ok: {succeeded}, file: {}, reason: {failure:?})",
+                partial.is_file()
+            );
+            Err(failure)
         }
         None => Err(Failure::Failed),
     };
@@ -802,34 +835,24 @@ mod tests {
     }
 
     #[test]
-    fn up_to_1080p_is_asked_for_and_joined_only_with_ffmpeg() {
-        let merged = formats(true, FULL_HD);
-        let alternatives: Vec<&str> = merged.split('/').collect();
-        assert_eq!(alternatives.len(), 3);
-        assert!(alternatives[0].contains("[height<=1080]") && alternatives[0].contains('+'));
-        assert!(alternatives[0].contains("[filesize_approx<?300M]"));
-        assert!(alternatives[1].contains("[height<=720]") && alternatives[1].contains('+'));
-        assert!(!alternatives[2].contains('+'));
-        assert!(
-            merged
-                .split('/')
-                .all(|alternative| alternative.contains("avc1"))
-        );
-        let single = formats(false, FULL_HD);
+    fn tracks_are_joined_only_with_ffmpeg() {
+        let merged = formats(true);
+        assert!(merged.starts_with("bv[") && merged.contains("+ba[acodec^=mp4a]/"));
+        assert!(merged.contains("[filesize_approx<?300M]"));
+        let single = formats(false);
         assert!(!single.contains('+'), "nothing to join without ffmpeg");
-        assert!(single.contains("[height<=1080]"));
-        assert_eq!(single, alternatives[2]);
+        assert!(merged.ends_with(&single));
+        // A portrait 1080p video is 1920 tall, so no height is ruled out.
+        assert!(!merged.contains("height"));
     }
 
     #[test]
-    fn two_k_is_tried_first_and_kept_apart_in_the_cache() {
-        let merged = formats(true, TWO_K);
-        let alternatives: Vec<&str> = merged.split('/').collect();
-        assert_eq!(alternatives.len(), 4);
-        assert!(alternatives[0].contains("[height<=1440]") && alternatives[0].contains('+'));
-        assert!(alternatives[1].contains("[height<=1080]") && alternatives[1].contains('+'));
-        assert!(alternatives[2].contains("[height<=720]"));
-        assert!(alternatives[3].contains("[height<=1440]") && !alternatives[3].contains('+'));
+    fn the_size_wanted_sorts_formats_and_2k_is_kept_apart() {
+        for (tallest, sort) in [(FULL_HD, "res:1080,"), (TWO_K, "res:1440,")] {
+            let arguments = super::arguments("https://x", Path::new("/o"), "", true, tallest);
+            let at = arguments.iter().position(|a| a == "--format-sort").unwrap();
+            assert!(arguments[at + 1].to_string_lossy().starts_with(sort));
+        }
         let video = recognize("https://youtu.be/dQw4w9WgXcQ").unwrap();
         assert_eq!(stem(&video, FULL_HD), "yt-dQw4w9WgXcQ");
         assert_eq!(stem(&video, TWO_K), "yt-dQw4w9WgXcQ-1440p");
@@ -837,6 +860,32 @@ mod tests {
         std::fs::write(dir.path().join("yt-dQw4w9WgXcQ.mp4"), b"video").unwrap();
         assert!(cached(dir.path(), &video, FULL_HD).is_some());
         assert_eq!(cached(dir.path(), &video, TWO_K), None, "2K fetches anew");
+    }
+
+    #[test]
+    fn what_yt_dlp_says_names_the_reason() {
+        for (said, failure) in [
+            (
+                "ERROR: [youtube] x: Sign in to confirm you're not a bot",
+                Failure::SignIn,
+            ),
+            (
+                "ERROR: [Instagram] x: Instagram sent an empty media response",
+                Failure::SignIn,
+            ),
+            (
+                "WARNING: No supported JavaScript runtime could be found",
+                Failure::Outdated,
+            ),
+            (
+                "ERROR: unable to download video data: HTTP Error 403: Forbidden",
+                Failure::Outdated,
+            ),
+            ("ERROR: [youtube] x: Video unavailable", Failure::Failed),
+            ("", Failure::Failed),
+        ] {
+            assert_eq!(reason(said), failure, "{said}");
+        }
     }
 
     #[test]

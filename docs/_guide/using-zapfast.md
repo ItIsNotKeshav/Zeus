@@ -732,6 +732,13 @@ recently played videos in its cache, so playing one again is instant.
 Leaving the chat while a video loads stops the download, and a download stops
 at 400 MB or after five minutes.
 
+1080p means the shorter side, so a portrait reel or Short comes in 1080x1920.
+YouTube also needs yt-dlp to be recent and to have a JavaScript runtime
+([deno](https://deno.com)), which some ways of installing yt-dlp, such as pip,
+leave out.
+If a video opens in the browser instead, the message says whether yt-dlp is
+missing, out of date, or asked to sign in.
+
 Only the link you clicked goes to the site it names, as it would in the
 browser. If yt-dlp is not installed, fails, or finds no version Zeus can play,
 the link opens in your browser. Instagram often asks yt-dlp to sign in; yt-dlp's
