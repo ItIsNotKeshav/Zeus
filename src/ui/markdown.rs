@@ -23,7 +23,7 @@ use crate::markdown::{Alert, Align as Column, Block, Image, Inline, Reader, Styl
 use crate::model::Action;
 use crate::theme::{self, Icon, Palette};
 
-use super::pdf::header_height;
+use super::pdf::Place;
 use super::viewer_bar::{self, Bar, Tool, Zoom};
 
 /// The reading column's widest, as a book's measure.
@@ -89,7 +89,15 @@ fn peek(
     };
     let landing = super::pdf::fly(ctx, flight, fresh, palette, open, |ui, card, radius| {
         contents(
-            ui, reader, palette, locale, card, radius, false, now, actions,
+            ui,
+            reader,
+            palette,
+            locale,
+            card,
+            radius,
+            Place::Card,
+            now,
+            actions,
         );
     });
     if open && landing.escape {
@@ -105,28 +113,32 @@ fn peek(
     landing.landed
 }
 
-/// Draws `reader` filling a window of its own, fading in as it opens.
-pub fn window(
+/// Draws `reader` filling `rect` of a document window.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn window(
     ui: &mut egui::Ui,
     reader: &mut Reader,
+    rect: Rect,
+    radius: f32,
+    focused: bool,
     palette: &Palette,
     locale: crate::i18n::Locale,
     now: f64,
     actions: &mut Vec<Action>,
 ) {
-    let rect = ui.max_rect();
-    ui.painter()
-        .rect_filled(rect, 0.0, palette.overlay.to_opaque());
-    let appear = theme::animate(
-        ui.ctx(),
-        view_id(reader).with("appear"),
-        true,
-        theme::MOTION_PANEL,
-    );
-    ui.set_opacity(appear);
-    let mut inner = ui.new_child(UiBuilder::new().max_rect(rect));
+    // Named by the tab, so its scroll follows it to another pane or window.
+    let id = view_id(reader).with("tab");
+    let mut inner = ui.new_child(UiBuilder::new().max_rect(rect).id(id));
     contents(
-        &mut inner, reader, palette, locale, rect, 0.0, true, now, actions,
+        &mut inner,
+        reader,
+        palette,
+        locale,
+        rect,
+        radius,
+        Place::Tab { focused },
+        now,
+        actions,
     );
 }
 
@@ -138,7 +150,7 @@ fn contents(
     locale: crate::i18n::Locale,
     card: Rect,
     radius: f32,
-    windowed: bool,
+    place: Place,
     now: f64,
     actions: &mut Vec<Action>,
 ) {
@@ -168,12 +180,14 @@ fn contents(
     let mut body = ui.new_child(UiBuilder::new().max_rect(card));
     body.set_opacity(fade);
     if source {
-        source_view(&mut body, reader, palette, card, id);
+        source_view(&mut body, reader, palette, card, place, id);
     } else {
-        reader_view(&mut body, reader, palette, locale, card, now, id, actions);
+        reader_view(
+            &mut body, reader, palette, locale, card, place, now, id, actions,
+        );
     }
-    header(ui, reader, palette, locale, card, radius, windowed, actions);
-    search_card(ui, reader, palette, locale, card, id);
+    header(ui, reader, palette, locale, card, radius, place, actions);
+    search_card(ui, reader, palette, locale, card, place, id);
 }
 
 /// The search card under the header, as the PDF viewer's: sliding and
@@ -184,6 +198,7 @@ fn search_card(
     palette: &Palette,
     locale: crate::i18n::Locale,
     window: Rect,
+    place: Place,
     id: egui::Id,
 ) {
     let open = theme::animate(
@@ -222,7 +237,7 @@ fn search_card(
         focus: std::mem::take(&mut reader.search.focus),
         status,
     };
-    match super::pdf::search_card_ui(ui, palette, locale, window, open, card) {
+    match super::pdf::search_card_ui(ui, palette, locale, window, place, open, card) {
         Some(super::pdf::SearchStep::Close) => reader.close_search(),
         Some(super::pdf::SearchStep::Next) => reader.step_hit(false),
         Some(super::pdf::SearchStep::Previous) => reader.step_hit(true),
@@ -242,12 +257,12 @@ fn header(
     locale: crate::i18n::Locale,
     window: Rect,
     radius: f32,
-    windowed: bool,
+    place: Place,
     actions: &mut Vec<Action>,
 ) {
     let rect = Rect::from_min_max(
         window.min,
-        pos2(window.right(), window.top() + header_height(window)),
+        pos2(window.right(), window.top() + place.header(window)),
     );
     let top = radius.round().clamp(0.0, 255.0) as u8;
     let corners = CornerRadius {
@@ -291,7 +306,7 @@ fn header(
         ],
     };
     let mut open = Vec::new();
-    if !windowed {
+    if place.on_card() {
         open.push(Action::CloseMarkdown);
     }
     open.push(Action::OpenFile(reader.path.clone()));
@@ -306,10 +321,10 @@ fn header(
         ),
         Tool::new(Icon::ExternalLink, gettext("Open in default app"), open),
     ];
-    if !windowed {
+    if place.on_card() {
         file.push(Tool::new(
             Icon::PictureInPicture,
-            gettext("Pop out into its own window"),
+            gettext("Pop out (Shift+click for a new window)"),
             vec![Action::PopOutDocument],
         ));
     }
@@ -349,10 +364,16 @@ fn header(
     groups.push(file);
     let bar = Bar {
         inset: viewer_bar::EDGE,
-        back: super::pdf::back(windowed, locale, Action::CloseMarkdown),
+        back: place
+            .on_card()
+            .then(|| super::pdf::back(locale, Action::CloseMarkdown)),
         zoom: Some(zoom_control(reader.zoom, locale)),
         groups,
-        title: reader.title.clone(),
+        title: if place.on_card() {
+            reader.title.clone()
+        } else {
+            String::new()
+        },
         byline: Some(byline),
         field: palette.overlay,
     };
@@ -541,6 +562,7 @@ fn reader_view(
     palette: &Palette,
     locale: crate::i18n::Locale,
     area: Rect,
+    place: Place,
     now: f64,
     id: egui::Id,
     actions: &mut Vec<Action>,
@@ -548,9 +570,11 @@ fn reader_view(
     let pad = (area.width() * 0.06).clamp(20.0, 56.0);
     // Zoomed text widens the measure with it, as far as the window allows.
     let column = (area.width() - 2.0 * pad).clamp(120.0, COLUMN * reader.zoom);
-    let header = header_height(area);
+    let header = place.header(area);
     // A new width lays every block out again.
     if (reader.laid_width - column).abs() > 0.5 {
+        // Whatever was being read stays in view, as after a zoom.
+        reader.keep_place();
         reader.tops.clear();
         reader.laid_width = column;
     }
@@ -613,7 +637,9 @@ fn reader_view(
         }
     }
     let base = reader.glide.map_or(reader.offset, |(_, to, _)| to);
-    if let Some(to) = key_scroll(ui, base, screen, height) {
+    if place.takes_keys()
+        && let Some(to) = key_scroll(ui, base, screen, height)
+    {
         reader.glide = Some((reader.offset, to.clamp(0.0, max_offset), now));
     }
     let mut scroll = egui::ScrollArea::vertical()
@@ -2000,10 +2026,11 @@ fn source_view(
     reader: &mut Reader,
     palette: &Palette,
     area: Rect,
+    place: Place,
     id: egui::Id,
 ) {
     let rows = reader.lines.len();
-    let header = header_height(area);
+    let header = place.header(area);
     let code = CODE * reader.zoom;
     let row = SOURCE_ROW * reader.zoom;
     let digits = rows.max(1).to_string().len() as f32;
@@ -2112,6 +2139,7 @@ mod tests {
                     &palette,
                     crate::i18n::Locale::default(),
                     area,
+                    Place::Card,
                     f64::from(frame) / 60.0,
                     egui::Id::new("reader"),
                     &mut Vec::new(),

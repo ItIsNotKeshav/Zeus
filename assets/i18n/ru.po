@@ -748,6 +748,10 @@ msgstr "Показать в папке"
 msgid "Open in new window"
 msgstr "Открыть в новом окне"
 
+#: src/ui/conversation.rs
+msgid "Open in new tab"
+msgstr "Открыть в новой вкладке"
+
 msgid "Open in default app"
 msgstr "Открыть в приложении по умолчанию"
 

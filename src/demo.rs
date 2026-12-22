@@ -486,8 +486,173 @@ fn countdown(from: u32) {
 [^crew]: Signed by the whole crew, including the cat.
 "#;
 
+/// Small Word, Excel and PowerPoint files, as their parts.
+const WORD_SAMPLE: &[(&str, &str)] = &[(
+    "word/document.xml",
+    r#"<w:document xmlns:w="w"><w:body>
+<w:p><w:pPr><w:outlineLvl w:val="0"/></w:pPr><w:r><w:t>Crew handbook</w:t></w:r></w:p>
+<w:p><w:r><w:t xml:space="preserve">Welcome aboard </w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>Zephyr 2</w:t></w:r><w:r><w:t>. This handbook covers the week before launch, who to call, and where the good snacks are kept.</w:t></w:r></w:p>
+<w:p><w:pPr><w:outlineLvl w:val="1"/></w:pPr><w:r><w:t>Before you travel</w:t></w:r></w:p>
+<w:p><w:r><w:t>Pack light. The capsule has room for one small bag each, and the cat has already claimed a seat.</w:t></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Role</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Meets at</w:t></w:r></w:p></w:tc></w:tr>
+<w:tr><w:tc><w:p><w:r><w:t>Pilot</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>06:30, hangar 4</w:t></w:r></w:p></w:tc></w:tr>
+<w:tr><w:tc><w:p><w:r><w:t>Recovery</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>07:15, the pier</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+</w:body></w:document>"#,
+)];
+const EXCEL_SAMPLE: &[(&str, &str)] = &[
+    (
+        "xl/workbook.xml",
+        r#"<workbook xmlns:r="r"><sheets><sheet name="Budget" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    ),
+    (
+        "xl/_rels/workbook.xml.rels",
+        r#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+    ),
+];
+const POWERPOINT_SAMPLE: &[(&str, &str)] = &[
+    (
+        "ppt/presentation.xml",
+        r#"<p:presentation xmlns:p="p" xmlns:r="r"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
+    ),
+    (
+        "ppt/_rels/presentation.xml.rels",
+        r#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>"#,
+    ),
+    (
+        "ppt/slides/slide1.xml",
+        r#"<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+<p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Mission review</a:t></a:r></a:p></p:txBody></p:sp>
+<p:sp><p:nvSpPr><p:nvPr><p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Two flights, both home safe</a:t></a:r></a:p><a:p><a:r><a:t>Landing 40 metres from the mark</a:t></a:r></a:p><a:p><a:r><a:t>Next launch in the spring</a:t></a:r></a:p></p:txBody></p:sp>
+</p:spTree></p:cSld></p:sld>"#,
+    ),
+];
+
+/// The sample workbook's one sheet: a year of made-up spending.
+fn excel_sheet() -> String {
+    let mut rows = String::new();
+    let mut row = |number: usize, cells: &[String]| {
+        rows.push_str(&format!("<row r=\"{number}\">"));
+        for (column, cell) in cells.iter().enumerate() {
+            let at = char::from(b'A' + column as u8);
+            rows.push_str(&match cell.parse::<f64>() {
+                Ok(value) => format!("<c r=\"{at}{number}\"><v>{value}</v></c>"),
+                Err(_) => {
+                    format!("<c r=\"{at}{number}\" t=\"inlineStr\"><is><t>{cell}</t></is></c>")
+                }
+            });
+        }
+        rows.push_str("</row>");
+    };
+    let heads = ["Month", "Fuel", "Parts", "Crew", "Snacks"];
+    row(1, &heads.map(str::to_owned));
+    let months = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    for year in 0..4 {
+        for (index, month) in months.iter().enumerate() {
+            let number = year * 12 + index + 2;
+            let mut cells = vec![(*month).to_owned()];
+            for (column, base) in [18_400, 6_250, 9_800, 340].into_iter().enumerate() {
+                cells.push((base + (number * 137 + column * 91) % 900).to_string());
+            }
+            row(number, &cells);
+        }
+    }
+    format!(
+        "<worksheet><cols><col min=\"1\" max=\"5\" width=\"13\"/></cols><sheetData>{rows}</sheetData></worksheet>"
+    )
+}
+
+/// Writes an Office file of `parts`.
+fn office_sample(path: &std::path::Path, parts: &[(&str, &str)]) -> std::io::Result<()> {
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path)?);
+    for (name, text) in parts {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default())?;
+        std::io::Write::write_all(&mut zip, text.as_bytes())?;
+    }
+    zip.finish()?;
+    Ok(())
+}
+
+/// A PDF, a Markdown file and one of each Office kind, popped out: as the
+/// tabs of one window, split into panes, or across two windows.
+fn documents_sample(app: &mut App, part: &str) {
+    use crate::app::documents::{DocCommand, Edge, Spot};
+    use crate::model::Action;
+    pdf_sample(app, false, false, false);
+    let chat = app.open_chat.clone().expect("demo chat");
+    let folder = app.dirs.media_cache_dir();
+    let sheet = excel_sheet();
+    let mut excel = EXCEL_SAMPLE.to_vec();
+    excel.push(("xl/worksheets/sheet1.xml", &sheet));
+    let written = std::fs::write(folder.join("Launch checklist.md"), MARKDOWN_SAMPLE)
+        .and_then(|()| office_sample(&folder.join("Crew handbook.docx"), WORD_SAMPLE))
+        .and_then(|()| office_sample(&folder.join("Launch budget.xlsx"), &excel))
+        .and_then(|()| office_sample(&folder.join("Mission review.pptx"), POWERPOINT_SAMPLE));
+    if let Err(error) = written {
+        log::warn!("demo: could not write the sample documents: {error}");
+        return;
+    }
+    // The first tab takes a number, then its window and pane theirs, and each
+    // later tab the next.
+    let first = app.next_document_number();
+    for name in [
+        "Quarterly mission report.pdf",
+        "Launch checklist.md",
+        "Launch budget.xlsx",
+        "Crew handbook.docx",
+        "Mission review.pptx",
+    ] {
+        app.actions.push(Action::OpenDocumentWindow {
+            path: folder.join(name),
+            title: name.into(),
+            mime: String::new(),
+            chat: chat.clone(),
+            message: "demo-pdf".into(),
+            new_window: false,
+        });
+    }
+    let (window, pane) = (first + 1, first + 2);
+    let [markdown, excel, word, slides] = [3, 4, 5, 6].map(|after| first + after);
+    let mut run = |command| app.actions.push(Action::DocumentWindow(command));
+    let edge = |pane, edge| Spot::Edge { window, pane, edge };
+    match part {
+        "document-splits" => {
+            // The workbook on the right, the slides under it.
+            run(DocCommand::Move {
+                tab: excel,
+                to: edge(pane, Edge::Right),
+            });
+            run(DocCommand::Move {
+                tab: slides,
+                to: edge(slides + 1, Edge::Bottom),
+            });
+            run(DocCommand::Show(first));
+        }
+        "document-windows" => {
+            run(DocCommand::Move {
+                tab: word,
+                to: Spot::Window { at: None },
+            });
+            run(DocCommand::Show(markdown));
+        }
+        _ => run(DocCommand::Show(first)),
+    }
+}
+
 /// A Markdown file sent in the open chat, opened in the reader.
-fn markdown_sample(app: &mut App, source: bool, window: bool) {
+fn markdown_sample(app: &mut App, source: bool) {
     let chat = app.open_chat.clone().expect("demo chat");
     let name = "Launch checklist.md";
     let path = app.dirs.media_cache_dir().join(name);
@@ -514,16 +679,6 @@ fn markdown_sample(app: &mut App, source: bool, window: bool) {
         conversation.messages.push(row);
     }
     app.scroll_to_bottom = true;
-    if window {
-        app.actions.push(crate::model::Action::OpenDocumentWindow {
-            path,
-            title: name.into(),
-            mime: "text/markdown".into(),
-            chat,
-            message: "demo-markdown".into(),
-        });
-        return;
-    }
     app.actions.push(crate::model::Action::ViewDocument {
         path,
         title: name.into(),
@@ -4636,27 +4791,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "pdf-card" => pdf_sample(app, false, false, false),
             // A Markdown file sent in the demo chat, open in the reader; with
             // `markdown-source`, showing its source.
-            "markdown" | "markdown-source" => {
-                markdown_sample(app, part == "markdown-source", false)
-            }
-            // The sample PDF and Markdown file, each popped out into a
-            // window of its own (run with `--demo`, not a shot).
-            "document-windows" => {
-                pdf_sample(app, false, false, false);
-                if let Some(chat) = app.open_chat.clone() {
-                    let path = app
-                        .dirs
-                        .media_cache_dir()
-                        .join("Quarterly mission report.pdf");
-                    app.actions.push(crate::model::Action::OpenDocumentWindow {
-                        path,
-                        title: "Quarterly mission report.pdf".into(),
-                        mime: "application/pdf".into(),
-                        chat,
-                        message: "demo-pdf".into(),
-                    });
-                }
-                markdown_sample(app, false, true);
+            "markdown" | "markdown-source" => markdown_sample(app, part == "markdown-source"),
+            // Documents popped out into one window: a PDF, a Markdown file
+            // and the three Office kinds as its tabs, or with
+            // `document-splits` in panes, or with `document-windows` across
+            // two windows (run with `--demo`, not a shot).
+            "document-tabs" | "document-splits" | "document-windows" => {
+                documents_sample(app, part);
             }
             // A link open in the link reader: an article, one still loading,
             // and a page that has no article.

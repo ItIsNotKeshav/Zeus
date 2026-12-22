@@ -898,10 +898,12 @@ pub struct App {
     pub markdown_viewer: Option<crate::markdown::Reader>,
     /// The reader just closed and when, kept until its card has flown home.
     pub markdown_retired: Option<(f64, crate::markdown::Reader)>,
-    /// Documents popped out into windows of their own, oldest first.
+    /// Windows of documents popped out of this one, oldest first.
     pub doc_windows: Vec<DocWindow>,
-    /// The number the next document window takes.
+    /// The number the next document window, pane or tab takes.
     doc_window_next: u64,
+    /// The document window used last, which takes the next document.
+    pub(crate) doc_window_last: u64,
     /// The motion photo whose clip plays over it: its chat and message.
     pub motion_playing: Option<(ChatId, String)>,
     /// The sound sticker clicked while its sound was still downloading: it
@@ -1902,6 +1904,7 @@ impl App {
             markdown_retired: None,
             doc_windows: Vec::new(),
             doc_window_next: 1,
+            doc_window_last: 0,
             motion_playing: None,
             sticker_sound_wanted: None,
             sticker_view: None,
@@ -8952,8 +8955,11 @@ impl App {
                 mime,
                 chat,
                 message,
-            } => self.open_document_window(path, title, &mime, chat, message, ctx),
-            Action::CloseDocumentWindow(window) => self.close_document_window(window),
+                new_window,
+            } => {
+                self.open_document_window(path, title, &mime, chat, message, new_window, ctx);
+            }
+            Action::DocumentWindow(command) => self.document_window_command(command, ctx),
             Action::ClosePdf => {
                 if let Some(viewer) = self.pdf_viewer.take() {
                     viewer.stop();
@@ -12413,8 +12419,8 @@ impl App {
         message: String,
         ctx: &egui::Context,
     ) {
-        if let Some(window) = self.document_window_of(&path) {
-            self.focus_document_window(window);
+        if let Some(tab) = self.document_tab_of(&path) {
+            self.show_document_tab(tab);
             return;
         }
         // Word, Excel and PowerPoint files read in the Markdown reader.
@@ -13856,6 +13862,7 @@ pub(crate) mod split;
 pub use split::{PaneView, PopOut, Side, Split};
 pub(crate) mod bubbles;
 pub use bubbles::{Bubble, Bubbles, MAX_BUBBLES};
+mod doc_panes;
 pub(crate) mod documents;
 pub use documents::{Doc, DocWindow};
 mod conversations;
