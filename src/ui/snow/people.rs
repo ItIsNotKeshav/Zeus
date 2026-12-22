@@ -1,4 +1,5 @@
-//! The snowmen of whoever is in the open chat (`Settings::festive_people`):
+//! The snowmen of whoever is in the open chat (`Settings::festive_direct`,
+//! `Settings::festive_people`):
 //! one each for the reader and for those who are about, who throw a snowball
 //! as they write, at whoever they reply to.
 //!
@@ -29,7 +30,14 @@ const BALLS: usize = 8;
 const ROOM: f32 = 72.0;
 /// Where they stand, as shares of the field, in the order they are taken:
 /// the reader's own first, then the one across from it.
-const SPOTS: [f32; MOST] = [0.12, 0.88, 0.5, 0.69, 0.31];
+const SPOTS: [f32; MOST] = [0.07, 0.93, 0.5, 0.715, 0.285];
+/// How near the field's rounded ends one stands.
+const END: f32 = 30.0;
+
+/// Where a share of the field is along it.
+fn along(share: f32, place: Place) -> f32 {
+    (share * place.field).clamp(END, (place.field - END).max(END))
+}
 
 /// One person's snowman.
 pub struct Person {
@@ -205,7 +213,7 @@ impl People {
             if landed.iter().flatten().any(|id| *id == person.id) {
                 person.hit = 0.0;
             }
-            let x = SPOTS[person.spot] * place.field;
+            let x = along(SPOTS[person.spot], place);
             person.body.stand(
                 x + person.shaken(),
                 rest(x),
@@ -228,7 +236,10 @@ impl People {
                 let body = &person(id)?.body;
                 (body.x, body.y + body.height() * 0.72)
             }
-            Err(share) => (share * place.field, rest(share * place.field)),
+            Err(share) => {
+                let x = along(*share, place);
+                (x, rest(x))
+            }
         };
         let from = (from.x, from.y + from.height() * 0.8);
         let t = (ball.age / FLIGHT).clamp(0.0, 1.0);

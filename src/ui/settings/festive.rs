@@ -53,16 +53,27 @@ pub(super) fn card(ui: &mut egui::Ui, app: &mut App) {
         });
 }
 
-/// A snowman for each person who is about, and how many at most.
+/// A snowman for each of the two in a direct chat, and for each person who is
+/// about in a group, with how many at most.
 fn people(ui: &mut egui::Ui, app: &mut App) {
     let locale = app.locale;
     toggle(
         ui,
         app,
-        &gettext(locale, "Snowmen for people online"),
+        &gettext(locale, "Snowmen in direct chats"),
         &gettext(
             locale,
-            "Everyone online gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. In groups it shows who is typing or wrote in the last 5 minutes.",
+            "You and the other person each get a small snowman, one at either end of the message field. It throws a snowball when one of you writes, and a reply hits the other one.",
+        ),
+        |settings| &mut settings.festive_direct,
+    );
+    toggle(
+        ui,
+        app,
+        &gettext(locale, "Snowmen in groups"),
+        &gettext(
+            locale,
+            "Everyone who is around gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. WhatsApp does not say who is online in a group, so it shows who is typing or wrote in the last 5 minutes.",
         ),
         |settings| &mut settings.festive_people,
     );

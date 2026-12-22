@@ -625,12 +625,20 @@ msgid "Snow"
 msgstr "Снег"
 
 #: src/ui/settings.rs src/ui/settings/festive.rs
-msgid "Snowmen for people online"
-msgstr "Снеговики для тех, кто в сети"
+msgid "Snowmen in direct chats"
+msgstr "Снеговики в личных чатах"
 
 #: src/ui/settings/festive.rs
-msgid "Everyone online gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. In groups it shows who is typing or wrote in the last 5 minutes."
-msgstr "У каждого, кто в сети, есть маленький снеговик, и у вас тоже. Он бросает снежок, когда человек пишет, в того, кому он отвечает. В группах показаны те, кто печатает или писал за последние 5 минут."
+msgid "You and the other person each get a small snowman, one at either end of the message field. It throws a snowball when one of you writes, and a reply hits the other one."
+msgstr "У вас и у собеседника есть по маленькому снеговику, по краям поля сообщения. Он бросает снежок, когда кто-то из вас пишет, а ответ попадает в другого."
+
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Snowmen in groups"
+msgstr "Снеговики в группах"
+
+#: src/ui/settings/festive.rs
+msgid "Everyone who is around gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. WhatsApp does not say who is online in a group, so it shows who is typing or wrote in the last 5 minutes."
+msgstr "У каждого, кто сейчас здесь, есть маленький снеговик, и у вас тоже. Он бросает снежок, когда человек пишет, в того, кому он отвечает. WhatsApp не сообщает, кто в сети в группе, поэтому показаны те, кто печатает или писал за последние 5 минут."
 
 #: src/ui/settings/festive.rs
 msgid "Most snowmen at once"

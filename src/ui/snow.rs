@@ -3,8 +3,9 @@
 //! settles on it, where it rolls
 //! into snowballs and three of them make a snowman, and the new year's
 //! fireworks.
-//! With `Settings::festive_people` each person who is about has a snowman of
-//! their own on it as well (`people`).
+//! With `Settings::festive_direct` in a direct chat, and
+//! `Settings::festive_people` in a group, each person has a snowman of their
+//! own on it as well (`people`).
 //!
 //! egui lays the whole window out again for every frame, so what costs here
 //! is the frames asked for, not the snow. Hence:
@@ -256,7 +257,13 @@ pub(super) fn fall(app: &mut App, ui: &egui::Ui, chat: &Chat) {
 fn gather(app: &mut App, ctx: &egui::Context, chat: &Chat) {
     let now = ctx.input(|input| input.time);
     let place = (app.account().id.to_string(), chat.id.clone());
-    let on = app.festive().is_some() && app.settings.festive_people;
+    let direct = chat.kind == ChatKind::Direct;
+    let wanted = match chat.kind {
+        ChatKind::Direct => app.settings.festive_direct,
+        ChatKind::Group => app.settings.festive_people,
+        _ => false,
+    };
+    let on = app.festive().is_some() && wanted;
     let Some(snow) = &mut app.snow else {
         return;
     };
@@ -280,7 +287,11 @@ fn gather(app: &mut App, ctx: &egui::Context, chat: &Chat) {
         } else {
             Default::default()
         };
-        let most = usize::from(app.settings.festive_people_most).clamp(people::LEAST, people::MOST);
+        let most = if direct {
+            people::LEAST
+        } else {
+            usize::from(app.settings.festive_people_most).clamp(people::LEAST, people::MOST)
+        };
         let named: Vec<_> = who
             .into_iter()
             .take(most)
@@ -299,7 +310,6 @@ fn gather(app: &mut App, ctx: &egui::Context, chat: &Chat) {
         crate::motion::request_frame_after(ctx, Duration::from_secs_f64(left.max(0.0)));
     }
     let me = app.me.clone().unwrap_or_default();
-    let direct = chat.kind == ChatKind::Direct;
     let id = |who: Option<String>| match who {
         Some(who) if who != me => {
             if direct {
@@ -338,26 +348,26 @@ fn gather(app: &mut App, ctx: &egui::Context, chat: &Chat) {
     }
 }
 
-/// Who is about in `chat`: us, then the others with the latest to write
-/// first, and in how many seconds the next of them no longer is.
+/// Who has a snowman in `chat`: us, then the others with the latest to write
+/// first, and in how many seconds the next of them is no longer about.
 ///
-/// WhatsApp says who is online only of people asked after one by one, which
-/// Zeus does as their own chat opens. In a group it goes by who types and who
-/// wrote lately.
+/// In a direct chat it is always the two of us. Who is online in a group
+/// WhatsApp says only when asked after each member one by one, so there it
+/// goes by who types and who wrote lately, and by what is known already.
 fn about(app: &App, chat: &Chat, now: i64) -> (Vec<String>, Option<i64>) {
+    let me = app.me.clone().unwrap_or_default();
+    if !chat.is_group() {
+        let other = (chat.id != me).then(|| chat.id.clone());
+        return (std::iter::once(me).chain(other).collect(), None);
+    }
     let mut others: Vec<(String, i64)> = Vec::new();
     let mut until: Option<i64> = None;
     let mut add = |id: &str, at: i64| match others.iter_mut().find(|(other, _)| other == id) {
         Some((_, last)) => *last = at.max(*last),
         None => others.push((id.to_owned(), at)),
     };
-    let me = app.me.clone().unwrap_or_default();
-    let direct = chat.kind == ChatKind::Direct;
-    if (!direct && !chat.is_group()) || chat.id == me {
-        return (vec![me], None);
-    }
     for (id, _) in app.typing_in(&chat.id) {
-        add(if direct { &chat.id } else { &id }, now);
+        add(&id, now);
     }
     let online = |id: &str| app.presence.get(id).map(|presence| presence.online);
     let messages = app.conversations.get(&chat.id).map(|open| &open.messages);
@@ -366,28 +376,21 @@ fn about(app: &App, chat: &Chat, now: i64) -> (Vec<String>, Option<i64>) {
         .flat_map(|messages| messages.iter().rev())
         .take_while(|message| message.timestamp > now - ABOUT);
     for message in recent.filter(|message| !message.from_me && is_written(&message.content)) {
-        let id = if direct { &chat.id } else { &message.sender };
         // Someone known to have gone does not stay for what they wrote.
-        let stays = if online(id) == Some(false) {
+        let stays = if online(&message.sender) == Some(false) {
             FRESH
         } else {
             ABOUT
         };
         let left = message.timestamp + stays - now;
         if left > 0 {
-            add(id, message.timestamp);
+            add(&message.sender, message.timestamp);
             until = Some(until.map_or(left, |until| until.min(left)));
         }
     }
-    if direct {
-        if online(&chat.id) == Some(true) {
-            add(&chat.id, 0);
-        }
-    } else {
-        for id in chat.participants.iter().filter(|id| **id != me) {
-            if online(id) == Some(true) {
-                add(id, 0);
-            }
+    for id in chat.participants.iter().filter(|id| **id != me) {
+        if online(id) == Some(true) {
+            add(id, 0);
         }
     }
     others.sort_by_key(|(_, at)| std::cmp::Reverse(*at));

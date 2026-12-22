@@ -2729,11 +2729,14 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 crate::ui::snow::sample(app, part != "christmas", part == "fireworks");
             }
             // Family with its people about, and in a snowball fight that does
-            // not end.
-            "snow-people" | "snow-fight" => {
+            // not end; `snow-pair` is the fight in a direct chat.
+            "snow-people" | "snow-fight" | "snow-pair" => {
                 crate::festive::pin(Some(crate::festive::Season::Christmas));
                 crate::ui::snow::sample(app, false, false);
-                app.open_chat = Some(FAMILY.to_owned());
+                if part != "snow-pair" {
+                    app.open_chat = Some(FAMILY.to_owned());
+                }
+                app.settings.festive_direct = true;
                 app.settings.festive_people = true;
                 let others = app.chat(FAMILY).map(|chat| chat.participants.clone());
                 for id in others.unwrap_or_default() {
@@ -2745,7 +2748,7 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         },
                     );
                 }
-                if part == "snow-fight" {
+                if part != "snow-people" {
                     crate::ui::snow::fight(app);
                 }
             }
@@ -23482,6 +23485,25 @@ mod festive_tests {
         app.settings.festive_people = false;
         for step in 0..60 {
             frame(&mut app, &ctx, 6.0 + f64::from(step) / 30.0, vec![]);
+        }
+        assert!(snow::people(&app).is_empty());
+    }
+
+    /// A direct chat has a snowman for each of the two, on a switch of its
+    /// own, whether or not the other is online.
+    #[test]
+    fn a_direct_chat_has_two_snowmen_on_a_switch_of_its_own() {
+        let (mut app, ctx) = window("snow-pair");
+        app.presence.clear();
+        app.settings.festive_people = false;
+        frame(&mut app, &ctx, 0.0, vec![]);
+        frame(&mut app, &ctx, 0.1, vec![]);
+        let other = app.open_chat.clone().expect("a chat is open");
+        assert_eq!(snow::people(&app), [super::ME.to_owned(), other]);
+        app.settings.festive_direct = false;
+        app.settings.festive_people = true;
+        for step in 0..60 {
+            frame(&mut app, &ctx, 2.0 + f64::from(step) / 30.0, vec![]);
         }
         assert!(snow::people(&app).is_empty());
     }
