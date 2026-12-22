@@ -363,7 +363,8 @@ setting by name. The sections are:
 
 - **Christmas and New Year.** From 1 December to 7 January, the first switch in
   Settings: snow on the message field to roll into snowballs and snowmen, and
-  fireworks for the new year.
+  fireworks for the new year. **Snowmen for people online**, under it, gives
+  everyone in the open chat a snowman that throws a snowball when they write.
 - **Appearance.** Colours (a custom look, or one of twenty built-in themes, each
   in light and dark), **Blur** for the frosted panels, **Always show time**,
   wallpaper and doodles, zoom, and the interface **Language**. Zeus is available

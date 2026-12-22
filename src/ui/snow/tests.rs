@@ -224,3 +224,58 @@ fn fireworks_burst_and_burn_out() {
     assert!((60..=320).contains(&most), "{most}");
     assert!(!scene.moving());
 }
+
+fn folk(ids: &[&str]) -> Vec<(String, String)> {
+    ids.iter()
+        .map(|id| (id.to_string(), id.to_string()))
+        .collect()
+}
+
+fn standing(scene: &Scene) -> Vec<&str> {
+    scene.people.all.iter().map(|one| one.id.as_str()).collect()
+}
+
+/// A reply hits the snowman of whoever it answers, and then nothing moves, so
+/// no more frames are asked for.
+#[test]
+fn a_reply_throws_a_snowball_at_who_it_answers_and_comes_to_rest() {
+    let mut scene = scene();
+    scene.people.seat(&folk(&["me", "ada", "ben"]), 5, 800.0);
+    run(&mut scene, 1.5, false);
+    assert!(!scene.lively(), "standing still");
+
+    assert!(scene.people.throw("ada", Some("me")));
+    assert!(!scene.people.throw("ada", Some("me")), "one at a time");
+    run(&mut scene, 0.3, false);
+    assert_eq!(scene.thrown().len(), 1);
+    let me = scene.people.all[0].body.x;
+    let mut nearest = f32::MAX;
+    while let Some((x, _)) = scene.thrown().first() {
+        nearest = nearest.min((x - me).abs());
+        run(&mut scene, 0.02, false);
+    }
+    assert!(nearest < 40.0, "it came as far as {nearest} from me");
+    assert!(!scene.bits.is_empty(), "it burst");
+    run(&mut scene, 3.0, false);
+    assert!(!scene.lively(), "it is over");
+}
+
+/// No more stand than asked for or than there is room, and those who stay
+/// keep their places as others come and go.
+#[test]
+fn people_keep_their_places_and_never_crowd() {
+    let mut scene = scene();
+    let all = ["me", "a", "b", "c", "d", "e", "f"];
+    scene.people.seat(&folk(&all), 3, 800.0);
+    run(&mut scene, 1.0, false);
+    assert_eq!(standing(&scene), ["me", "a", "b"]);
+    let place = scene.people.all[2].body.x;
+    scene.people.seat(&folk(&["me", "b"]), 3, 800.0);
+    assert!(!scene.people.throw("a", None), "a is on the way out");
+    run(&mut scene, 1.0, false);
+    assert_eq!(standing(&scene), ["me", "b"]);
+    assert!((scene.people.all[1].body.x - place).abs() < 0.01);
+    scene.people.seat(&folk(&all), 9, 160.0);
+    run(&mut scene, 1.0, false);
+    assert_eq!(standing(&scene).len(), 2, "a narrow field holds two");
+}

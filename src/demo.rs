@@ -2728,6 +2728,27 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 }));
                 crate::ui::snow::sample(app, part != "christmas", part == "fireworks");
             }
+            // Family with its people about, and in a snowball fight that does
+            // not end.
+            "snow-people" | "snow-fight" => {
+                crate::festive::pin(Some(crate::festive::Season::Christmas));
+                crate::ui::snow::sample(app, false, false);
+                app.open_chat = Some(FAMILY.to_owned());
+                app.settings.festive_people = true;
+                let others = app.chat(FAMILY).map(|chat| chat.participants.clone());
+                for id in others.unwrap_or_default() {
+                    app.presence.insert(
+                        id,
+                        crate::app::Presence {
+                            online: true,
+                            last_seen: None,
+                        },
+                    );
+                }
+                if part == "snow-fight" {
+                    crate::ui::snow::fight(app);
+                }
+            }
             "sound-sticker" => sound_sticker_sample(app, Some(crate::model::MediaState::Idle)),
             "sound-sticker-loading" => {
                 sound_sticker_sample(app, Some(crate::model::MediaState::Downloading))
@@ -23419,6 +23440,50 @@ mod festive_tests {
         let pill: Option<egui::Rect> =
             ctx.data(|data| data.get_temp(crate::ui::conversation::composer_pill_id()));
         assert!(pill.is_none(), "no field was drawn");
+    }
+
+    /// Everyone about has a snowman, no more than were asked for, and a
+    /// message just in has its writer throw. Another chat has its own.
+    #[test]
+    fn people_have_snowmen_that_throw_as_they_write() {
+        let (mut app, ctx) = window("snow-people");
+        frame(&mut app, &ctx, 0.0, vec![]);
+        frame(&mut app, &ctx, 0.1, vec![]);
+        let there = snow::people(&app);
+        assert!(there.len() > 2, "{there:?}");
+        assert_eq!(there[0], super::ME);
+
+        let conversation = &app.conversations[super::FAMILY];
+        let mut message = conversation.messages.last().expect("a message").clone();
+        message.id = "just-in".to_owned();
+        message.from_me = false;
+        message.sender = there[1].clone();
+        message.timestamp = crate::util::now();
+        message.quoted = None;
+        let old = crate::model::Message {
+            id: "from-before".to_owned(),
+            timestamp: message.timestamp - 3_600,
+            ..message.clone()
+        };
+        assert_eq!(snow::news(conversation, &[old]), []);
+        let news = snow::news(conversation, &[message]);
+        assert_eq!(news.len(), 1);
+        app.snow.as_mut().expect("snow").wrote(news);
+        for step in 0..24 {
+            frame(&mut app, &ctx, 0.2 + f64::from(step) / 30.0, vec![]);
+        }
+        assert_eq!(snow::thrown(&app), 1);
+
+        app.settings.festive_people_most = 2;
+        for step in 0..90 {
+            frame(&mut app, &ctx, 2.0 + f64::from(step) / 30.0, vec![]);
+        }
+        assert_eq!(snow::people(&app).len(), 2);
+        app.settings.festive_people = false;
+        for step in 0..60 {
+            frame(&mut app, &ctx, 6.0 + f64::from(step) / 30.0, vec![]);
+        }
+        assert!(snow::people(&app).is_empty());
     }
 
     /// In season the switch comes before everything else in Settings.

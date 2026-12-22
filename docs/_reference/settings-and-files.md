@@ -179,6 +179,15 @@ rows sits in its own white rounded card.
   on New Year's Eve has its own. The snow stops 20 seconds after you last
   touched the window, and in the background, so it uses nothing while Zeus is
   idle. With **Motion** reduced it lies still.
+- **Snowmen for people online**: under the switch above, off unless you turn it
+  on. You and everyone online in the open chat get a small snowman on the
+  message field, with a scarf in the colour of their name; point at one to see
+  whose it is. When someone writes, theirs throws a snowball, at the snowman of
+  the person they reply to if there is one. WhatsApp does not say who is online
+  in a group, so there Zeus shows who is typing or wrote in the last 5 minutes,
+  and does not ask WhatsApp about anyone. **Most snowmen at once** is 2 to 5,
+  yours included; the latest to write come first. In the background, and with
+  **Motion** reduced, no snowballs are thrown.
 - **Wallpaper**: WhatsApp's light and dark chat wallpaper colours, with or
   without doodles. **Doodle colour** is **Gray**, **Accent** (the app accent),
   or **Custom** (a colour from its own colour map, which does not change the

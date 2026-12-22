@@ -6,6 +6,8 @@
 //! *ground*: `x` from the field's left end, `y` the height above its top
 //! edge, so it all rides along when the field grows or a strip opens.
 
+use super::people::People;
+
 /// Width of one column of settled snow.
 pub const COLUMN: f32 = 4.0;
 /// The deepest the snow settles.
@@ -111,6 +113,29 @@ pub struct Body {
 }
 
 impl Body {
+    /// A finished snowman with no size or place yet.
+    pub fn standing() -> Self {
+        Self {
+            id: 0,
+            x: 0.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            turn: 0.0,
+            balls: vec![0.0; 3],
+            dressed: DRESSING,
+            waved: WAVING,
+            grounded: true,
+            sliding: false,
+        }
+    }
+
+    /// Stands it at a place, its largest ball of `radius`.
+    pub fn stand(&mut self, x: f32, y: f32, radius: f32) {
+        (self.x, self.y) = (x, y);
+        self.balls = vec![radius, radius * TAPER, radius * TAPER * TAPER];
+    }
+
     pub fn is_snowman(&self) -> bool {
         self.balls.len() == 3
     }
@@ -221,6 +246,7 @@ pub struct Scene {
     pub drift: Vec<f32>,
     pub bodies: Vec<Body>,
     pub bits: Vec<Bit>,
+    pub people: People,
     held: Option<Held>,
     /// Fireworks still to go up, as the seconds until each does.
     rockets: Vec<f32>,
@@ -238,6 +264,7 @@ impl Scene {
             drift: Vec::new(),
             bodies: Vec::new(),
             bits: Vec::new(),
+            people: People::default(),
             held: None,
             rockets: Vec::new(),
             due: 0.0,
@@ -305,6 +332,7 @@ impl Scene {
             || !self.bits.is_empty()
             || !self.rockets.is_empty()
             || self.bodies.iter().any(Body::moving)
+            || self.people.moving()
     }
 
     /// Carries everything on by `seconds`. While `falling`, new flakes come
@@ -316,7 +344,22 @@ impl Scene {
         }
         self.fall(dt, falling);
         self.move_bodies(dt);
+        self.move_people(dt);
         self.move_bits(dt);
+    }
+
+    fn move_people(&mut self, dt: f32) {
+        let mut people = std::mem::take(&mut self.people);
+        let splashes = people.step(dt, self.place, |x| self.rest(x));
+        self.people = people;
+        for splash in splashes {
+            self.puff(splash.x, splash.y, if splash.hit { 18 } else { 10 }, 110.0);
+        }
+    }
+
+    /// Where the snowballs people threw are, on the ground.
+    pub fn thrown(&self) -> Vec<(f32, f32)> {
+        self.people.flying(self.place, |x| self.rest(x))
     }
 
     fn fall(&mut self, dt: f32, falling: bool) {
@@ -927,21 +970,11 @@ impl Scene {
     /// A finished snowman at `x`, for the picture in Settings, demos and
     /// tests.
     pub fn place_snowman(&mut self, x: f32) {
-        let id = self.next;
+        let mut body = Body::standing();
+        body.stand(x, self.rest(x), BALL_MAX);
+        body.id = self.next;
         self.next += 1;
-        self.bodies.push(Body {
-            id,
-            x,
-            y: self.rest(x),
-            vx: 0.0,
-            vy: 0.0,
-            turn: 0.0,
-            balls: vec![BALL_MAX, BALL_MAX * TAPER, BALL_MAX * TAPER * TAPER],
-            dressed: DRESSING,
-            waved: WAVING,
-            grounded: true,
-            sliding: false,
-        });
+        self.bodies.push(body);
     }
 }
 

@@ -618,6 +618,18 @@ msgstr "Noel ve Yeni Yıl"
 msgid "Snow"
 msgstr "Kar"
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Snowmen for people online"
+msgstr "Çevrimiçi kişiler için kardan adamlar"
+
+#: src/ui/settings/festive.rs
+msgid "Everyone online gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. In groups it shows who is typing or wrote in the last 5 minutes."
+msgstr "Çevrimiçi olan herkesin küçük bir kardan adamı olur, sizin de. Yazdıklarında, yanıt verdikleri kişiye kartopu atar. Gruplarda yazmakta olanları veya son 5 dakikada yazanları gösterir."
+
+#: src/ui/settings/festive.rs
+msgid "Most snowmen at once"
+msgstr "Aynı anda en fazla kardan adam"
+
 #: src/ui/settings.rs
 msgid "Snowman"
 msgstr "Kardan adam"

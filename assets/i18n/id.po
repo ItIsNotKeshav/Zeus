@@ -620,6 +620,18 @@ msgstr "Natal dan Tahun Baru"
 msgid "Snow"
 msgstr "Salju"
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Snowmen for people online"
+msgstr "Manusia salju untuk orang yang online"
+
+#: src/ui/settings/festive.rs
+msgid "Everyone online gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. In groups it shows who is typing or wrote in the last 5 minutes."
+msgstr "Setiap orang yang online mendapat manusia salju kecil, termasuk Anda. Ia melempar bola salju saat mereka menulis, ke orang yang mereka balas. Di grup, ini menampilkan siapa yang sedang mengetik atau menulis dalam 5 menit terakhir."
+
+#: src/ui/settings/festive.rs
+msgid "Most snowmen at once"
+msgstr "Jumlah manusia salju terbanyak"
+
 #: src/ui/settings.rs
 msgid "Snowman"
 msgstr "Manusia salju"

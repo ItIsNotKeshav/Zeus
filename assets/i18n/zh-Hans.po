@@ -611,6 +611,18 @@ msgstr "圣诞与新年"
 msgid "Snow"
 msgstr "雪"
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Snowmen for people online"
+msgstr "为在线的人堆雪人"
+
+#: src/ui/settings/festive.rs
+msgid "Everyone online gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. In groups it shows who is typing or wrote in the last 5 minutes."
+msgstr "每个在线的人都有一个小雪人，你也有。他们发消息时，雪人会向他们回复的人扔雪球。在群组中，显示正在输入或在过去 5 分钟内发过消息的人。"
+
+#: src/ui/settings/festive.rs
+msgid "Most snowmen at once"
+msgstr "雪人数量上限"
+
 #: src/ui/settings.rs
 msgid "Snowman"
 msgstr "雪人"

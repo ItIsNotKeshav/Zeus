@@ -4364,6 +4364,12 @@ impl App {
                 if older && !messages.is_empty() {
                     conversation.phone_delivered = true;
                 }
+                // Whoever just wrote throws a snowball, in season.
+                let news = if older {
+                    Vec::new()
+                } else {
+                    crate::ui::snow::news(conversation, &messages)
+                };
                 conversation.merge(messages, older);
                 if older {
                     conversation.loading_older = false;
@@ -4378,6 +4384,9 @@ impl App {
                     self.refresh_viewer_album(&chat);
                 }
                 if live && self.open_chat.as_deref() == Some(chat.as_str()) {
+                    if let Some(snow) = &mut self.snow {
+                        snow.wrote(news);
+                    }
                     if !older && was_empty {
                         self.scroll_to_bottom = true;
                     } else if !older && self.at_bottom {
