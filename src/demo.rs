@@ -2794,6 +2794,17 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 });
             }
             "video" => video_sample(app, None),
+            // A YouTube link clicked with "Play YouTube and Instagram videos
+            // in Zeus" on, its video already fetched, so it plays at once.
+            "web-video" => {
+                video_sample(app, None);
+                app.settings.web_videos_in_app = true;
+                let dir = crate::web_video::cache_dir(&app.dirs.cache);
+                stock::save(&dir, "yt-dQw4w9WgXcQ.mp4", stock::VIDEO);
+                app.actions.push(crate::model::Action::ReadLink(
+                    "https://youtu.be/dQw4w9WgXcQ".into(),
+                ));
+            }
             // A video alone, and a photo and a video replying to a message.
             "media-replies" => media_replies_sample(app),
             "lone-emoji" => lone_emoji_sample(app),
@@ -7541,6 +7552,7 @@ mod tests {
             "video",
             "video-playing",
             "video-expanded",
+            "web-video",
             "shared-contact",
             "note-playing",
             "empty",
@@ -20711,6 +20723,127 @@ mod wallpaper_tests {
         assert_eq!(crate::wallpaper::texture_ids(&ctx).0, None);
         assert!(textured(&chat, image).is_empty());
         assert!(!textured(&chat, doodles).is_empty(), "the doodles return");
+    }
+}
+
+#[cfg(test)]
+mod web_video_tests {
+    use super::tests::app;
+    use super::*;
+
+    const LINK: &str = "https://youtu.be/dQw4w9WgXcQ";
+
+    /// Clicks `LINK` in the open chat and says which addresses went to the
+    /// browser.
+    fn click(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        app.actions
+            .push(crate::model::Action::ReadLink(LINK.to_owned()));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .commands
+            .into_iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_youtube_link_opens_the_browser_while_the_setting_is_off() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.open_chat = Some(SAMPLES[0].id.into());
+        let dir = crate::web_video::cache_dir(&app.dirs.cache);
+        stock::save(&dir, "yt-dQw4w9WgXcQ.mp4", stock::VIDEO);
+        assert_eq!(click(&mut app, &ctx), [LINK]);
+        assert!(app.image_preview.is_none());
+    }
+
+    #[test]
+    fn a_fetched_youtube_video_plays_in_the_viewer_when_turned_on() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.open_chat = Some(SAMPLES[0].id.into());
+        app.settings.web_videos_in_app = true;
+        app.video.silence();
+        let dir = crate::web_video::cache_dir(&app.dirs.cache);
+        let path = stock::save(&dir, "yt-dQw4w9WgXcQ.mp4", stock::VIDEO);
+        assert!(click(&mut app, &ctx).is_empty(), "the browser stays shut");
+        let preview = app.image_preview.as_ref().expect("the viewer opens");
+        assert_eq!(preview.message(), "web-video:yt-dQw4w9WgXcQ");
+        assert_eq!(preview.path(), Some(path.as_path()));
+        assert_eq!(app.video.message(), Some("web-video:yt-dQw4w9WgXcQ"));
+        assert_eq!(
+            app.viewer_media_chat, None,
+            "the chat's album is not asked for"
+        );
+    }
+
+    #[test]
+    fn a_fetched_video_the_player_cannot_decode_opens_the_browser() {
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.open_chat = Some(SAMPLES[0].id.into());
+        app.settings.web_videos_in_app = true;
+        app.video.silence();
+        let dir = crate::web_video::cache_dir(&app.dirs.cache);
+        let path = stock::save(&dir, "yt-dQw4w9WgXcQ.mp4", b"not a video");
+        let mut opened = click(&mut app, &ctx);
+        let started = std::time::Instant::now();
+        while opened.is_empty() && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            opened = click_nothing(&mut app, &ctx);
+        }
+        assert_eq!(opened, [LINK], "the link goes to the browser");
+        assert!(app.image_preview.is_none(), "the viewer closes");
+        assert!(!path.exists(), "the file leaves the cache");
+    }
+
+    /// One frame with nothing clicked.
+    fn click_nothing(app: &mut App, ctx: &egui::Context) -> Vec<String> {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1180.0, 780.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                let ctx = ui.ctx().clone();
+                app.background_frame(&ctx);
+                app.frame_ui(ui);
+            },
+        );
+        output.textures_delta.clear();
+        output
+            .platform_output
+            .commands
+            .into_iter()
+            .filter_map(|command| match command {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url),
+                _ => None,
+            })
+            .collect()
     }
 }
 

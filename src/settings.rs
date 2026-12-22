@@ -1123,6 +1123,14 @@ pub struct Settings {
     /// Experimental: our own messages on the left in group chats, with
     /// everyone else's, instead of on the right.
     pub own_messages_left_in_groups: bool,
+    /// Experimental: a clicked YouTube or Instagram video link plays in the
+    /// media viewer through the person's own `yt-dlp` (`crate::web_video`)
+    /// instead of opening the browser.
+    pub web_videos_in_app: bool,
+    /// Experimental, with [`Self::web_videos_in_app`]: ask for 2K (1440p)
+    /// before 1080p. YouTube serves 2K only in codecs the player cannot
+    /// decode, so it mostly still gets 1080p.
+    pub web_videos_2k: bool,
     /// Experimental: hide the window buttons (`ui::frame`) until the pointer
     /// comes near them, on GNOME, Windows and macOS.
     pub frameless_window: FramelessWindow,
@@ -1273,6 +1281,8 @@ impl Default for Settings {
             split_view: false,
             chat_bubbles: false,
             scheduled_messages: false,
+            web_videos_in_app: false,
+            web_videos_2k: false,
             own_messages_left_in_groups: false,
             frameless_window: FramelessWindow::Off,
             auto_bubble_chats: Vec::new(),
@@ -2364,7 +2374,11 @@ mod tests {
         assert_eq!(beta.version, SETTINGS_VERSION);
         let (fresh, _) = load_from("{}");
         assert!(
-            !fresh.split_view && !fresh.chat_bubbles && !fresh.scheduled_messages,
+            !fresh.split_view
+                && !fresh.chat_bubbles
+                && !fresh.scheduled_messages
+                && !fresh.web_videos_in_app
+                && !fresh.web_videos_2k,
             "experiments start off"
         );
     }

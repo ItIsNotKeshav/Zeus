@@ -21,6 +21,7 @@ On Linux:
 | Wallpaper image | `~/.local/state/zapfast/accounts/<id>/wallpaper.jpg` | Copy of the chosen picture (or `.png`, `.webp`, `.gif`) |
 | Chat wallpapers | `~/.local/state/zapfast/accounts/<id>/chat-wallpapers/` | Copies of pictures chosen for single chats, named by a hash of the chat |
 | Attachments, avatars | `~/.cache/zapfast/accounts/<id>/` | Safe to delete; available files download again when viewed |
+| YouTube and Instagram videos | `~/.cache/zapfast/web-video/` | The four most recently played; safe to delete |
 | Last run's log | `~/.local/state/zapfast/zapfast.log` | `--verbose` for more |
 | The run before's log | `~/.local/state/zapfast/zapfast.previous.log` | Kept for one more start |
 | Crash log | `~/.local/state/zapfast/panic.log` | Safe to delete |
@@ -343,8 +344,11 @@ used, and the cache size limit.
   `FASTSAPP_GIPHY_KEY` remains a fallback for existing builds.
 - **Log**: **Open** shows this run's log. See [The log](#the-log).
 
-*Experimental*: **Split view**, **Chat bubbles** and **Scheduled messages
-(beta)**, all off until turned on, and **Frameless window**.
+*Experimental*: **Split view**, **Chat bubbles**, **Scheduled messages
+(beta)**, **Play YouTube and Instagram videos in Zeus** and **Try 2K for those
+videos** (see
+[YouTube and Instagram videos](/using-zapfast/#youtube-and-instagram-videos)),
+all off until turned on, and **Frameless window**.
 
 **Frameless window** hides the window's minimize, maximize and close buttons
 until the pointer reaches the window's top edge, or the corner where they sit.

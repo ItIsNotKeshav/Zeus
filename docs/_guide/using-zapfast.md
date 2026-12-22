@@ -707,6 +707,44 @@ each at most). A page that is not an article, such as a video, an app that
 needs scripts, a PDF or an error, shows what it says about itself with a button
 to open it in your browser.
 
+### YouTube and Instagram videos
+
+With **Settings > General > Experimental > Play YouTube and Instagram videos
+in Zeus** on, a YouTube video, Short or past live stream, or an Instagram
+reel, plays in Zeus's media viewer instead of the browser. Ctrl-click
+(Command-click on macOS) still opens the browser, and so do streams still
+live and Instagram photo posts.
+
+Zeus has no browser inside it, so it cannot show the sites' own players.
+Instead it asks [yt-dlp](https://github.com/yt-dlp/yt-dlp), which you install
+yourself (`brew install yt-dlp`, `winget install yt-dlp`, or your Linux
+distribution's package), for an MP4 of the video at up to 1080p, through the
+proxy set in Settings if there is one. "Loading the video…" shows while it
+downloads, and the viewer opens when it is done. Sites serve 1080p and 720p as
+separate picture and sound, which yt-dlp joins with `ffmpeg`, so install
+`ffmpeg` too for the sharper versions: without it YouTube often has only 360p.
+A video too long for 1080p within the 400 MB limit comes in 720p.
+**Try 2K for those videos**, also under Experimental, asks for 1440p first. It
+downloads more and works the computer harder, and the viewer still draws at
+most 1920 pixels wide. YouTube rarely offers 2K in H.264, the only format Zeus
+plays, so most videos still come in 1080p. Zeus keeps the four most
+recently played videos in its cache, so playing one again is instant.
+Leaving the chat while a video loads stops the download, and a download stops
+at 400 MB or after five minutes.
+
+1080p means the shorter side, so a portrait reel or Short comes in 1080x1920.
+YouTube also needs yt-dlp to be recent and to have a JavaScript runtime
+([deno](https://deno.com)), which some ways of installing yt-dlp, such as pip,
+leave out.
+If a video opens in the browser instead, the message says whether yt-dlp is
+missing, out of date, or asked to sign in.
+
+Only the link you clicked goes to the site it names, as it would in the
+browser. If yt-dlp is not installed, fails, or finds no version Zeus can play,
+the link opens in your browser. Instagram often asks yt-dlp to sign in; yt-dlp's
+own configuration file can give it your browser's cookies
+(`--cookies-from-browser`) if you want that. Zeus never reads or changes it.
+
 ## Copying
 
 Select and copy any message text. You can begin dragging in the padding around
