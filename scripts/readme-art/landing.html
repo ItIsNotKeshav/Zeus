@@ -1,8 +1,8 @@
 <!doctype html>
 <!-- README artwork for Zeus, in the landing page's style (dark paper, Fraunces
      headlines, Geist text, blue halftone sky). render.js opens it once per
-     picture: ?part=hero|lights|themes|features&shots=DIR&still=FILE, where
-     FILE is the MacBook photograph stills.py put Zeus on. -->
+     picture: ?part=hero|lights|reader|themes|features&shots=DIR&still=FILE,
+     where FILE is the MacBook photograph stills.py put Zeus on. -->
 <html>
 <head>
 <meta charset="utf-8">
@@ -61,7 +61,9 @@ body { font-family: Geist, system-ui, sans-serif; color: var(--ink); -webkit-fon
 .kicker { font-family: var(--mono); color: var(--brand-hi); font-size: 15px; letter-spacing: 2px; text-transform: uppercase; }
 .sect h2 { margin: 14px 0 0; font-size: 64px; line-height: 1.05; }
 .sect .lead { margin: 18px 0 0; font-size: 22px; color: var(--secondary); max-width: 900px; line-height: 1.5; }
+.grid2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 28px; margin-top: 46px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 26px; margin-top: 46px; }
+.grid4-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 22px; margin-top: 46px; }
 .tile .win.lb .bar { background: #e9eaee; }
 .tile .label { margin-top: 14px; font-size: 18px; color: var(--secondary); }
 .tile .label b { color: var(--ink); font-weight: 500; }
@@ -97,11 +99,30 @@ if (part === 'lights') {
     <div class="k"><i class="g"></i><div><b>Full screen</b><span>Or hold Option to zoom</span></div></div></div>`;
 }
 
+if (part === 'reader') {
+  const r = [
+    ['markdown', 'Rendered', 'Messages · Dark'],
+    ['markdown-source', 'Source view', 'Syntax highlighted'],
+  ];
+  art.innerHTML = `<div class="sect"><div class="kicker">Document reader</div><h2 class="serif">Markdown, <em>right in the chat.</em></h2>
+    <p class="lead">Open Markdown files natively with headings, callouts, checklists, tables and syntax-highlighted code—complete with zoom, source view and pop-out windows.</p>
+    <div class="grid2">${r.map(([n, a, b]) => `<div class="tile">${window_(S(n))}<div class="label"><b>${a}</b> · ${b}</div></div>`).join('')}</div></div>`;
+}
+
 if (part === 'themes') {
-  const t = [['dark', 'Zeus', 'Dark'], ['light', 'Zeus', 'Light'], ['dracula', 'Dracula', 'Dark'], ['catppuccin', 'Catppuccin', 'Dark'], ['nord', 'Nord', 'Dark'], ['doodles', 'Doodles', 'any accent']];
+  const t = [
+    ['chat-messages-light', 'Messages', 'Light'],
+    ['chat-catppuccin-light', 'Catppuccin', 'Light'],
+    ['chat-dracula-light', 'Dracula', 'Light'],
+    ['chat-nord-light', 'Nord', 'Light'],
+    ['chat-messages', 'Messages', 'Dark'],
+    ['chat-catppuccin', 'Catppuccin', 'Dark'],
+    ['chat-dracula', 'Dracula', 'Dark'],
+    ['chat-nord', 'Nord', 'Dark'],
+  ];
   art.innerHTML = `<div class="sect"><div class="kicker">Appearance</div><h2 class="serif">Nine themes, <em>any</em> accent.</h2>
-    <p class="lead">Zeus, WhatsApp, Messages and six more, each Light or Dark, with an accent of your own.</p>
-    <div class="grid3">${t.map(([n, a, b]) => `<div class="tile">${window_(S(n), ['light', 'doodles'].includes(n) ? 'lb' : '')}<div class="label"><b>${a}</b> · ${b}</div></div>`).join('')}</div></div>`;
+    <p class="lead">Messages, Zeus, WhatsApp and six more—each in Light and Dark mode, with iMessage bubbles and an accent of your own.</p>
+    <div class="grid4-tiles">${t.map(([n, a, b]) => `<div class="tile">${window_(S(n), n.endsWith('-light') ? 'lb' : '')}<div class="label"><b>${a}</b> · ${b}</div></div>`).join('')}</div></div>`;
 }
 
 if (part === 'features') {
@@ -112,7 +133,7 @@ if (part === 'features') {
     ['star', 'In your tray', 'Close the window and stay linked, unread count and all.'],
     ['contact', 'Several numbers', 'Link more than one and switch from the bar.'],
     ['shield-check', 'Kept on this computer', 'Your archive is encrypted and stays local.'],
-    ['palette', 'Nine themes', 'Light or Dark, with an accent of your own.'],
+    ['palette', 'Nine themes', 'Messages, Zeus, Catppuccin and more, with any accent.'],
     ['video', 'Calls that carry', 'Echo cancelling, push to talk, groups included.'],
   ];
   art.innerHTML = `<div class="sect"><div class="kicker">Features</div><h2 class="serif">Everything else, <em>too</em>.</h2>

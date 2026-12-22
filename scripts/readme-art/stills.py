@@ -74,9 +74,9 @@ def text(d, xy, s, size, weight=400):
     return d.textlength(s, font=f)
 
 
-# The Dock still: Zeus where Safari's window was, its menus, its icon.
+# The Dock still: Zeus (Light Messages theme, sized like the Pro & colour stills) over the desktop, with its menus and Dock icon.
 dock = photo("dock.png")
-place(dock, Image.open(shots / "dark.png"), 362 * K, 120 * K, 1340 * K)
+place(dock, Image.open(shots / "chat-messages-light.png"), 500 * K, 212 * K, 1080 * K)
 patch = dock.crop((312 * K, 86 * K, 716 * K, 120 * K)).filter(ImageFilter.GaussianBlur(9 * K))
 dock.paste(patch, (312 * K, 86 * K))
 d = ImageDraw.Draw(dock)
@@ -93,7 +93,7 @@ dock.convert("RGB").save(out / "still-dock.png", optimize=True)
 
 # The colourful still: Zeus in Catppuccin over the wallpaper.
 color = photo("color.png")
-place(color, Image.open(shots / "catppuccin.png"), 500 * K, 250 * K, 1080 * K)
+place(color, Image.open(shots / "chat-catppuccin.png"), 500 * K, 250 * K, 1080 * K)
 color.convert("RGB").save(out / "still-color.png", optimize=True)
 
 # The Pro still: the frame the demo tour plays in.
