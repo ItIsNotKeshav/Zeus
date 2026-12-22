@@ -1019,6 +1019,13 @@ pub struct Settings {
     /// Christmas and New Year in the open chat, in season (`crate::festive`):
     /// snow, snowmen on the composer and festive doodles.
     pub festive: bool,
+    /// With it, a snowman for each of the two in a direct chat
+    /// (`crate::ui::snow::people`).
+    pub festive_direct: bool,
+    /// The same for everyone who is about in a group, and the most that stand
+    /// there at once.
+    pub festive_people: bool,
+    pub festive_people_most: u8,
     /// What two-finger touchpad swipes do in the chat list and the open chat.
     pub swipes: Swipes,
     /// Show the default doodle wallpaper behind conversations.
@@ -1244,6 +1251,9 @@ impl Default for Settings {
             auto_download: true,
             legacy_halloween: false,
             festive: true,
+            festive_direct: false,
+            festive_people: false,
+            festive_people_most: 5,
             swipes: Swipes::default(),
             show_wallpaper: true,
             doodle_style: DoodleStyle::Classic,

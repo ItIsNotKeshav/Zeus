@@ -888,6 +888,8 @@ fn sections(app: &App) -> Vec<Section> {
                 translated(locale, "Christmas and New Year"),
                 translated(locale, "Snow"),
                 translated(locale, "Snowman"),
+                translated(locale, "Snowmen in direct chats"),
+                translated(locale, "Snowmen in groups"),
                 translated(locale, "Festive"),
             ],
             festive::card,

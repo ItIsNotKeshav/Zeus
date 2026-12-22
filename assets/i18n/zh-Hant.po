@@ -611,6 +611,26 @@ msgstr "聖誕與新年"
 msgid "Snow"
 msgstr "雪"
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Snowmen in direct chats"
+msgstr "一對一聊天中的雪人"
+
+#: src/ui/settings/festive.rs
+msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again. It melts when they go offline."
+msgstr "你和對方各有一個小雪人，傳送訊息時會丟雪球。回覆會打倒對方的雪人，對方接下來的訊息會把它重新堆起來。對方離線後，雪人會融化。"
+
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Snowmen in groups"
+msgstr "群組中的雪人"
+
+#: src/ui/settings/festive.rs
+msgid "Everyone who is around gets a small snowman that throws a snowball when they write. A reply knocks down the snowman of whoever it answers, and their next messages build it up again. It shows who is typing or wrote in the last 5 minutes."
+msgstr "每個在場的人都有一個小雪人，傳送訊息時會丟雪球。回覆會打倒被回覆者的雪人，對方接下來的訊息會把它重新堆起來。顯示正在輸入或在過去 5 分鐘內傳過訊息的人。"
+
+#: src/ui/settings/festive.rs
+msgid "Most snowmen at once"
+msgstr "雪人數量上限"
+
 #: src/ui/settings.rs
 msgid "Snowman"
 msgstr "雪人"

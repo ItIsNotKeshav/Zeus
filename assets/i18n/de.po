@@ -623,6 +623,26 @@ msgstr "Weihnachten und Neujahr"
 msgid "Snow"
 msgstr "Schnee"
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Snowmen in direct chats"
+msgstr "Schneemänner in Einzelchats"
+
+#: src/ui/settings/festive.rs
+msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again. It melts when they go offline."
+msgstr "Du und die andere Person bekommt je einen kleinen Schneemann, der beim Schreiben einen Schneeball wirft. Eine Antwort wirft den anderen um, und die nächsten Nachrichten dieser Person bauen ihn wieder auf. Er schmilzt, wenn sie offline geht."
+
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Snowmen in groups"
+msgstr "Schneemänner in Gruppen"
+
+#: src/ui/settings/festive.rs
+msgid "Everyone who is around gets a small snowman that throws a snowball when they write. A reply knocks down the snowman of whoever it answers, and their next messages build it up again. It shows who is typing or wrote in the last 5 minutes."
+msgstr "Alle, die gerade da sind, bekommen einen kleinen Schneemann, der beim Schreiben einen Schneeball wirft. Eine Antwort wirft den Schneemann der Person um, der sie gilt, und deren nächste Nachrichten bauen ihn wieder auf. Zu sehen ist, wer tippt oder in den letzten 5 Minuten geschrieben hat."
+
+#: src/ui/settings/festive.rs
+msgid "Most snowmen at once"
+msgstr "Höchstzahl an Schneemännern"
+
 #: src/ui/settings.rs
 msgid "Snowman"
 msgstr "Schneemann"

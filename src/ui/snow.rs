@@ -3,6 +3,9 @@
 //! settles on it, where it rolls
 //! into snowballs and three of them make a snowman, and the new year's
 //! fireworks.
+//! With `Settings::festive_direct` in a direct chat, and
+//! `Settings::festive_people` in a group, each person has a snowman of their
+//! own on it as well (`people`).
 //!
 //! egui lays the whole window out again for every frame, so what costs here
 //! is the frames asked for, not the snow. Hence:
@@ -17,17 +20,72 @@
 //! - The flakes are one mesh over one small texture, and all of it goes when
 //!   the look does.
 
+pub(crate) mod people;
 mod scene;
+
+use std::time::{Duration, Instant};
 
 use egui::{Color32, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
 
-use crate::app::App;
+use crate::app::{App, Conversation};
 use crate::festive::Season;
+use crate::model::{Chat, ChatKind, Content, Message};
 use crate::theme;
 use scene::{Bit, Body, COLUMN, Kind, Place, Scene};
 
 /// How long after the last input snow keeps falling, in seconds.
 const REST: f64 = 20.0;
+/// How long someone who wrote counts as about, in seconds, when WhatsApp does
+/// not say whether they are online: in a group, or when they hide it.
+const ABOUT: i64 = 5 * 60;
+/// How long they do when it says they are not: they wrote from a notification
+/// or left at once, and what they threw has yet to land.
+const LINGER: i64 = 5;
+/// Within this a message is news rather than history catching up.
+const FRESH: i64 = 60;
+/// How often who is about is looked up while frames are drawn, in seconds.
+const LOOK: f64 = 1.0;
+/// How long a throw waits to be seen.
+const STALE: Duration = Duration::from_secs(2);
+
+/// Someone in the open chat wrote: who, and who they replied to. Our own id
+/// is `None`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wrote {
+    from: Option<String>,
+    to: Option<Option<String>>,
+}
+
+/// What of `messages`, about to join `conversation`, someone just wrote. Not
+/// history: a chat read for the first time and old messages throw nothing.
+pub(crate) fn news(conversation: &Conversation, messages: &[Message]) -> Vec<Wrote> {
+    if conversation.messages.is_empty() {
+        return Vec::new();
+    }
+    let since = crate::util::now() - FRESH;
+    let mine = messages.iter().filter(|message| {
+        message.timestamp >= since
+            && is_written(&message.content)
+            && conversation.message(&message.id).is_none()
+    });
+    mine.map(|message| Wrote {
+        from: (!message.from_me).then(|| message.sender.clone()),
+        to: message
+            .quoted
+            .as_ref()
+            .filter(|quoted| quoted.chat.is_none())
+            .map(|quoted| Some(quoted.sender.clone())),
+    })
+    .collect()
+}
+
+/// Whether someone wrote this, rather than it being a notice.
+fn is_written(content: &Content) -> bool {
+    !matches!(
+        content,
+        Content::Revoked | Content::DisappearingTimer { .. } | Content::Call { .. }
+    )
+}
 
 /// The snow of the open chat, kept while the look is on.
 pub struct Snow {
@@ -37,6 +95,29 @@ pub struct Snow {
     stirred: f64,
     /// The new year has been greeted in this run.
     greeted: bool,
+    /// The account and chat its people are of.
+    chat: Option<(String, String)>,
+    /// When they were last looked up, and when the next of them is no longer
+    /// about.
+    looked: f64,
+    until: Option<f64>,
+    /// What was written since the last frame.
+    wrote: Vec<(Instant, Wrote)>,
+    /// Demos keep them throwing.
+    #[cfg(any(test, feature = "demo"))]
+    fight: Option<(f64, usize)>,
+    /// Demos have everyone else go offline after this many seconds.
+    #[cfg(any(test, feature = "demo"))]
+    leave: Option<f64>,
+}
+
+impl Snow {
+    /// Has whoever wrote in the open chat throw a snowball in the next frame.
+    pub(crate) fn wrote(&mut self, news: Vec<Wrote>) {
+        let now = Instant::now();
+        self.wrote
+            .extend(news.into_iter().map(|wrote| (now, wrote)));
+    }
 }
 
 impl Default for Snow {
@@ -46,6 +127,14 @@ impl Default for Snow {
             stepped: None,
             stirred: 0.0,
             greeted: false,
+            chat: None,
+            looked: f64::NEG_INFINITY,
+            until: None,
+            wrote: Vec::new(),
+            #[cfg(any(test, feature = "demo"))]
+            fight: None,
+            #[cfg(any(test, feature = "demo"))]
+            leave: None,
         }
     }
 }
@@ -115,7 +204,7 @@ const HUES: [Color32; 6] = [
 
 /// The falling snow, drawn over the wallpaper and beneath the messages, and
 /// the scene's step for this frame.
-pub(super) fn fall(app: &mut App, ui: &egui::Ui) {
+pub(super) fn fall(app: &mut App, ui: &egui::Ui, chat: &Chat) {
     let on = app.festive().is_some();
     let ctx = ui.ctx().clone();
     let shown = theme::animate(&ctx, shown_id(), on, theme::MOTION_SCREEN);
@@ -125,6 +214,8 @@ pub(super) fn fall(app: &mut App, ui: &egui::Ui) {
         }
         return;
     }
+    app.snow.get_or_insert_default();
+    gather(app, &ctx, chat);
     let snow = app.snow.get_or_insert_default();
     let area = ui.max_rect();
     let (now, stirred) = ctx.input(|input| (input.time, !input.events.is_empty()));
@@ -138,6 +229,7 @@ pub(super) fn fall(app: &mut App, ui: &egui::Ui) {
     if calm {
         snow.scene.flakes.clear();
         snow.scene.regrow(passed);
+        snow.scene.people.still();
     }
     snow.scene.step(passed, on && awake && !calm);
     greet(app, &ctx);
@@ -165,6 +257,199 @@ pub(super) fn fall(app: &mut App, ui: &egui::Ui) {
         quad(&mut mesh, cell, at, size, tint);
     }
     ui.painter().add(Shape::mesh(mesh));
+}
+
+/// Brings the snowmen up to date with who is about in `chat`, and has those
+/// who wrote throw.
+fn gather(app: &mut App, ctx: &egui::Context, chat: &Chat) {
+    let now = ctx.input(|input| input.time);
+    #[cfg(any(test, feature = "demo"))]
+    if let Some(snow) = &mut app.snow
+        && snow.leave.is_some_and(|at| now >= at)
+    {
+        snow.leave = None;
+        for presence in app.presence.values_mut() {
+            presence.online = false;
+        }
+    }
+    let place = (app.account().id.to_string(), chat.id.clone());
+    let direct = chat.kind == ChatKind::Direct;
+    let wanted = match chat.kind {
+        ChatKind::Direct => app.settings.festive_direct,
+        ChatKind::Group => app.settings.festive_people,
+        _ => false,
+    };
+    let on = app.festive().is_some() && wanted;
+    let Some(snow) = &mut app.snow else {
+        return;
+    };
+    let moved = snow.chat.as_ref() != Some(&place);
+    if moved {
+        // Another chat's people do not walk over into this one.
+        snow.scene.people = Default::default();
+        snow.wrote.clear();
+        snow.chat = Some(place);
+    }
+    if !on && snow.scene.people.all.is_empty() {
+        snow.wrote.clear();
+        return;
+    }
+    let wrote = std::mem::take(&mut snow.wrote);
+    if moved || !wrote.is_empty() || !on || now - snow.looked >= LOOK {
+        snow.looked = now;
+        let field = snow.scene.place.field;
+        let (who, until) = if on {
+            about(app, chat, crate::util::now())
+        } else {
+            Default::default()
+        };
+        let most = if direct {
+            people::LEAST
+        } else {
+            usize::from(app.settings.festive_people_most).clamp(people::LEAST, people::MOST)
+        };
+        let named: Vec<_> = who
+            .into_iter()
+            .take(most)
+            .map(|id| {
+                let name = app.display_name(&id);
+                (id, name)
+            })
+            .collect();
+        if let Some(snow) = &mut app.snow {
+            snow.scene.people.seat(&named, most, field);
+            snow.until = until.map(|left| now + left as f64 + 1.0);
+        }
+    } else {
+        // This frame may be the last for a while.
+        let left = LOOK - (now - snow.looked);
+        crate::motion::request_frame_after(ctx, Duration::from_secs_f64(left.max(0.0)));
+    }
+    let me = app.me.clone().unwrap_or_default();
+    let id = |who: Option<String>| match who {
+        Some(who) if who != me => {
+            if direct {
+                chat.id.clone()
+            } else {
+                who
+            }
+        }
+        _ => me.clone(),
+    };
+    let Some(snow) = &mut app.snow else {
+        return;
+    };
+    if let Some(until) = snow.until {
+        let left = Duration::from_secs_f64((until - now).max(0.0));
+        crate::motion::request_frame_after(ctx, left);
+    }
+    // In the background, or held still, nobody sees a throw, and it is not
+    // made up for later.
+    let still = crate::motion::window_resting(ctx) || crate::motion::reduced(ctx);
+    for (at, wrote) in wrote {
+        let to = wrote.to.map(&id);
+        let seen = !still && at.elapsed() < STALE;
+        let people = &mut snow.scene.people;
+        people.wrote(&id(wrote.from), to.as_deref(), seen);
+    }
+    #[cfg(any(test, feature = "demo"))]
+    if let Some((next, turn)) = &mut snow.fight
+        && now >= *next
+        && !snow.scene.people.all.is_empty()
+    {
+        // Everyone writes in turn, and every fifth message is a reply.
+        let people = &mut snow.scene.people;
+        let ids: Vec<_> = people.all.iter().map(|one| one.id.clone()).collect();
+        let to = (*turn % 5 == 4).then(|| ids[(*turn + 1) % ids.len()].as_str());
+        people.wrote(&ids[*turn % ids.len()], to, true);
+        (*next, *turn) = (now + 0.7, *turn + 1);
+    }
+}
+
+/// Who has a snowman in `chat`: us, then the others with the latest to write
+/// first, and in how many seconds the next of them is no longer about.
+///
+/// WhatsApp says who is online only of people asked after one by one, which
+/// Zeus does as their own chat opens, and not of those who hide it. Else it
+/// goes by who types and who wrote lately.
+fn about(app: &App, chat: &Chat, now: i64) -> (Vec<String>, Option<i64>) {
+    let me = app.me.clone().unwrap_or_default();
+    if chat.id == me {
+        return (vec![me], None);
+    }
+    let direct = chat.kind == ChatKind::Direct;
+    let mut others: Vec<(String, i64)> = Vec::new();
+    let mut until: Option<i64> = None;
+    let mut add = |id: &str, at: i64| match others.iter_mut().find(|(other, _)| other == id) {
+        Some((_, last)) => *last = at.max(*last),
+        None => others.push((id.to_owned(), at)),
+    };
+    for (id, _) in app.typing_in(&chat.id) {
+        add(if direct { &chat.id } else { &id }, now);
+    }
+    let presence = |id: &str| app.presence.get(id).filter(|presence| presence.known);
+    let online = |id: &str| presence(id).map(|presence| presence.online);
+    let messages = app.conversations.get(&chat.id).map(|open| &open.messages);
+    let recent = messages
+        .into_iter()
+        .flat_map(|messages| messages.iter().rev())
+        .take_while(|message| message.timestamp > now - ABOUT);
+    for message in recent.filter(|message| !message.from_me && is_written(&message.content)) {
+        // Someone known to have gone does not stay for what they wrote.
+        let id = if direct { &chat.id } else { &message.sender };
+        let stays = if online(id) == Some(false) {
+            LINGER
+        } else {
+            ABOUT
+        };
+        let left = message.timestamp + stays - now;
+        if left > 0 {
+            add(id, message.timestamp);
+            until = Some(until.map_or(left, |until| until.min(left)));
+        }
+    }
+    if direct
+        && online(&chat.id).is_none()
+        && let Some(last) = talking(messages.map_or(&[][..], |messages| &messages[..]), now)
+    {
+        let left = last + ABOUT - now;
+        add(&chat.id, last);
+        until = Some(until.map_or(left, |until| until.max(left)));
+    }
+    let members = if direct {
+        std::slice::from_ref(&chat.id)
+    } else {
+        &chat.participants[..]
+    };
+    for id in members.iter().filter(|id| **id != me) {
+        if online(id) == Some(true) {
+            add(id, 0);
+        }
+    }
+    others.sort_by_key(|(_, at)| std::cmp::Reverse(*at));
+    let others = others.into_iter().map(|(id, _)| id);
+    (std::iter::once(me).chain(others).collect(), until)
+}
+
+/// When the last message was written, while two people text back and forth:
+/// no pause as long as `ABOUT` since the other one last wrote.
+fn talking(messages: &[Message], now: i64) -> Option<i64> {
+    let mut last = None;
+    let mut next = now;
+    for message in messages.iter().rev() {
+        if !is_written(&message.content) {
+            continue;
+        }
+        if message.timestamp <= next - ABOUT {
+            return None;
+        }
+        let last = *last.get_or_insert(message.timestamp);
+        if !message.from_me {
+            return Some(last);
+        }
+        next = message.timestamp;
+    }
+    None
 }
 
 /// Sends the fireworks up as the year turns, with a word, once.
@@ -262,9 +547,39 @@ fn paint_settled(app: &App, ui: &egui::Ui, origin: Pos2, area: Rect, shown: f32)
     let mut painter = ui.painter().with_clip_rect(area.intersect(ui.clip_rect()));
     painter.multiply_opacity(shown);
     paint_drift(&painter, origin, &snow.scene, tints);
-    for body in &snow.scene.bodies {
-        paint_body(&painter, texture, origin, body, tints, app.festive());
+    for person in &snow.scene.people.all {
+        if let Some((reach, shown)) = person.puddle() {
+            let foot = pos2(origin.x + person.body.x, origin.y - person.body.y);
+            let water = PUDDLE.gamma_multiply(shown);
+            painter.add(egui::epaint::EllipseShape::filled(
+                foot,
+                vec2(reach * 1.5, reach * 0.28),
+                water,
+            ));
+        }
+        // Its scarf has the colour their name has in the chat.
+        let wool = app.palette.sender(crate::util::hue(&person.id));
+        let body = &person.body;
+        paint_body(
+            &painter,
+            texture,
+            origin,
+            body,
+            tints,
+            app.festive(),
+            Some(wool),
+        );
     }
+    for body in &snow.scene.bodies {
+        paint_body(&painter, texture, origin, body, tints, app.festive(), None);
+    }
+    let mut balls = Mesh::with_texture(texture);
+    for (x, y) in snow.scene.thrown() {
+        let at = pos2(origin.x + x, origin.y - y);
+        quad(&mut balls, Cell::Ball, at, 4.7, tints.rim);
+        quad(&mut balls, Cell::Ball, at, 4.0, Color32::WHITE);
+    }
+    painter.add(Shape::mesh(balls));
 }
 
 /// The pointer on the snow: pressing and dragging it rolls a ball, dragging
@@ -284,6 +599,17 @@ fn handle(app: &mut App, ui: &mut egui::Ui, origin: Pos2, width: f32) {
         pos2(origin.x + 10.0, origin.y - scene::DEPTH),
         pos2(origin.x + width - 10.0, origin.y + 1.0),
     );
+    // Whose snowman it is. It takes no press, so what lies under it does.
+    for person in &scene.people.all {
+        let body = &person.body;
+        let foot = pos2(origin.x + body.x, origin.y - body.y);
+        let around = Rect::from_min_max(
+            pos2(foot.x - body.reach(), foot.y - body.height()),
+            pos2(foot.x + body.reach(), foot.y),
+        );
+        ui.interact(around, id.with(&person.id), Sense::hover())
+            .on_hover_text(&person.name);
+    }
     let mut touched = vec![(None, ui.interact(band, id, Sense::drag()))];
     for body in &scene.bodies {
         let foot = pos2(origin.x + body.x, origin.y - body.y);
@@ -481,6 +807,7 @@ fn paint_body(
     body: &Body,
     tints: Tints,
     season: Option<Season>,
+    wool: Option<Color32>,
 ) {
     let foot = pos2(origin.x + body.x, origin.y - body.y);
     let balls: Vec<(Pos2, f32)> = body
@@ -518,10 +845,10 @@ fn paint_body(
         for button in [-0.35, 0.15] {
             painter.circle_filled(middle + vec2(0.0, radius * button), radius * 0.09, COAL);
         }
-        scarf(&painter, head, small, season);
+        scarf(&painter, head, small, season, wool);
         face(&painter, head, small);
         // The hat drops onto it, and is lifted as it waves.
-        let lift = (1.0 - shown) * 16.0 + waving * small * 0.7;
+        let lift = (1.0 - shown) * small * 1.8 + waving * small * 0.7;
         let brow = head - vec2(0.0, small * 0.62 + lift);
         match season {
             Some(Season::NewYear) => party_hat(&painter, brow, small),
@@ -530,6 +857,8 @@ fn paint_body(
     }
 }
 
+/// The water of one that melts.
+const PUDDLE: Color32 = Color32::from_rgb(0x74, 0xac, 0xe0);
 const COAL: Color32 = Color32::from_rgb(0x2a, 0x2d, 0x36);
 const CARROT: Color32 = Color32::from_rgb(0xf5, 0x82, 0x2c);
 const RED: Color32 = Color32::from_rgb(0xd9, 0x2f, 0x3a);
@@ -541,7 +870,9 @@ const FUR: Color32 = Color32::from_rgb(0xf7, 0xfa, 0xff);
 
 /// Two twigs that grow out of the middle ball, the right one waving.
 fn arms(painter: &Painter, middle: Pos2, radius: f32, grown: f32, wave: f32) {
-    let stroke = Stroke::new(1.7, TWIG);
+    // As thick as the snowman is large.
+    let thick = radius / (scene::BALL_MAX * 0.8);
+    let stroke = Stroke::new(1.7 * thick, TWIG);
     for side in [-1.0, 1.0] {
         let up = if side > 0.0 { 0.55 + wave * 0.45 } else { 0.4 };
         let way = vec2(side, -up).normalized();
@@ -550,7 +881,7 @@ fn arms(painter: &Painter, middle: Pos2, radius: f32, grown: f32, wave: f32) {
         painter.line_segment([from, to], stroke);
         let fork = from + way * radius * 0.7 * grown;
         let twig = fork + (way.rot90() * -side * 0.8 + way).normalized() * radius * 0.35 * grown;
-        painter.line_segment([fork, twig], Stroke::new(1.3, TWIG));
+        painter.line_segment([fork, twig], Stroke::new(1.3 * thick, TWIG));
     }
 }
 
@@ -574,10 +905,11 @@ fn face(painter: &Painter, head: Pos2, r: f32) {
     ));
 }
 
-fn scarf(painter: &Painter, head: Pos2, r: f32, season: Option<Season>) {
-    let (wool, shade) = match season {
-        Some(Season::NewYear) => (NAVY, Color32::from_rgb(0x2c, 0x3b, 0x9b)),
-        _ => (RED, DEEP_RED),
+fn scarf(painter: &Painter, head: Pos2, r: f32, season: Option<Season>, wool: Option<Color32>) {
+    let (wool, shade) = match (wool, season) {
+        (Some(wool), _) => (wool, wool.lerp_to_gamma(Color32::BLACK, 0.25)),
+        (None, Some(Season::NewYear)) => (NAVY, Color32::from_rgb(0x2c, 0x3b, 0x9b)),
+        (None, _) => (RED, DEEP_RED),
     };
     let neck = head + vec2(0.0, r * 0.93);
     let tail = Rect::from_min_size(neck + vec2(r * 0.3, 0.0), vec2(r * 0.42, r * 0.95));
@@ -708,7 +1040,7 @@ pub(super) fn paint_sample(ui: &egui::Ui, field: Rect, area: Rect, dark: bool, l
     let origin = field.left_top();
     paint_drift(&painter, origin, &scene, tints);
     for body in &scene.bodies {
-        paint_body(&painter, texture, origin, body, tints, season);
+        paint_body(&painter, texture, origin, body, tints, season, None);
     }
 }
 
@@ -738,6 +1070,36 @@ pub(crate) fn sample(app: &mut App, snowman: bool, fireworks: bool) {
             snow.scene.step(0.05, true);
         }
     }
+}
+
+/// Has everyone about in the open chat throw at each other without end, for
+/// demos.
+#[cfg(any(test, feature = "demo"))]
+pub(crate) fn fight(app: &mut App) {
+    app.snow.get_or_insert_default().fight = Some((0.0, 0));
+}
+
+/// Has everyone but us go offline after `seconds`, for demos.
+#[cfg(any(test, feature = "demo"))]
+pub(crate) fn leave(app: &mut App, seconds: f64) {
+    app.snow.get_or_insert_default().leave = Some(seconds);
+}
+
+/// Whose snowmen stand on the composer.
+#[cfg(test)]
+pub(crate) fn people(app: &App) -> Vec<String> {
+    let snow = app.snow.iter();
+    snow.flat_map(|snow| &snow.scene.people.all)
+        .map(|person| person.id.clone())
+        .collect()
+}
+
+/// How many snowballs people have in the air.
+#[cfg(test)]
+pub(crate) fn thrown(app: &App) -> usize {
+    app.snow
+        .as_ref()
+        .map_or(0, |snow| snow.scene.thrown().len())
 }
 
 /// The balls on the composer, bottom to top for each body, and where each

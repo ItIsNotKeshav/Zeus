@@ -723,6 +723,26 @@ msgstr ""
 msgid "Snow"
 msgstr ""
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Snowmen in direct chats"
+msgstr ""
+
+#: src/ui/settings/festive.rs
+msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again. It melts when they go offline."
+msgstr ""
+
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Snowmen in groups"
+msgstr ""
+
+#: src/ui/settings/festive.rs
+msgid "Everyone who is around gets a small snowman that throws a snowball when they write. A reply knocks down the snowman of whoever it answers, and their next messages build it up again. It shows who is typing or wrote in the last 5 minutes."
+msgstr ""
+
+#: src/ui/settings/festive.rs
+msgid "Most snowmen at once"
+msgstr ""
+
 #: src/ui/settings.rs
 msgid "Snowman"
 msgstr ""
