@@ -375,13 +375,13 @@ pub fn paint_avatar(
 ) {
     let size = rect.width();
     let mut painted = false;
-    if let Some(picture) = picture {
-        if let Some(texture) = crate::avatars::texture(ui.ctx(), picture, size) {
-            egui::Image::from_texture(texture)
-                .corner_radius(size / 2.0)
-                .paint_at(ui, rect);
-            painted = true;
-        }
+    if let Some(texture) =
+        picture.and_then(|picture| crate::avatars::texture(ui.ctx(), picture, size))
+    {
+        egui::Image::from_texture(texture)
+            .corner_radius(size / 2.0)
+            .paint_at(ui, rect);
+        painted = true;
     }
     if !painted {
         let hue = crate::util::hue(id);

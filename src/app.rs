@@ -669,6 +669,8 @@ pub struct App {
     stale_images: Vec<String>,
     /// Profile pictures whose files changed, to read again when drawn.
     stale_avatars: Vec<PathBuf>,
+    /// Profile pictures that were removed, not to show again.
+    removed_avatars: Vec<PathBuf>,
     /// The full-size picture the viewer showed last, let go of once it shows
     /// another or closes ([`App::release_viewer_picture`]).
     viewer_picture: Option<PathBuf>,
@@ -1785,6 +1787,7 @@ impl App {
             scroll_chats_to_top: false,
             stale_images: Vec::new(),
             stale_avatars: Vec::new(),
+            removed_avatars: Vec::new(),
             viewer_picture: None,
             composer: String::new(),
             composer_preview: None,
@@ -4708,6 +4711,7 @@ impl App {
                 // A changed picture arrives under the file name of the one it
                 // replaces, which the window would otherwise keep showing.
                 self.stale_avatars.extend(path.clone());
+                let removed = path.is_none();
                 self.stale_images
                     .extend(path.iter().map(|path| crate::util::image_uri(path)));
                 let previous = if full {
@@ -4717,6 +4721,9 @@ impl App {
                     self.avatar_requests.remove(&id);
                     self.avatars.insert(id, path)
                 };
+                if removed {
+                    self.removed_avatars.extend(previous.clone().flatten());
+                }
                 self.stale_images.extend(
                     previous
                         .flatten()
@@ -11675,6 +11682,9 @@ impl App {
         self.poll_call_access();
         for uri in std::mem::take(&mut self.stale_images) {
             crate::image_cache::forget(ctx, &uri);
+        }
+        for path in std::mem::take(&mut self.removed_avatars) {
+            crate::avatars::forget(ctx, &path);
         }
         for path in std::mem::take(&mut self.stale_avatars) {
             crate::avatars::refresh(ctx, &path);

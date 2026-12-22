@@ -10819,6 +10819,34 @@ fn a_changed_chat_picture_is_read_again() {
     assert_eq!(app.avatars.get(group), Some(&Some(path)));
 }
 
+/// A removed picture leaves the window's cache, so it cannot stand in for
+/// the next one its chat gets, which has the same file name.
+#[test]
+fn a_removed_chat_picture_is_forgotten() {
+    let mut app = app();
+    let (backend, _commands, events) = Backend::recording_with_events();
+    app.backend = backend;
+    let ctx = egui::Context::default();
+    app.attach(&ctx);
+    let path = std::path::PathBuf::from("/cache/avatars/fixture.jpg");
+    let picture = |path: Option<std::path::PathBuf>| {
+        events
+            .send(Event::Avatar {
+                id: "fixture@g.us".into(),
+                full: false,
+                path,
+            })
+            .unwrap();
+    };
+    picture(Some(path.clone()));
+    app.background_frame(&ctx);
+    crate::avatars::texture(&ctx, &path, 48.0);
+    assert_eq!(crate::avatars::len(&ctx), 1);
+    picture(None);
+    app.background_frame(&ctx);
+    assert_eq!(crate::avatars::len(&ctx), 0);
+}
+
 /// A picture already on disk is the answer to the first frame that draws its
 /// chat, without waiting for the backend. One older than a day shows too,
 /// while the backend is asked whether it changed.

@@ -10,7 +10,7 @@
 //! Here they are apart, with room of their own that photos cannot take:
 //!
 //! - A picture drawn for the first time is decoded on a thread of its own,
-//!   and the frame waits a few milliseconds ([`PATIENCE`]) for it, so a row
+//!   and the frame waits a few milliseconds (`PATIENCE`) for it, so a row
 //!   scrolls into view with its picture rather than gaining it a frame later.
 //! - A picture that changed ([`refresh`]) keeps showing until the new one is
 //!   decoded, then the two swap within a frame.
@@ -342,8 +342,8 @@ pub fn len(ctx: &egui::Context) -> usize {
     shared(ctx).lock().pictures.values().map(Vec::len).sum()
 }
 
-/// Frees the pictures drawn longest ago, until no more than [`RESIDENT`] are
-/// kept and their textures fit in [`BUDGET`]. What this frame drew stays, and
+/// Frees the pictures drawn longest ago, until no more than `RESIDENT` are
+/// kept and their textures fit in `BUDGET`. What this frame drew stays, and
 /// so does the rest when the window is left alone: it is a few megabytes, and
 /// the reader comes back to the same chats.
 pub fn sweep(ctx: &egui::Context) {
