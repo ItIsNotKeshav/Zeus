@@ -19,10 +19,16 @@ shots=(
   "chat-catppuccin|chat,catppuccin,mode-dark,loaded"
   "chat-nord|chat,nord,mode-dark,loaded"
   "chat-messages|chat,messages,mode-dark,loaded"
+  "chat-messages-light|chat,messages,mode-light,loaded"
+  "chat-dracula-light|chat,dracula,mode-light,loaded"
+  "chat-catppuccin-light|chat,catppuccin,mode-light,loaded"
+  "chat-nord-light|chat,nord,mode-light,loaded"
   "doodles|chat,zeus,mode-light,loaded,doodles-accent,doodle-style-travel,doodle-intensity-200"
   "composer|chat,zeus,mode-dark,loaded,composer-tools"
   "reactions|chat,zeus,mode-dark,loaded,reactions"
-  "pdf|chat,catppuccin,mode-dark,loaded,pdf"
+  "markdown|chat,messages,mode-dark,loaded,markdown"
+  "markdown-light|chat,messages,mode-light,loaded,markdown"
+  "markdown-source|chat,messages,mode-dark,loaded,markdown-source"
   "chat-search|chat,zeus,mode-light,loaded,chat-search"
   "settings-appearance|settings,zeus,mode-dark,section-0"
   "settings-chats|settings,zeus,mode-light,section-1"
@@ -45,10 +51,12 @@ done
 # inside the Pro as demo.gif and demo.mp4.
 if [[ -n "${ZEUS_STILLS:-}" ]]; then
   art=(
-    "dark|chat,zeus,mode-dark,loaded" "light|chat,zeus,mode-light,loaded"
-    "dracula|chat,dracula,mode-dark,loaded" "catppuccin|chat,catppuccin,mode-dark,loaded"
-    "nord|chat,nord,mode-dark,loaded"
-    "doodles|chat,zeus,mode-light,loaded,doodles-accent,doodle-style-travel,doodle-intensity-200"
+    "chat-messages|chat,messages,mode-dark,loaded" "chat-messages-light|chat,messages,mode-light,loaded"
+    "chat-dracula|chat,dracula,mode-dark,loaded" "chat-dracula-light|chat,dracula,mode-light,loaded"
+    "chat-catppuccin|chat,catppuccin,mode-dark,loaded" "chat-catppuccin-light|chat,catppuccin,mode-light,loaded"
+    "chat-nord|chat,nord,mode-dark,loaded" "chat-nord-light|chat,nord,mode-light,loaded"
+    "markdown|chat,messages,mode-dark,loaded,markdown"
+    "markdown-source|chat,messages,mode-dark,loaded,markdown-source"
   )
   mkdir -p "$raw/art" "$raw/out" "$raw/tour"
   # at 2x (3200x2000 pixels), so the artwork stays sharp on high-density screens
@@ -61,12 +69,12 @@ if [[ -n "${ZEUS_STILLS:-}" ]]; then
   WINIT_X11_SCALE_FACTOR=2 xvfb-run -a -s "-screen 0 2800x1800x24" \
     "$bin" --demo-tour --demo-size 1280x800 --demo-fps 12 --demo-tour-frames "$raw/tour"
   python3 -I scripts/readme-art/demo-video.py "$raw/tour" "$raw/out" "$out"
-  cp "$raw/out/"{hero,lights,themes,features}.png "$out/"
+  cp "$raw/out/"{hero,lights,reader,themes,features}.png "$out/"
   python3 -I -c 'import sys; from PIL import Image; im = Image.open(sys.argv[1]); im.resize((3000, round(im.height * 3000 / im.width)), Image.LANCZOS).save(sys.argv[2], quality=90, optimize=True)' \
     "$raw/out/still-color.png" "$out/still-color.jpg"
   # The flat artwork shrinks well with pngquant (if installed); the photo does not.
   if command -v pngquant >/dev/null; then
-    pngquant --quality 80-95 --speed 1 --force --ext .png "$out"/{lights,themes,features}.png
+    pngquant --quality 80-95 --speed 1 --force --ext .png "$out"/{lights,reader,themes,features}.png
   fi
 fi
 rm -rf "$raw"

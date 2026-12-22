@@ -8,7 +8,7 @@ const [shots, still, out] = process.argv.slice(2).map(p => path.resolve(p));
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1700, height: 1200 }, deviceScaleFactor: 2 });
-  for (const part of ['hero', 'lights', 'themes', 'features']) {
+  for (const part of ['hero', 'lights', 'reader', 'themes', 'features']) {
     const url = 'file://' + path.join(__dirname, 'landing.html') + `?part=${part}&shots=file://${shots}&still=file://${still}`;
     await page.goto(url);
     await page.evaluate(() => document.fonts.ready);
