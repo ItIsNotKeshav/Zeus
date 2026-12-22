@@ -79,7 +79,8 @@ impl Person {
     /// how much of it shows.
     pub fn puddle(&self) -> Option<(f32, f32)> {
         let gone = 1.0 - self.standing();
-        let shown = (gone * std::f32::consts::PI).sin();
+        // Rounding takes the sine of a half turn just below nothing.
+        let shown = (gone * std::f32::consts::PI).sin().max(0.0);
         self.leaving
             .then_some((BALL_MAX * SIZE * (1.0 + gone), shown))
     }

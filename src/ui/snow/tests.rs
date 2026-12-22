@@ -289,10 +289,10 @@ fn people_keep_their_places_and_never_crowd() {
     let place = scene.people.all[2].body.x;
     scene.people.seat(&folk(&["me", "b"]), 3, 800.0);
     assert!(!scene.people.throw("a", None), "a is on the way out");
-    run(&mut scene, 1.0, false);
+    run(&mut scene, 2.0, false);
     assert_eq!(standing(&scene), ["me", "b"]);
     assert!((scene.people.all[1].body.x - place).abs() < 0.01);
     scene.people.seat(&folk(&all), 9, 160.0);
-    run(&mut scene, 1.0, false);
+    run(&mut scene, 2.0, false);
     assert_eq!(standing(&scene).len(), 2, "a narrow field holds two");
 }

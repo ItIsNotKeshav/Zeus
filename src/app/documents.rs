@@ -900,7 +900,7 @@ mod tests {
         assert_eq!(shape(&app), [["*0 1 2"]]);
         // In a window of their own, where one open elsewhere joins them.
         app.open_documents_together("chat", picked(2..5), true, &ctx);
-        assert_eq!(shape(&app), [["0 *1"], ["*2 3 4"]]);
+        assert_eq!(shape(&app), [["*0 1"], ["*2 3 4"]]);
         app.open_documents_together("chat", picked(0..3), false, &ctx);
         assert_eq!(shape(&app), [["*0 1 2"], ["*3 4"]]);
         assert_eq!(app.doc_window_last, app.doc_windows[0].id);

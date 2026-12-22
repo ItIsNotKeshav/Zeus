@@ -23822,7 +23822,11 @@ mod festive_tests {
         let other = app.open_chat.clone().expect("a chat is open");
         let both = [super::ME.to_owned(), other.clone()];
         assert_eq!(snow::people(&app), both);
-        for step in 0..60 {
+        // Both come all the way up before the other goes.
+        for step in 0..30 {
+            frame(&mut app, &ctx, 1.0 + f64::from(step) / 30.0, vec![]);
+        }
+        for step in 0..30 {
             frame(&mut app, &ctx, 3.0 + f64::from(step) / 30.0, vec![]);
         }
         assert_eq!(app.presence.get(&other).map(|one| one.online), Some(false));
