@@ -63,7 +63,7 @@ fn people(ui: &mut egui::Ui, app: &mut App) {
         &gettext(locale, "Snowmen in direct chats"),
         &gettext(
             locale,
-            "You and the other person each get a small snowman, one at either end of the message field. It throws a snowball when one of you writes, and a reply hits the other one.",
+            "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again.",
         ),
         |settings| &mut settings.festive_direct,
     );
@@ -73,7 +73,7 @@ fn people(ui: &mut egui::Ui, app: &mut App) {
         &gettext(locale, "Snowmen in groups"),
         &gettext(
             locale,
-            "Everyone who is around gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. WhatsApp does not say who is online in a group, so it shows who is typing or wrote in the last 5 minutes.",
+            "Everyone who is around gets a small snowman that throws a snowball when they write. A reply knocks down the snowman of whoever it answers, and their next messages build it up again. It shows who is typing or wrote in the last 5 minutes.",
         ),
         |settings| &mut settings.festive_people,
     );

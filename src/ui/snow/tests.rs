@@ -258,6 +258,20 @@ fn a_reply_throws_a_snowball_at_who_it_answers_and_comes_to_rest() {
     assert!(!scene.bits.is_empty(), "it burst");
     run(&mut scene, 3.0, false);
     assert!(!scene.lively(), "it is over");
+
+    // Mine is knocked down, and each thing I write puts a ball back.
+    let balls = |scene: &Scene| scene.people.all[0].body.balls.len();
+    assert_eq!(balls(&scene), 1, "a lump is left");
+    for (built, seen) in [(1, true), (2, false), (3, true)] {
+        scene.people.wrote("me", None, seen);
+        assert!(scene.thrown().is_empty(), "it builds rather than throws");
+        run(&mut scene, 1.5, false);
+        assert_eq!(balls(&scene), built);
+    }
+    assert!(!scene.lively(), "it is whole again and at rest");
+    scene.people.wrote("me", None, true);
+    run(&mut scene, 0.3, false);
+    assert_eq!(scene.thrown().len(), 1, "whole, it throws again");
 }
 
 /// No more stand than asked for or than there is room, and those who stay

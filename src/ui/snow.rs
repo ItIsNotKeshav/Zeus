@@ -103,7 +103,7 @@ pub struct Snow {
     wrote: Vec<(Instant, Wrote)>,
     /// Demos keep them throwing.
     #[cfg(any(test, feature = "demo"))]
-    fight: bool,
+    fight: Option<(f64, usize)>,
 }
 
 impl Snow {
@@ -127,7 +127,7 @@ impl Default for Snow {
             until: None,
             wrote: Vec::new(),
             #[cfg(any(test, feature = "demo"))]
-            fight: false,
+            fight: None,
         }
     }
 }
@@ -329,22 +329,24 @@ fn gather(app: &mut App, ctx: &egui::Context, chat: &Chat) {
     }
     // In the background, or held still, nobody sees a throw, and it is not
     // made up for later.
-    if crate::motion::window_resting(ctx) || crate::motion::reduced(ctx) {
-        return;
-    }
+    let still = crate::motion::window_resting(ctx) || crate::motion::reduced(ctx);
     for (at, wrote) in wrote {
-        if at.elapsed() < STALE {
-            let to = wrote.to.map(&id);
-            snow.scene.people.throw(&id(wrote.from), to.as_deref());
-        }
+        let to = wrote.to.map(&id);
+        let seen = !still && at.elapsed() < STALE;
+        let people = &mut snow.scene.people;
+        people.wrote(&id(wrote.from), to.as_deref(), seen);
     }
     #[cfg(any(test, feature = "demo"))]
-    if snow.fight {
-        let ids: Vec<_> = snow.scene.people.all.iter().map(|p| p.id.clone()).collect();
-        for (index, from) in ids.iter().enumerate() {
-            let to = (index % 3 != 2).then(|| ids[(index + 1) % ids.len()].as_str());
-            snow.scene.people.throw(from, to);
-        }
+    if let Some((next, turn)) = &mut snow.fight
+        && now >= *next
+        && !snow.scene.people.all.is_empty()
+    {
+        // Everyone writes in turn, and every fifth message is a reply.
+        let people = &mut snow.scene.people;
+        let ids: Vec<_> = people.all.iter().map(|one| one.id.clone()).collect();
+        let to = (*turn % 5 == 4).then(|| ids[(*turn + 1) % ids.len()].as_str());
+        people.wrote(&ids[*turn % ids.len()], to, true);
+        (*next, *turn) = (now + 0.7, *turn + 1);
     }
 }
 
@@ -1011,7 +1013,7 @@ pub(crate) fn sample(app: &mut App, snowman: bool, fireworks: bool) {
 /// demos.
 #[cfg(any(test, feature = "demo"))]
 pub(crate) fn fight(app: &mut App) {
-    app.snow.get_or_insert_default().fight = true;
+    app.snow.get_or_insert_default().fight = Some((0.0, 0));
 }
 
 /// Whose snowmen stand on the composer.

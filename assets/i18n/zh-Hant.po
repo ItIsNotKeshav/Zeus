@@ -616,16 +616,16 @@ msgid "Snowmen in direct chats"
 msgstr "一對一聊天中的雪人"
 
 #: src/ui/settings/festive.rs
-msgid "You and the other person each get a small snowman, one at either end of the message field. It throws a snowball when one of you writes, and a reply hits the other one."
-msgstr "你和對方各有一個小雪人，分別站在訊息輸入框的兩端。有人傳送訊息時，雪人會丟雪球，回覆則會砸中對方。"
+msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again."
+msgstr "你和對方各有一個小雪人，傳送訊息時會丟雪球。回覆會打倒對方的雪人，對方接下來的訊息會把它重新堆起來。"
 
 #: src/ui/settings.rs src/ui/settings/festive.rs
 msgid "Snowmen in groups"
 msgstr "群組中的雪人"
 
 #: src/ui/settings/festive.rs
-msgid "Everyone who is around gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. WhatsApp does not say who is online in a group, so it shows who is typing or wrote in the last 5 minutes."
-msgstr "每個在場的人都有一個小雪人，你也有。他們傳送訊息時，雪人會向他們回覆的人丟雪球。WhatsApp 不會告知群組中誰在線，因此顯示正在輸入或在過去 5 分鐘內傳過訊息的人。"
+msgid "Everyone who is around gets a small snowman that throws a snowball when they write. A reply knocks down the snowman of whoever it answers, and their next messages build it up again. It shows who is typing or wrote in the last 5 minutes."
+msgstr "每個在場的人都有一個小雪人，傳送訊息時會丟雪球。回覆會打倒被回覆者的雪人，對方接下來的訊息會把它重新堆起來。顯示正在輸入或在過去 5 分鐘內傳過訊息的人。"
 
 #: src/ui/settings/festive.rs
 msgid "Most snowmen at once"

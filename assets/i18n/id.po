@@ -625,16 +625,16 @@ msgid "Snowmen in direct chats"
 msgstr "Manusia salju di chat pribadi"
 
 #: src/ui/settings/festive.rs
-msgid "You and the other person each get a small snowman, one at either end of the message field. It throws a snowball when one of you writes, and a reply hits the other one."
-msgstr "Anda dan lawan bicara masing-masing mendapat manusia salju kecil, di kedua ujung kolom pesan. Ia melempar bola salju saat salah satu menulis, dan balasan mengenai yang lain."
+msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again."
+msgstr "Anda dan lawan bicara masing-masing mendapat manusia salju kecil yang melempar bola salju saat menulis. Balasan merobohkan yang lain, dan pesan mereka berikutnya membangunnya kembali."
 
 #: src/ui/settings.rs src/ui/settings/festive.rs
 msgid "Snowmen in groups"
 msgstr "Manusia salju di grup"
 
 #: src/ui/settings/festive.rs
-msgid "Everyone who is around gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. WhatsApp does not say who is online in a group, so it shows who is typing or wrote in the last 5 minutes."
-msgstr "Setiap orang yang sedang aktif mendapat manusia salju kecil, termasuk Anda. Ia melempar bola salju saat mereka menulis, ke orang yang mereka balas. WhatsApp tidak memberi tahu siapa yang online di grup, jadi ini menampilkan siapa yang sedang mengetik atau menulis dalam 5 menit terakhir."
+msgid "Everyone who is around gets a small snowman that throws a snowball when they write. A reply knocks down the snowman of whoever it answers, and their next messages build it up again. It shows who is typing or wrote in the last 5 minutes."
+msgstr "Setiap orang yang sedang aktif mendapat manusia salju kecil yang melempar bola salju saat mereka menulis. Balasan merobohkan manusia salju orang yang dibalas, dan pesan mereka berikutnya membangunnya kembali. Ini menampilkan siapa yang sedang mengetik atau menulis dalam 5 menit terakhir."
 
 #: src/ui/settings/festive.rs
 msgid "Most snowmen at once"

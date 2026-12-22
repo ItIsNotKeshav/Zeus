@@ -22,7 +22,7 @@ const BODIES: usize = 5;
 /// How much of the snow a ball rolls over it keeps.
 const PACKED: f32 = 0.55;
 /// How much larger a ball is than the one resting on it, at least.
-const TAPER: f32 = 0.8;
+pub const TAPER: f32 = 0.8;
 /// How far apart two stacked balls' centres are, as a share of their radii.
 const STACKED: f32 = 0.84;
 /// How near a carried ball must come to another's top to be drawn onto it.
@@ -130,10 +130,9 @@ impl Body {
         }
     }
 
-    /// Stands it at a place, its largest ball of `radius`.
-    pub fn stand(&mut self, x: f32, y: f32, radius: f32) {
-        (self.x, self.y) = (x, y);
-        self.balls = vec![radius, radius * TAPER, radius * TAPER * TAPER];
+    /// Stands it at a place, with balls of these radii from the bottom up.
+    pub fn stand(&mut self, x: f32, y: f32, balls: Vec<f32>) {
+        (self.x, self.y, self.balls) = (x, y, balls);
     }
 
     pub fn is_snowman(&self) -> bool {
@@ -353,7 +352,9 @@ impl Scene {
         let splashes = people.step(dt, self.place, |x| self.rest(x));
         self.people = people;
         for splash in splashes {
-            self.puff(splash.x, splash.y, if splash.hit { 18 } else { 10 }, 110.0);
+            // One that is hit bursts, as a ball thrown hard does.
+            let (count, speed) = if splash.hit { (34, 190.0) } else { (10, 110.0) };
+            self.puff(splash.x, splash.y, count, speed);
         }
     }
 
@@ -971,7 +972,8 @@ impl Scene {
     /// tests.
     pub fn place_snowman(&mut self, x: f32) {
         let mut body = Body::standing();
-        body.stand(x, self.rest(x), BALL_MAX);
+        let balls = vec![BALL_MAX, BALL_MAX * TAPER, BALL_MAX * TAPER * TAPER];
+        body.stand(x, self.rest(x), balls);
         body.id = self.next;
         self.next += 1;
         self.bodies.push(body);

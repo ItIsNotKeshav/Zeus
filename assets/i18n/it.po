@@ -628,16 +628,16 @@ msgid "Snowmen in direct chats"
 msgstr "Pupazzi di neve nelle chat dirette"
 
 #: src/ui/settings/festive.rs
-msgid "You and the other person each get a small snowman, one at either end of the message field. It throws a snowball when one of you writes, and a reply hits the other one."
-msgstr "Tu e l'altra persona avete ciascuno un piccolo pupazzo di neve, ai due lati del campo del messaggio. Lancia una palla di neve quando uno di voi scrive, e una risposta colpisce l'altro."
+msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again."
+msgstr "Tu e l'altra persona avete ciascuno un piccolo pupazzo di neve che lancia una palla di neve quando scrivete. Una risposta abbatte l'altro, e i messaggi successivi di quella persona lo ricostruiscono."
 
 #: src/ui/settings.rs src/ui/settings/festive.rs
 msgid "Snowmen in groups"
 msgstr "Pupazzi di neve nei gruppi"
 
 #: src/ui/settings/festive.rs
-msgid "Everyone who is around gets a small snowman, you too. It throws a snowball when they write, at whoever they reply to. WhatsApp does not say who is online in a group, so it shows who is typing or wrote in the last 5 minutes."
-msgstr "Chi è presente ha un piccolo pupazzo di neve, anche tu. Lancia una palla di neve quando scrive, verso la persona a cui risponde. WhatsApp non dice chi è online in un gruppo, quindi mostra chi sta scrivendo o ha scritto negli ultimi 5 minuti."
+msgid "Everyone who is around gets a small snowman that throws a snowball when they write. A reply knocks down the snowman of whoever it answers, and their next messages build it up again. It shows who is typing or wrote in the last 5 minutes."
+msgstr "Chi è presente ha un piccolo pupazzo di neve che lancia una palla di neve quando scrive. Una risposta abbatte il pupazzo della persona a cui è rivolta, e i suoi messaggi successivi lo ricostruiscono. Mostra chi sta scrivendo o ha scritto negli ultimi 5 minuti."
 
 #: src/ui/settings/festive.rs
 msgid "Most snowmen at once"

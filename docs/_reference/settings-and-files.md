@@ -182,8 +182,10 @@ rows sits in its own white rounded card.
 - **Snowmen in direct chats** and **Snowmen in groups**: under the switch above,
   each off unless you turn it on. People in the open chat get a small snowman on
   the message field, with a scarf in the colour of their name; point at one to
-  see whose it is. When someone writes, theirs throws a snowball, at the snowman
-  of the person they reply to if there is one. A direct chat has two, you on the
+  see whose it is. When someone writes, theirs throws a snowball. A reply throws it
+  at the snowman of the person it answers and knocks it down; each message that
+  person writes next, other than a reply, puts one of its three balls back, and
+  another chat or a restart starts whole. A direct chat has two, you on the
   left and the other person on the right. WhatsApp does not say who is online in
   a group, so there it is you and whoever is typing or wrote in the last 5
   minutes, and Zeus does not ask WhatsApp about anyone. **Most snowmen at once**
