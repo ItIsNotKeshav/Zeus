@@ -61,9 +61,33 @@ enum Format {
         decimals: u8,
         thousands: bool,
         percent: bool,
-        scientific: bool,
+        /// Thousands the value is divided by, a trailing comma each.
+        scale: u8,
         prefix: String,
         suffix: String,
+    },
+    /// `0.00E+00`: digits before the point (the exponent goes in steps of
+    /// them), after it, and in the exponent, and whether it shows a `+`.
+    Scientific {
+        whole: u8,
+        decimals: u8,
+        exponent: u8,
+        plus: bool,
+    },
+    /// `# ?/?`: whether whole numbers stand apart, and the denominator, fixed
+    /// or the largest one tried.
+    Fraction {
+        mixed: bool,
+        denominator: u32,
+        fixed: bool,
+    },
+    /// `[h]:mm`: time that does not start again each day, counted in hours,
+    /// minutes or seconds (`h`, `m`, `s`) of at least `width` digits.
+    Elapsed {
+        unit: char,
+        width: u8,
+        minutes: bool,
+        seconds: bool,
     },
     Date {
         date: bool,
@@ -463,13 +487,17 @@ fn builtin(id: u32) -> Format {
     match id {
         1 => parse_format("0"),
         2 => parse_format("0.00"),
-        3 | 37 | 38 => parse_format("#,##0"),
-        4 | 39 | 40 => parse_format("#,##0.00"),
+        3 | 5 | 6 | 37 | 38 | 41 | 42 => parse_format("#,##0"),
+        4 | 7 | 8 | 39 | 40 | 43 | 44 => parse_format("#,##0.00"),
         9 => parse_format("0%"),
         10 => parse_format("0.00%"),
-        11 | 48 => parse_format("0.00E+00"),
+        11 => parse_format("0.00E+00"),
+        12 => parse_format("# ?/?"),
+        13 => parse_format("# ??/??"),
         14..=17 | 27..=36 | 50..=58 => parse_format("yyyy-mm-dd"),
-        18..=21 | 45..=47 => parse_format("hh:mm:ss"),
+        46 => parse_format("[h]:mm:ss"),
+        48 => parse_format("##0.0E+0"),
+        18..=21 | 45 | 47 => parse_format("hh:mm:ss"),
         22 => parse_format("yyyy-mm-dd hh:mm"),
         49 => Format::Text,
         _ => Format::General,
@@ -485,6 +513,14 @@ fn parse_format(code: &str) -> Format {
     let mut literal_prefix = String::new();
     let mut literal_suffix = String::new();
     let mut seen_digit = false;
+    // Commas since the last digit: between digits they group thousands,
+    // after the last one each divides by a thousand.
+    let mut commas = 0u8;
+    let mut scale = 0u8;
+    let mut thousands = false;
+    let mut elapsed: Option<(char, u8)> = None;
+    let mut exponent_plus: Option<bool> = None;
+    let mut mixed = false;
     while let Some(c) = chars.next() {
         match c {
             '"' => quoted = !quoted,
@@ -521,12 +557,11 @@ fn parse_format(code: &str) -> Format {
                     } else {
                         literal_prefix.push_str(symbol);
                     }
-                } else if inner.eq_ignore_ascii_case("h")
-                    || inner.eq_ignore_ascii_case("hh")
-                    || inner.eq_ignore_ascii_case("mm")
-                    || inner.eq_ignore_ascii_case("ss")
+                } else if let Some(unit) = inner.chars().next().map(|c| c.to_ascii_lowercase())
+                    && matches!(unit, 'h' | 'm' | 's')
+                    && inner.chars().all(|c| c.to_ascii_lowercase() == unit)
                 {
-                    section.push_str(&inner);
+                    elapsed = Some((unit, inner.len().min(9) as u8));
                 }
             }
             '_' | '*' => {
@@ -535,6 +570,24 @@ fn parse_format(code: &str) -> Format {
             }
             '0' | '#' | '?' => {
                 seen_digit = true;
+                thousands |= commas > 0;
+                commas = 0;
+                section.push(c);
+            }
+            ',' if seen_digit => commas = commas.saturating_add(1),
+            '.' if seen_digit => {
+                scale = scale.saturating_add(commas);
+                commas = 0;
+                section.push(c);
+            }
+            'e' | 'E' if seen_digit && matches!(chars.peek(), Some('+' | '-')) => {
+                exponent_plus = Some(chars.next() == Some('+'));
+                section.push('e');
+            }
+            '/' if seen_digit => {
+                // What stands between the whole number and the fraction.
+                mixed = !literal_suffix.is_empty();
+                literal_suffix.clear();
                 section.push(c);
             }
             '$' | '€' | '£' | '¥' | '₹' | '-' | '+' | '(' | ')' | ' ' | ':' | '/' => {
@@ -550,13 +603,21 @@ fn parse_format(code: &str) -> Format {
         }
     }
     let lower = section.to_ascii_lowercase();
-    if lower == "general" || lower.is_empty() && !seen_digit {
+    if lower == "general" || lower.is_empty() && !seen_digit && elapsed.is_none() {
         return Format::General;
     }
     if lower == "@" {
         return Format::Text;
     }
     let has = |c: char| lower.contains(c);
+    if let Some((unit, width)) = elapsed {
+        return Format::Elapsed {
+            unit,
+            width,
+            minutes: unit == 'h' && has('m'),
+            seconds: unit != 's' && has('s'),
+        };
+    }
     if has('y') || has('d') || has('h') || has('s') || (has('m') && !has('e') && !seen_digit) {
         let time = has('h') || has('s');
         let date = has('y') || has('d') || (has('m') && !time);
@@ -564,6 +625,18 @@ fn parse_format(code: &str) -> Format {
             date,
             time,
             seconds: has('s'),
+        };
+    }
+    if seen_digit && let Some((_, below)) = lower.split_once('/') {
+        let digits: String = below
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || matches!(c, '#' | '?'))
+            .collect();
+        let fixed = digits.parse::<u32>().ok().filter(|n| *n > 0);
+        return Format::Fraction {
+            mixed,
+            denominator: fixed.unwrap_or(10u32.pow(digits.len().clamp(1, 3) as u32) - 1),
+            fixed: fixed.is_some(),
         };
     }
     let decimals = lower
@@ -575,12 +648,26 @@ fn parse_format(code: &str) -> Format {
         })
         .unwrap_or(0)
         .min(15) as u8;
-    let percent = has('%');
+    if let Some(plus) = exponent_plus {
+        let digits = |text: &str| {
+            text.chars()
+                .filter(|c| matches!(c, '0' | '#' | '?'))
+                .count()
+        };
+        let (mantissa, exponent) = lower.split_once('e').unwrap_or((&lower, ""));
+        let whole = mantissa.split('.').next().unwrap_or("");
+        return Format::Scientific {
+            whole: digits(whole).clamp(1, 15) as u8,
+            decimals,
+            exponent: digits(exponent).clamp(1, 3) as u8,
+            plus,
+        };
+    }
     Format::Number {
         decimals,
-        thousands: has(','),
-        percent,
-        scientific: has('e'),
+        thousands,
+        percent: has('%'),
+        scale: scale.saturating_add(commas),
         prefix: literal_prefix.trim_end().to_owned(),
         suffix: literal_suffix
             .trim_start()
@@ -597,24 +684,18 @@ fn format_value(value: f64, format: &Format, date1904: bool) -> String {
             decimals,
             thousands,
             percent,
-            scientific,
+            scale,
             prefix,
             suffix,
         } => {
             let shown = if *percent { value * 100.0 } else { value };
+            let shown = shown / 1000f64.powi(i32::from(*scale));
             let decimals = usize::from(*decimals);
-            let mut digits = if *scientific {
-                format!("{shown:.decimals$E}")
-            } else {
-                format!("{:.decimals$}", shown.abs())
-            };
-            if !*scientific && *thousands {
+            let mut digits = format!("{:.decimals$}", shown.abs());
+            if *thousands {
                 digits = group(&digits);
             }
-            let sign = if !*scientific
-                && shown < 0.0
-                && shown.abs() >= 0.5 * 10f64.powi(-(decimals as i32))
-            {
+            let sign = if shown < 0.0 && shown.abs() >= 0.5 * 10f64.powi(-(decimals as i32)) {
                 "-"
             } else {
                 ""
@@ -624,12 +705,125 @@ fn format_value(value: f64, format: &Format, date1904: bool) -> String {
                 if *percent { "%" } else { "" }
             )
         }
+        Format::Scientific {
+            whole,
+            decimals,
+            exponent,
+            plus,
+        } => scientific(value, *whole, *decimals, *exponent, *plus),
+        Format::Fraction {
+            mixed,
+            denominator,
+            fixed,
+        } => fraction(value, *mixed, *denominator, *fixed),
+        Format::Elapsed {
+            unit,
+            width,
+            minutes,
+            seconds,
+        } => elapsed(value, *unit, *width, *minutes, *seconds),
         Format::Date {
             date,
             time,
             seconds,
         } => date_time(value, *date, *time, *seconds, date1904).unwrap_or_else(|| general(value)),
     }
+}
+
+/// `value` as `1.23E+05`. With more than one digit before the point the
+/// exponent goes in steps of them, as `##0.0E+0` counts in thousands.
+fn scientific(value: f64, whole: u8, decimals: u8, exponent: u8, plus: bool) -> String {
+    if !value.is_finite() {
+        return general(value);
+    }
+    let step = i32::from(whole);
+    let decimals = usize::from(decimals);
+    let mut power = if value == 0.0 {
+        0
+    } else {
+        (value.abs().log10().floor() as i32).div_euclid(step) * step
+    };
+    let digits = |power: i32| format!("{:.decimals$}", value.abs() / 10f64.powi(power));
+    let mut mantissa = digits(power);
+    // Rounding may carry into another digit: 9.99 is 1.0E+01, not 10.0E+00.
+    if mantissa
+        .parse::<f64>()
+        .is_ok_and(|shown| shown >= 10f64.powi(step))
+    {
+        power += step;
+        mantissa = digits(power);
+    }
+    let sign = if value < 0.0 { "-" } else { "" };
+    let mark = match power {
+        ..0 => "-",
+        _ if plus => "+",
+        _ => "",
+    };
+    let width = usize::from(exponent);
+    format!("{sign}{mantissa}E{mark}{:0width$}", power.unsigned_abs())
+}
+
+/// `value` as `1 1/2`: with `fixed`, in parts of `denominator`, otherwise as
+/// the nearest fraction with a denominator no larger.
+fn fraction(value: f64, mixed: bool, denominator: u32, fixed: bool) -> String {
+    let magnitude = value.abs();
+    if !magnitude.is_finite() || magnitude >= 1e12 {
+        return general(value);
+    }
+    let base = if mixed { magnitude.trunc() } else { 0.0 };
+    let part = magnitude - base;
+    let (mut above, mut below) = (0.0, 1);
+    let mut closest = f64::INFINITY;
+    let first = if fixed { denominator } else { 1 };
+    for candidate in first..=denominator {
+        let numerator = (part * f64::from(candidate)).round();
+        let error = (part - numerator / f64::from(candidate)).abs();
+        // Only a clearly nearer one: 2/4 is no better than 1/2.
+        if error + 1e-12 < closest {
+            closest = error;
+            (above, below) = (numerator, candidate);
+        }
+    }
+    let mut base = base as u64;
+    let mut above = above as u64;
+    if mixed && above == u64::from(below) {
+        base += 1;
+        above = 0;
+    }
+    let sign = if value < 0.0 && (base > 0 || above > 0) {
+        "-"
+    } else {
+        ""
+    };
+    match (base, above) {
+        (_, 0) => format!("{sign}{base}"),
+        (0, _) => format!("{sign}{above}/{below}"),
+        _ => format!("{sign}{base} {above}/{below}"),
+    }
+}
+
+/// A length of time in days as `[h]:mm` shows it: 1.5 is `36:00`.
+fn elapsed(value: f64, unit: char, width: u8, minutes: bool, seconds: bool) -> String {
+    let total = (value.abs() * 86_400.0).round();
+    if !total.is_finite() || total >= 1e15 {
+        return general(value);
+    }
+    let total = total as u64;
+    let count = match unit {
+        'h' => total / 3600,
+        'm' => total / 60,
+        _ => total,
+    };
+    let width = usize::from(width);
+    let sign = if value < 0.0 && total > 0 { "-" } else { "" };
+    let mut out = format!("{sign}{count:0width$}");
+    if minutes {
+        out.push_str(&format!(":{:02}", total / 60 % 60));
+    }
+    if seconds {
+        out.push_str(&format!(":{:02}", total % 60));
+    }
+    out
 }
 
 /// A number the way General shows it: whole numbers whole, others to ten
@@ -1033,6 +1227,44 @@ mod tests {
             format_value(1234.5, &parse_format("[$€-407]#,##0.00"), false),
             "€1,234.50"
         );
+    }
+
+    #[test]
+    fn scaled_scientific_fraction_and_elapsed_formats_keep_their_value() {
+        let shown = |value: f64, code: &str| format_value(value, &parse_format(code), false);
+        // A comma after the digits divides by a thousand.
+        assert_eq!(shown(1_234_567.0, "#,##0,"), "1,235");
+        assert_eq!(shown(1_234_567.0, "0.0,,\"M\""), "1.2M");
+        assert_eq!(shown(1_234_567.0, "0,.0"), "1234.6");
+        assert_eq!(shown(1_234_567.0, "#,##0"), "1,234,567");
+
+        assert_eq!(shown(123_456.0, "0.00E+00"), "1.23E+05");
+        assert_eq!(shown(-0.000_123, "0.00E+00"), "-1.23E-04");
+        assert_eq!(shown(123_456.0, "0.0E-0"), "1.2E5");
+        assert_eq!(shown(9.99, "0.0E+00"), "1.0E+01");
+        assert_eq!(shown(0.0, "0.00E+00"), "0.00E+00");
+        assert_eq!(shown(123_456.0, "##0.0E+0"), "123.5E+3");
+
+        assert_eq!(shown(1.5, "# ?/?"), "1 1/2");
+        assert_eq!(shown(-0.25, "# ?/?"), "-1/4");
+        assert_eq!(shown(2.0, "# ?/?"), "2");
+        assert_eq!(shown(0.99, "# ?/?"), "1");
+        assert_eq!(shown(1.0 / 3.0, "# ??/??"), "1/3");
+        assert_eq!(shown(1.5, "?/?"), "3/2");
+        assert_eq!(shown(1.5, "# ?/4"), "1 2/4");
+        assert_eq!(shown(0.3, "# ?/10"), "3/10");
+
+        assert_eq!(shown(1.5, "[h]:mm"), "36:00");
+        assert_eq!(shown(1.5, "[h]:mm:ss;@"), "36:00:00");
+        assert_eq!(shown(0.0625, "[mm]:ss"), "90:00");
+        assert_eq!(shown(1.0, "[s]"), "86400");
+        assert_eq!(shown(1.0, "[h]"), "24");
+        assert_eq!(format_value(1.5, &builtin(46), false), "36:00:00");
+        assert_eq!(format_value(1.5, &builtin(12), false), "1 1/2");
+
+        // A colour or a locale in brackets is not a length of time.
+        assert_eq!(shown(5.0, "[Red]0.0"), "5.0");
+        assert_eq!(shown(45366.0, "[$-409]mmm d, yyyy"), "2024-03-15");
     }
 
     #[test]
