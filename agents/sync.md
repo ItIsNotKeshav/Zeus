@@ -117,6 +117,27 @@ groups, polls, receipts, deletes, favorites, mentions or downloads.
   logged or stored, and the window keeps it only while the panel shows its
   group (`App::info_invite`). The library has no simple way to send an
   invite message, so people WhatsApp refuses are named and pointed to the link.
+- A group's recent messages go along with an add only where WhatsApp has the
+  group's own history switch on, which a group that never shared any lacks.
+  When the library answers `SharingDisabled`, the worker shares once more with
+  `share_group_history_with_members` now that people are in. The member menu
+  offers the same for `GroupSettings::newcomers`: who joined within 30 days
+  (`NEWCOMER_SECS`, WhatsApp's default) and was not sent any. WhatsApp checks
+  both again. Groups with a disappearing timer never share.
+- `Content::GroupNotice` rows (`worker/group_notices.rs`) say who was added,
+  joined, left, was removed or was shown the recent messages. Our own accepted
+  change, WhatsApp's group notification and the phone's history stubs can all
+  tell the same one, so `Archive::has_group_notice` matches content, actor and
+  time (30 seconds) rather than ids. They never count as unread, notify, move
+  the chat or become its preview line.
+- A message scheduled on a phone arrives early, sealed
+  (`conditional_reveal_message`), and its key comes at its time as
+  `ScheduledMessageRevealed`; either can come first. `worker/sealed.rs` keeps
+  the envelope in `sealed_messages` and the key in `reveal_keys`, and files the
+  opened message through `ingest`. Nothing about a received one shows before
+  then. Ours carries its key from the start, so it shows as
+  `Content::Scheduled` until it goes out. This only displays what the phone
+  scheduled: Zeus never schedules a send.
 - Mentioning everyone uses the visible body token `@all` and bit 1 of
   `ContextInfo.non_jid_mentions` (`src/mentions.rs`). Localized words
   (`@todos` in Portuguese, and the one-word alias of each other language)
@@ -129,14 +150,17 @@ groups, polls, receipts, deletes, favorites, mentions or downloads.
   Live edit events replace content and mentions together; caption edits keep
   downloaded media paths. Derived archive backfills skip edited rows because
   their retained raw protobuf still contains the original body and mentions.
-- A download that answers 403/404/410 goes through
-  `client.media_reupload().request(..)` (a server-error receipt; WhatsApp
-  has the phone re-upload and answers with a fresh `direct_path`) and is
-  fetched once more before the bubble reports "No longer on WhatsApp's
-  servers". A chat sticker only the picker asked for skips the re-upload
-  (#405): the picker fetches through `sticker_pace`, two at a time, and a
-  failed one is not asked again that session. Download failures never toast; they live in the bubble as
-  "... · click to retry". Copied text is refined by
+- A download that answers 403/404/410, or that the reader asked for and no
+  media host served (the library keeps only the last host's error), goes
+  through `client.media_reupload().request(..)` (a server-error receipt;
+  WhatsApp has the phone re-upload and answers with a fresh `direct_path`)
+  and is fetched once more before the bubble reports "No longer on
+  WhatsApp's servers". In a group the request names the sender by privacy id
+  first, as the phone's message key does, then by phone number. A chat
+  sticker only the picker asked for skips the re-upload (#405): the picker
+  fetches through `sticker_pace`, two at a time, and a failed one is not
+  asked again that session. Download failures never toast; they live in the
+  bubble as "... · click to retry". Copied text is refined by
   `transcript::refine`: emoji placeholders map back through each row's
   `placements`.
 - History sync can bring a chat with a name and no messages at all; a

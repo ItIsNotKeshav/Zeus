@@ -360,6 +360,102 @@ pub fn disappearing_change(locale: Locale, name: &str, seconds: u32) -> String {
     }
 }
 
+/// The row a change to a group's members leaves in the conversation:
+/// "Ada added Grace and Tom", "You removed Ada", "Grace joined the group".
+/// `None` stands for us, as the one who did it and among the people alike.
+pub fn group_change(
+    locale: Locale,
+    event: crate::model::GroupEvent,
+    actor: Option<&str>,
+    people: &[Option<String>],
+) -> String {
+    use crate::i18n::{gettext, ngettext};
+    use crate::model::GroupEvent;
+    if matches!(event, GroupEvent::Joined | GroupEvent::Left) && matches!(people, [None]) {
+        return match event {
+            GroupEvent::Joined => gettext(locale, "You joined the group"),
+            _ => gettext(locale, "You left the group"),
+        }
+        .into_owned();
+    }
+    let count = u32::try_from(people.len()).unwrap_or(u32::MAX);
+    let text = match (event, actor) {
+        (GroupEvent::Joined, _) => ngettext(
+            locale,
+            "{people} joined the group",
+            "{people} joined the group",
+            count,
+        ),
+        (GroupEvent::Left, _) => ngettext(
+            locale,
+            "{people} left the group",
+            "{people} left the group",
+            count,
+        ),
+        (GroupEvent::Added, None) => gettext(locale, "You added {people}"),
+        (GroupEvent::Added, Some(_)) => gettext(locale, "{name} added {people}"),
+        (GroupEvent::Removed, None) => gettext(locale, "You removed {people}"),
+        (GroupEvent::Removed, Some(_)) => gettext(locale, "{name} removed {people}"),
+        (GroupEvent::SharedHistory, None) => {
+            gettext(locale, "You shared recent messages with {people}")
+        }
+        (GroupEvent::SharedHistory, Some(_)) => {
+            gettext(locale, "{name} shared recent messages with {people}")
+        }
+    };
+    let names: Vec<String> = people
+        .iter()
+        .map(|name| {
+            name.clone().unwrap_or_else(|| {
+                // Translators: us, among the people a sentence names, as in
+                // "Ada added you".
+                gettext(locale, "you").into_owned()
+            })
+        })
+        .collect();
+    // The people last: a name is free text and may hold "{name}" itself.
+    let (before, after) = text.split_once("{people}").unwrap_or((&text, ""));
+    let name = |part: &str| part.replace("{name}", actor.unwrap_or_default());
+    format!(
+        "{}{}{}",
+        name(before),
+        people_list(locale, &names),
+        name(after)
+    )
+}
+
+/// "Ada", "Ada and Grace", "Ada, Grace and Tom", and past four people
+/// "Ada, Grace, Tom and 5 others".
+fn people_list(locale: Locale, names: &[String]) -> String {
+    use crate::i18n::{gettext, ngettext};
+    const NAMED: usize = 3;
+    match names {
+        [] => String::new(),
+        [name] => name.clone(),
+        _ if names.len() > NAMED + 1 => {
+            let others = names.len() - NAMED;
+            ngettext(
+                locale,
+                "{names} and {count} other",
+                "{names} and {count} others",
+                u32::try_from(others).unwrap_or(u32::MAX),
+            )
+            .replace("{count}", &others.to_string())
+            .replace("{names}", &names[..NAMED].join(", "))
+        }
+        [rest @ .., last] => {
+            let text = gettext(locale, "{names} and {last}");
+            let (before, after) = text.split_once("{last}").unwrap_or((&text, ""));
+            let names = rest.join(", ");
+            format!(
+                "{}{last}{}",
+                before.replace("{names}", &names),
+                after.replace("{names}", &names)
+            )
+        }
+    }
+}
+
 /// A contact's last-seen line as WhatsApp words it: "last seen today at
 /// 14:05", "last seen yesterday at 14:05", a weekday within the week, and
 /// only the date before that. The time follows the system's clock.
@@ -1078,6 +1174,45 @@ fn badged(mut rgba: Vec<u8>, size: usize, level: u32, template: bool) -> Vec<u8>
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_group_change_names_who_did_it_to_whom() {
+        use crate::model::GroupEvent;
+        let people = |names: &[&str]| -> Vec<Option<String>> {
+            names
+                .iter()
+                .map(|name| (*name != "me").then(|| (*name).to_owned()))
+                .collect()
+        };
+        let said = |event, actor, names: &[&str]| {
+            group_change(Locale::English, event, actor, &people(names))
+        };
+        assert_eq!(
+            said(GroupEvent::Added, None, &["Ada", "Grace", "Tom"]),
+            "You added Ada, Grace and Tom"
+        );
+        assert_eq!(
+            said(GroupEvent::Added, Some("Ada"), &["me"]),
+            "Ada added you"
+        );
+        assert_eq!(
+            said(GroupEvent::Joined, Some("You"), &["me"]),
+            "You joined the group"
+        );
+        assert_eq!(
+            said(GroupEvent::Removed, Some("{people}"), &["{name}"]),
+            "{people} removed {name}",
+            "a name is never read as a placeholder"
+        );
+        assert_eq!(
+            said(
+                GroupEvent::SharedHistory,
+                None,
+                &["Ada", "Ben", "Cy", "Di", "Eve"]
+            ),
+            "You shared recent messages with Ada, Ben, Cy and 2 others"
+        );
+    }
+
     #[test]
     fn a_call_length_reads_the_way_the_phone_shows_it() {
         assert_eq!(super::call_duration(0), "0:00");

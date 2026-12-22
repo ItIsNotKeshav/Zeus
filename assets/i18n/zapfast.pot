@@ -3651,10 +3651,6 @@ msgstr ""
 msgid "There were no recent text messages to share with the new members."
 msgstr ""
 
-#: src/group_admin.rs
-msgid "The new members were added, but the recent messages could not be shared."
-msgstr ""
-
 msgid "Play sound"
 msgstr ""
 
@@ -3721,3 +3717,90 @@ msgstr ""
 
 msgid "The video's sound"
 msgstr ""
+
+#: src/group_admin.rs
+msgid "WhatsApp shares recent messages once, and only with people who joined lately."
+msgstr ""
+
+#: src/group_admin.rs
+msgid "Could not share the recent messages. Try again from the member's menu in the group's info."
+msgstr ""
+
+#: src/model.rs
+msgid "Scheduled message"
+msgstr ""
+
+#: src/model.rs
+msgid "Group members changed"
+msgstr ""
+
+#: src/ui/conversation.rs
+msgid "Scheduled: {time}"
+msgstr ""
+
+#: src/ui/conversation.rs
+msgid "Change it on your phone"
+msgstr ""
+
+#: src/ui/info.rs
+msgid "Share recent messages"
+msgstr ""
+
+#: src/util.rs
+msgid "You joined the group"
+msgstr ""
+
+#: src/util.rs
+msgid "You left the group"
+msgstr ""
+
+#: src/util.rs
+msgid "{people} joined the group"
+msgid_plural "{people} joined the group"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/util.rs
+msgid "{people} left the group"
+msgid_plural "{people} left the group"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/util.rs
+msgid "You added {people}"
+msgstr ""
+
+#: src/util.rs
+msgid "{name} added {people}"
+msgstr ""
+
+#: src/util.rs
+msgid "You removed {people}"
+msgstr ""
+
+#: src/util.rs
+msgid "{name} removed {people}"
+msgstr ""
+
+#: src/util.rs
+msgid "You shared recent messages with {people}"
+msgstr ""
+
+#: src/util.rs
+msgid "{name} shared recent messages with {people}"
+msgstr ""
+
+#. Translators: us, among the people a sentence names, as in "Ada added you".
+#: src/util.rs
+msgid "you"
+msgstr ""
+
+#: src/util.rs
+msgid "{names} and {last}"
+msgstr ""
+
+#: src/util.rs
+msgid "{names} and {count} other"
+msgid_plural "{names} and {count} others"
+msgstr[0] ""
+msgstr[1] ""

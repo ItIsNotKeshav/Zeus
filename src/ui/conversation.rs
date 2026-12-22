@@ -3544,7 +3544,8 @@ fn estimated_height(
         }
         Content::Sticker { .. } => 140.0,
         Content::Audio { .. } => 60.0,
-        Content::DisappearingTimer { .. } => 0.0,
+        Content::DisappearingTimer { .. } | Content::GroupNotice { .. } => 0.0,
+        Content::Scheduled { .. } => 60.0,
         _ => 40.0,
     };
     // Bubble padding, the sender line, and the row spacing, plus the date
@@ -3850,7 +3851,7 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                     .messages
                     .iter()
                     .rev()
-                    .filter(|message| !message.from_me)
+                    .filter(|message| !message.from_me && !message.content.is_group_notice())
                     .nth(divider.count.saturating_sub(1) as usize)
                     .map(|message| message.id.clone())
             })?;
@@ -4265,10 +4266,8 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                     let last_outgoing = conversation.messages.iter().rposition(|message| {
                         message.from_me
                             && !held.contains(&message.id)
-                            && !matches!(
-                                message.content,
-                                Content::Revoked | Content::DisappearingTimer { .. }
-                            )
+                            && !message.content.is_notice()
+                            && !matches!(message.content, Content::Revoked)
                     });
                     for (message_index, message) in conversation.messages.iter().enumerate() {
                         let index = message_index;
@@ -5680,7 +5679,11 @@ fn reaction_affordance(
         return;
     }
     // A call in the chat is a record, as in WhatsApp: no reactions, no replies.
-    if matches!(message.content, Content::Call { .. }) {
+    // Nobody else has a message still to be sent, so it takes neither either.
+    if matches!(
+        message.content,
+        Content::Call { .. } | Content::Scheduled { .. }
+    ) {
         return;
     }
     let rect = reaction_affordance_rect(shown, bounds, view.on_right(message));
@@ -5846,6 +5849,23 @@ fn timer_notice(
         .inner
 }
 
+/// The system row for people joining, leaving or being shown a group's
+/// recent messages, drawn like [`timer_notice`].
+fn group_notice(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    event: crate::model::GroupEvent,
+    people: &[String],
+) -> egui::Response {
+    let name = |id: &str| (view.me != Some(id)).then(|| (view.names_or)(id, None));
+    let actor = (!message.from_me).then(|| (view.names_or)(&message.sender, None));
+    let people: Vec<Option<String>> = people.iter().map(|id| name(id)).collect();
+    let text = crate::util::group_change(view.locale, event, actor.as_deref(), &people);
+    ui.vertical_centered(|ui| widgets::chip(ui, &view.palette, &text))
+        .inner
+}
+
 /// Draws a message row and returns its bubble response for scrolling. A
 /// bubble whose card is being carried to another chat stays behind faintly,
 /// and a press on one may pick it up (`carry`).
@@ -5862,6 +5882,9 @@ fn bubble(
     // who changed it and to what, with no bubble, avatar, or selection.
     if let Content::DisappearingTimer { seconds } = &message.content {
         return Some(timer_notice(ui, view, message, *seconds));
+    }
+    if let Content::GroupNotice { event, people } = &message.content {
+        return Some(group_notice(ui, view, message, *event, people));
     }
     let layer = ui.layer_id();
     let start = ui.ctx().graphics(|graphics| {
@@ -5888,7 +5911,10 @@ fn bubble(
         .data(|data| data.get_temp::<Rect>(bubble_id(&view.chat.id, &message.id).with("rect")));
     if let Some(rect) = rect
         && !view.selecting
-        && !matches!(message.content, Content::Revoked | Content::Call { .. })
+        && !matches!(
+            message.content,
+            Content::Revoked | Content::Call { .. } | Content::Scheduled { .. }
+        )
     {
         swipe_to_reply(ui, view, message, start, rect, actions);
     }
@@ -6233,7 +6259,10 @@ fn reply_on_double_click(
     }
     if can_edit_inline(view, message) {
         start_inline_edit(&response.ctx, view, message);
-    } else if !matches!(message.content, Content::Revoked | Content::Call { .. }) {
+    } else if !matches!(
+        message.content,
+        Content::Revoked | Content::Call { .. } | Content::Scheduled { .. }
+    ) {
         actions.push(Action::Reply(message.id.clone()));
     }
 }
@@ -6486,8 +6515,8 @@ fn run_gap(palette: &Palette) -> f32 {
 /// Whether `next` continues the run `message` belongs to: the same side,
 /// in a group the same sender, and nothing drawn between the two.
 fn same_run(palette: &Palette, message: &Message, next: &Message) -> bool {
-    !matches!(message.content, Content::DisappearingTimer { .. })
-        && !matches!(next.content, Content::DisappearingTimer { .. })
+    !message.content.is_notice()
+        && !next.content.is_notice()
         && !apart_for_a_quote(palette, message, next)
         && message.from_me == next.from_me
         && (message.from_me || message.sender == next.sender)
@@ -7732,6 +7761,35 @@ fn mirrored_row(
     });
 }
 
+/// A message we scheduled on the phone, until it goes out: what it says, and
+/// under it when WhatsApp sends it.
+fn scheduled_row(
+    ui: &mut egui::Ui,
+    view: &View<'_>,
+    message: &Message,
+    at: i64,
+    text: &str,
+    width: f32,
+    actions: &mut Vec<Action>,
+) {
+    let palette = view.palette;
+    let when = crate::i18n::gettext(view.locale, "Scheduled: {time}")
+        .replace("{time}", &crate::util::due_stamp(view.locale, at));
+    if !text.is_empty() {
+        rich_body(ui, view, message, text, width, None, None, actions);
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        theme::icon(ui, Icon::Clock, 13.0, palette.secondary);
+        theme::text(
+            ui,
+            when,
+            theme::regular(theme::TEXT_CAPTION),
+            palette.secondary,
+        );
+    });
+}
+
 /// Size of the sign before "This message was deleted".
 const REVOKED_ICON: f32 = 14.0;
 
@@ -8953,6 +9011,26 @@ fn context_menu(
         call_menu(ui, view, group, actions);
         return;
     }
+    if let Content::Scheduled { text, .. } = &message.content {
+        // It is on nobody else's screen yet, and only the phone can change it.
+        if widgets::menu_item(
+            ui,
+            &palette,
+            Some(Icon::Copy),
+            &crate::i18n::gettext(view.locale, "Copy text"),
+        ) {
+            actions.push(Action::CopyText(text.clone()));
+        }
+        ui.add_enabled_ui(false, |ui| {
+            widgets::menu_item(
+                ui,
+                &palette,
+                Some(Icon::Smartphone),
+                &crate::i18n::gettext(view.locale, "Change it on your phone"),
+            );
+        });
+        return;
+    }
     let mine = own_reaction(message);
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), 34.0),
@@ -10120,9 +10198,13 @@ fn content(
                 actions,
             )
         }
-        Content::DisappearingTimer { .. } => {
+        Content::DisappearingTimer { .. } | Content::GroupNotice { .. } => {
             // Drawn as a centred system row by `bubble`, which returns before
             // the bubble is built. This arm only keeps the match exhaustive.
+            None
+        }
+        Content::Scheduled { at, text } => {
+            scheduled_row(ui, view, message, *at, text, width, actions);
             None
         }
         Content::Revoked => revoked(ui, &palette, width, footer_reserve),

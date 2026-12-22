@@ -749,9 +749,9 @@ pub(super) fn says_time_below(newest: bool, previous: Option<i64>, timestamp: i6
 }
 
 /// Whether this row says its time under the bubble. The newest message does,
-/// after a pause from the one before it ([`says_time_below`]). A call entry
-/// and a disappearing-timer notice are not that message, so the line stays
-/// on the one before them. A reply is, including one that was deleted, and
+/// after a pause from the one before it ([`says_time_below`]). A call entry,
+/// a notice and a message still scheduled, which says its own time, are not
+/// that message, so the line stays on the one before them. A reply is, including one that was deleted, and
 /// the line leaves the message it follows.
 pub(super) fn message_says_time(
     messages: &[Message],
@@ -763,10 +763,11 @@ pub(super) fn message_says_time(
     let newest = messages
         .iter()
         .rposition(|message| {
-            !matches!(
-                message.content,
-                Content::Call { .. } | Content::DisappearingTimer { .. }
-            )
+            !message.content.is_notice()
+                && !matches!(
+                    message.content,
+                    Content::Call { .. } | Content::Scheduled { .. }
+                )
         })
         .is_some_and(|at| (index..end).contains(&at));
     // Our own newest message always says its time, text or media, even in a
@@ -1219,24 +1220,22 @@ pub(super) fn status_rank(status: Delivery) -> Option<u8> {
     }
 }
 
-/// Our own message that can carry a delivery word. A deleted message and a
-/// disappearing-timer notice are not those.
+/// Our own message that can carry a delivery word. A deleted message, one
+/// still scheduled and a notice are not those.
 fn outgoing_bubble(message: &Message) -> bool {
     message.from_me
+        && !message.content.is_notice()
         && !matches!(
             message.content,
-            Content::Revoked | Content::DisappearingTimer { .. }
+            Content::Revoked | Content::Scheduled { .. }
         )
 }
 
-/// Someone else's message, other than a call entry or a disappearing-timer
-/// notice. A message they deleted still counts: it is their reply.
+/// Someone else's message, other than a call entry or a notice. A message they deleted still counts: it is their reply.
 fn incoming_reply(message: &Message) -> bool {
     !message.from_me
-        && !matches!(
-            message.content,
-            Content::DisappearingTimer { .. } | Content::Call { .. }
-        )
+        && !message.content.is_notice()
+        && !matches!(message.content, Content::Call { .. })
 }
 
 /// Which of our messages say their state: said once, under the newest
