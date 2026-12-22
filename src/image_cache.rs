@@ -11,7 +11,7 @@
 //! Chat pictures go through [`fit_uri`] and [`fit_uri_within`]: a
 //! [`FitLoader`] decodes them off the interface thread at the size they are
 //! drawn, so a 12-megapixel photo in a bubble takes a megabyte or two of
-//! texture rather than 48.
+//! texture rather than 48. Profile pictures have [`crate::avatars`].
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -88,7 +88,7 @@ pub fn len(ctx: &egui::Context) -> usize {
 /// runs in the main window: it was the first forgotten past the budget, and
 /// forgotten every frame once the main window had gone `IDLE` without
 /// input, so it was read again and again and never shown.
-fn frame_nr(ctx: &egui::Context) -> u64 {
+pub(crate) fn frame_nr(ctx: &egui::Context) -> u64 {
     ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT)
 }
 
@@ -363,16 +363,10 @@ pub fn forget_exact(ctx: &egui::Context, uri: &str) {
     ctx.forget_image(uri);
 }
 
-/// Like [`fit_uri`], for a profile picture: small steps from 64 px, so a
-/// 20 to 48 point avatar takes 16 to 64 KB of texture rather than the 128 px
-/// floor photos keep. The info panel's large portrait steps up to 256.
-pub fn fit_avatar_uri(ctx: &egui::Context, path: &Path, size: egui::Vec2) -> String {
-    let side = avatar_step(size.x.max(size.y) * ctx.pixels_per_point());
-    fitted(ctx, path, false, |file| format!("{FIT}{side}/{file}"))
-}
-
-/// The side an avatar of `pixels` is decoded at: 64, 96, then [`step`]'s.
-fn avatar_step(pixels: f32) -> u32 {
+/// The side an avatar of `pixels` is decoded at: 64, 96, then [`step`]'s. A
+/// 20 to 48 point one takes 16 to 64 KB of texture rather than what the 128
+/// px floor photos keep would.
+pub(crate) fn avatar_step(pixels: f32) -> u32 {
     let wanted = pixels.ceil() as u32;
     [64, 96]
         .into_iter()
@@ -494,6 +488,12 @@ fn decode_fitted(path: &Path, fit: Fit) -> Result<egui::ColorImage, String> {
     );
     image.source_size = egui::vec2(width as f32, height as f32);
     Ok(image)
+}
+
+/// Decodes a profile picture for [`crate::avatars`], its shorter edge no
+/// larger than `side`.
+pub(crate) fn decode_covering(path: &Path, side: u32) -> Result<egui::ColorImage, String> {
+    decode_fitted(path, Fit::Cover(side))
 }
 
 /// The whole picture at `path`, turned as its metadata says. Metadata it

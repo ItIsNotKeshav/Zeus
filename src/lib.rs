@@ -11,6 +11,7 @@ pub mod appearance;
 pub mod archive;
 pub mod audio;
 pub mod autostart;
+pub mod avatars;
 pub mod backdrop;
 pub mod backend;
 pub mod benchmark;

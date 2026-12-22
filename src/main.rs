@@ -574,13 +574,15 @@ fn run() -> eframe::Result<()> {
 /// `catch_unwind` and turns a panic into an "unsupported file" result, so a
 /// malformed image or video cannot close the app. `video-sound` reads a
 /// video's sound track header off the UI thread (the mp4 hang fix);
-/// `fit-pictures` decodes chat photos at their display size; `pdf-render`
+/// `fit-pictures` decodes chat photos at their display size, and
+/// `profile-pictures` profile pictures (`zeus::avatars`); `pdf-render`
 /// and `pdf-text` read a PDF from a chat (`zeus::pdf`).
 const CONTAINED_THREADS: &[&str] = &[
     "animation-decode",
     "video-decode",
     "video-sound",
     "fit-pictures",
+    "profile-pictures",
     "pdf-render",
     "pdf-text",
 ];
@@ -1358,6 +1360,7 @@ mod panic_tests {
         assert!(is_contained(Some("video-decode")));
         assert!(is_contained(Some("video-sound")));
         assert!(is_contained(Some("fit-pictures")));
+        assert!(is_contained(Some("profile-pictures")));
         assert!(is_contained(Some(
             "egui_extras::ImageLoader::load(\"file:///a.png\")"
         )));
@@ -1371,6 +1374,7 @@ mod panic_tests {
         // A renamed thread would silently lose its guard.
         assert!(include_str!("animation.rs").contains(r#".name("animation-decode".into())"#));
         assert!(include_str!("video.rs").contains(r#".name("video-decode".into())"#));
+        assert!(include_str!("avatars.rs").contains(r#".name("profile-pictures".into())"#));
     }
 }
 

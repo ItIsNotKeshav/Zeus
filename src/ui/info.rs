@@ -135,7 +135,7 @@ pub(super) fn show_in(app: &mut App, ui: &mut egui::Ui, region: Rect) -> Option<
         // So do the large portraits, once, as the panel closes.
         if ctx.data_mut(|data| data.remove_temp::<bool>(portrait_id()).is_some()) {
             for path in app.avatars_full.values().flatten() {
-                crate::image_cache::forget(&ctx, &crate::util::image_uri(path));
+                crate::avatars::forget(&ctx, path);
             }
         }
         return None;

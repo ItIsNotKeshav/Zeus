@@ -16,6 +16,19 @@ use crate::model::{
 use crate::paths::{AccountDirs, AppDirs};
 use crate::settings::AccountSettings;
 
+/// What the picture cache already knows of a chat's picture, if anything, and
+/// whether to ask the backend about it. The cached copy shows at once, one
+/// past its day included: waiting for the backend, busy with history or
+/// offline, left each row of the list on its initials until the answer.
+fn known_picture(file: PathBuf) -> (Option<Option<PathBuf>>, bool) {
+    use crate::avatars::OnDisk;
+    match crate::avatars::on_disk(file) {
+        OnDisk::Fresh(picture) => (Some(picture), false),
+        OnDisk::Stale(picture) => (Some(Some(picture)), true),
+        OnDisk::Missing => (None, true),
+    }
+}
+
 /// One WhatsApp account's runtime state.
 pub struct Account {
     pub id: AccountId,
@@ -372,13 +385,46 @@ impl Account {
         if let Some(known) = self.avatars.get(id) {
             return known.clone();
         }
-        if self.avatar_requests.insert(id.to_owned()) {
-            self.backend.send(crate::backend::Command::FetchAvatar {
-                id: id.to_owned(),
-                full: false,
-            });
+        if !self.avatar_requests.insert(id.to_owned()) {
+            return None;
         }
-        None
+        let (shown, ask) = known_picture(self.dirs.avatar_file(id, false));
+        if ask {
+            self.request_avatar(id, false);
+        } else {
+            self.avatar_requests.remove(id);
+        }
+        if let Some(picture) = &shown {
+            self.avatars.insert(id.to_owned(), picture.clone());
+        }
+        shown.flatten()
+    }
+
+    /// Returns or requests a full-size profile picture.
+    pub fn avatar_full(&mut self, id: &str) -> Option<PathBuf> {
+        if let Some(known) = self.avatars_full.get(id) {
+            return known.clone();
+        }
+        if !self.avatar_full_requests.insert(id.to_owned()) {
+            return None;
+        }
+        let (shown, ask) = known_picture(self.dirs.avatar_file(id, true));
+        if ask {
+            self.request_avatar(id, true);
+        } else {
+            self.avatar_full_requests.remove(id);
+        }
+        if let Some(picture) = &shown {
+            self.avatars_full.insert(id.to_owned(), picture.clone());
+        }
+        shown.flatten()
+    }
+
+    fn request_avatar(&self, id: &str, full: bool) {
+        self.backend.send(crate::backend::Command::FetchAvatar {
+            id: id.to_owned(),
+            full,
+        });
     }
 
     /// Our phone number, formatted, once WhatsApp has told us.

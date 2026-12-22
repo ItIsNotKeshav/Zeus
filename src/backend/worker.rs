@@ -102,8 +102,6 @@ const SEARCH_INDEX_BATCH: i64 = 5_000;
 /// A smaller chunk, such as older messages asked for on scrolling, is
 /// indexed as it files so a search finds it at once.
 const BULK_HISTORY_MESSAGES: usize = 200;
-/// Profile-picture cache lifetime.
-const AVATAR_FRESH: Duration = Duration::from_secs(24 * 60 * 60);
 /// Profile pictures downloading at once.
 const AVATAR_DOWNLOADS: usize = 4;
 /// How long a profile picture waits for its turn before it downloads
@@ -8526,10 +8524,7 @@ impl Worker {
                 }
                 if picture {
                     let me = self.me();
-                    let _ = std::fs::remove_file(self.avatar_file(&me, false));
-                    let _ = std::fs::remove_file(self.avatar_file(&me, true));
-                    self.fetch_avatar(me.clone(), false);
-                    self.fetch_avatar(me, true);
+                    self.refresh_avatar(me, false);
                 }
                 self.emit(self.me_event());
             }
@@ -9722,6 +9717,11 @@ impl Worker {
                 });
             }
             Command::AvatarFetched { id, full, path } => {
+                if path.is_none() {
+                    // It has none any more: the old one must not show again
+                    // at the next start.
+                    let _ = std::fs::remove_file(self.avatar_file(&id, full));
+                }
                 self.emit(Event::Avatar { id, full, path })
             }
             Command::AvatarFailed { id, full } => {
@@ -11503,11 +11503,18 @@ impl Worker {
         self.dirs.avatar_file(id, full)
     }
 
-    /// Drops the cached pictures of a chat whose picture changed, and fetches
-    /// the new one unless it was removed.
+    /// Fetches the new picture of a chat whose picture changed, or drops the
+    /// cached ones when it was removed. A changed one's old picture stays, to
+    /// be shown until the new one is here.
     fn refresh_avatar(&mut self, id: String, removed: bool) {
-        let _ = std::fs::remove_file(self.avatar_file(&id, false));
-        let _ = std::fs::remove_file(self.avatar_file(&id, true));
+        for full in [false, true] {
+            let path = self.avatar_file(&id, full);
+            if removed {
+                let _ = std::fs::remove_file(path);
+            } else {
+                crate::avatars::expire(&path);
+            }
+        }
         if removed {
             self.emit(Event::Avatar {
                 id: id.clone(),
@@ -11528,14 +11535,14 @@ impl Worker {
     /// Shows a picture WhatsApp just accepted from us as the chat's own, in
     /// both sizes, without asking the server for it back: a lookup right after
     /// the change can still answer with the old one. The cached copies stay
-    /// fresh for [`AVATAR_FRESH`] like any fetched picture.
+    /// fresh for [`crate::avatars::FRESH`] like any fetched picture.
     fn show_sent_picture(&mut self, id: String, jpeg: Vec<u8>) {
         for full in [false, true] {
             let path = self.avatar_file(&id, full);
             let written = path
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&path, &jpeg));
+                .and_then(|()| write_avatar(&path, &jpeg));
             if written.is_err() {
                 // The server has it either way.
                 let _ = std::fs::remove_file(&path);
@@ -11552,14 +11559,7 @@ impl Worker {
 
     fn fetch_avatar(&mut self, id: String, full: bool) {
         let path = self.avatar_file(&id, full);
-        if let Ok(metadata) = std::fs::metadata(&path)
-            && metadata
-                .modified()
-                .ok()
-                .and_then(|modified| modified.elapsed().ok())
-                .is_some_and(|age| age < AVATAR_FRESH)
-        {
-            let path = (metadata.len() > 0).then_some(path);
+        if let crate::avatars::OnDisk::Fresh(path) = crate::avatars::on_disk(path.clone()) {
             self.emit(Event::Avatar { id, full, path });
             return;
         }
@@ -11669,11 +11669,13 @@ impl Worker {
                 .remove(&(id.clone(), full))
                 .unwrap_or(0);
             if attempts >= 3 {
-                self.emit(Event::Avatar {
-                    id,
-                    full,
-                    path: None,
-                });
+                // The old picture, if there is one, beats initials.
+                let path = match crate::avatars::on_disk(self.avatar_file(&id, full)) {
+                    crate::avatars::OnDisk::Fresh(path) => path,
+                    crate::avatars::OnDisk::Stale(path) => Some(path),
+                    crate::avatars::OnDisk::Missing => None,
+                };
+                self.emit(Event::Avatar { id, full, path });
                 continue;
             }
             self.fetch_avatar(id, full);
@@ -14531,10 +14533,24 @@ async fn download_avatar(
             .await
             .map_err(|error| error.to_string())?;
     }
-    tokio::fs::write(&path, &bytes)
+    tokio::task::spawn_blocking(move || write_avatar(&path, &bytes).map(|()| path))
         .await
-        .map_err(|error| error.to_string())?;
-    Ok(path)
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+/// Puts a picture in the avatar cache whole: the window may be reading the
+/// one it replaces, and half a file would show as no picture.
+fn write_avatar(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
+    file.write_all(bytes)?;
+    match file.persist(path) {
+        Ok(_) => Ok(()),
+        // Windows refuses while another program, such as a virus scanner,
+        // holds the old one without sharing it.
+        Err(_) => std::fs::write(path, bytes),
+    }
 }
 
 /// What a refused change to a group's info says.
