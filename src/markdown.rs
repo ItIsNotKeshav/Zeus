@@ -1118,11 +1118,11 @@ pub struct Reader {
     pub glide: Option<(f32, f32, f64)>,
     /// An anchor to scroll to once the blocks are measured.
     pub jump: Option<usize>,
-    /// After a zoom, the share of the document the view was at, to return
+    /// After a zoom or a new width, the share of the document the view was at, to return
     /// to once the blocks are measured again.
     pub refit: Option<f32>,
-    /// Set when the reader shows in a window of its own, to keep its view
-    /// state apart from the same document's card.
+    /// Set when the reader shows in a document window, to its tab's number,
+    /// to keep its view state apart from the same document's card.
     pub window: Option<u64>,
     /// Until the view first draws it, so its flight starts from the message.
     pub fresh: bool,
@@ -1429,19 +1429,24 @@ impl Reader {
             1.0
         };
         if (zoom - self.zoom).abs() > f32::EPSILON {
-            // Where the view is, as a share of the document, to scroll back to
-            // once every block is laid out again at the new size.
-            let height = self.tops.last().copied().unwrap_or(0.0);
-            if height > 0.0 {
-                self.refit = Some(self.glide.map_or(self.offset, |(_, to, _)| to) / height);
-            }
+            self.keep_place();
             self.zoom = zoom;
-            self.glide = None;
             self.tops.clear();
         }
     }
 
-    /// A copy for a window of its own, at the same place and mode.
+    /// Notes where the view is, as a share of the document, to scroll back to
+    /// once every block is laid out again at a new size or width.
+    pub fn keep_place(&mut self) {
+        let height = self.tops.last().copied().unwrap_or(0.0);
+        // One still waiting for its measuring is the truer place.
+        if height > 0.0 && self.refit.is_none() {
+            self.refit = Some(self.glide.map_or(self.offset, |(_, to, _)| to) / height);
+            self.glide = None;
+        }
+    }
+
+    /// A copy for a tab of a document window, at the same place and mode.
     pub fn for_window(&self, window: u64) -> Self {
         let mut copy = self.clone();
         copy.window = Some(window);

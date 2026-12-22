@@ -23,6 +23,35 @@ use crate::theme::{self, Icon, Palette};
 pub(crate) fn header_height(window: Rect) -> f32 {
     super::viewer_bar::height(window.width())
 }
+
+/// Where a viewer is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// On the card over the chats.
+    Card,
+    /// In a tab of a document window (`ui::documents`). Only the focused
+    /// pane's tab takes the keys.
+    Tab { focused: bool },
+}
+
+impl Place {
+    /// Height of the header across `area`.
+    pub fn header(self, area: Rect) -> f32 {
+        match self {
+            Place::Card => header_height(area),
+            Place::Tab { .. } => viewer_bar::TAB_HEADER,
+        }
+    }
+
+    /// Whether the viewer takes the keys that scroll it.
+    pub fn takes_keys(self) -> bool {
+        matches!(self, Place::Card | Place::Tab { focused: true })
+    }
+
+    pub fn on_card(self) -> bool {
+        self == Place::Card
+    }
+}
 /// The search card's size and its distance from the header and the edge.
 const SEARCH_WIDTH: f32 = 380.0;
 const SEARCH_HEIGHT: f32 = 48.0;
@@ -49,6 +78,8 @@ const LINE: f32 = 64.0;
 struct View {
     offset: Vec2,
     zoom: f32,
+    /// How wide the pages were laid out, 0 until they are.
+    width: f32,
     /// Where a zoom keeps still on screen, when the pointer chose.
     anchor: Option<egui::Pos2>,
     glide: Option<Glide>,
@@ -282,7 +313,16 @@ fn peek(
     let mut view = load_view(ctx, viewer);
     let landing = fly(ctx, flight, fresh, palette, open, |ui, card, radius| {
         contents(
-            ui, viewer, &mut view, palette, locale, card, radius, false, now, actions,
+            ui,
+            viewer,
+            &mut view,
+            palette,
+            locale,
+            card,
+            radius,
+            Place::Card,
+            now,
+            actions,
         );
     });
     if landing.landed {
@@ -307,6 +347,7 @@ fn load_view(ctx: &egui::Context, viewer: &Viewer) -> View {
         .unwrap_or(View {
             offset: viewer.restore.unwrap_or(Vec2::ZERO),
             zoom: viewer.zoom,
+            width: viewer.laid_width,
             anchor: None,
             glide: None,
             revealed: false,
@@ -315,7 +356,6 @@ fn load_view(ctx: &egui::Context, viewer: &Viewer) -> View {
 
 /// What a viewer shows inside `card`: the pages (or why not, or a spinner
 /// until they are known), the header over them and the search card.
-/// `windowed` when it fills a window of its own rather than a card.
 #[allow(clippy::too_many_arguments)]
 fn contents(
     ui: &mut egui::Ui,
@@ -325,7 +365,7 @@ fn contents(
     locale: crate::i18n::Locale,
     card: Rect,
     radius: f32,
-    windowed: bool,
+    place: Place,
     now: f64,
     actions: &mut Vec<Action>,
 ) {
@@ -345,11 +385,9 @@ fn contents(
         viewer.exchange(ui.ctx(), &[], 0..0, now);
     }
     let current = if !viewer.pages().is_empty() {
-        stage(ui, viewer, view, palette, locale, card, now, actions)
+        stage(ui, viewer, view, palette, locale, card, place, now, actions)
     } else if let Some(failure) = failure {
-        failed(
-            ui, palette, locale, viewer, failure, card, windowed, actions,
-        );
+        failed(ui, palette, locale, viewer, failure, card, place, actions);
         0
     } else {
         let middle = Rect::from_center_size(card.center(), Vec2::splat(32.0));
@@ -357,31 +395,41 @@ fn contents(
         0
     };
     header(
-        ui, viewer, palette, locale, card, radius, current, windowed, actions,
+        ui, viewer, palette, locale, card, radius, current, place, actions,
     );
-    search_card(ui, viewer, view, palette, locale, card, current);
+    search_card(ui, viewer, view, palette, locale, card, place, current);
 }
 
-/// Draws `viewer` filling a window of its own (a popped-out PDF): the same
-/// pages, header and search as the card, fading in as the window opens.
-pub fn window(
+/// Draws `viewer` filling `rect` of a document window (a popped-out PDF's
+/// tab): the same pages, header and search as on the card.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn window(
     ui: &mut egui::Ui,
     viewer: &mut Viewer,
+    rect: Rect,
+    radius: f32,
+    focused: bool,
     palette: &Palette,
     locale: crate::i18n::Locale,
     now: f64,
     actions: &mut Vec<Action>,
 ) {
-    let rect = ui.max_rect();
-    ui.painter()
-        .rect_filled(rect, 0.0, palette.overlay.to_opaque());
+    viewer.wake();
     let id = view_id(viewer);
-    let appear = theme::animate(ui.ctx(), id.with("appear"), true, theme::MOTION_PANEL);
-    ui.set_opacity(appear);
     let mut view = load_view(ui.ctx(), viewer);
-    let mut inner = ui.new_child(UiBuilder::new().max_rect(rect));
+    // Named by the tab, so its scroll follows it to another pane or window.
+    let mut inner = ui.new_child(UiBuilder::new().max_rect(rect).id(id.with("tab")));
     contents(
-        &mut inner, viewer, &mut view, palette, locale, rect, 0.0, true, now, actions,
+        &mut inner,
+        viewer,
+        &mut view,
+        palette,
+        locale,
+        rect,
+        radius,
+        Place::Tab { focused },
+        now,
+        actions,
     );
     ui.ctx().data_mut(|data| data.insert_temp(id, view));
 }
@@ -402,6 +450,7 @@ fn stage(
     palette: &Palette,
     locale: crate::i18n::Locale,
     window: Rect,
+    place: Place,
     now: f64,
     actions: &mut Vec<Action>,
 ) -> usize {
@@ -409,7 +458,7 @@ fn stage(
     let width = window.width();
     let viewport_height = window.height();
     let enabled = ui.is_enabled();
-    let header = header_height(window);
+    let header = place.header(window);
     // The wheel with Ctrl or Cmd, and a pinch, zoom about the pointer.
     if enabled && let Some((factor, anchor)) = zoom_input(ui, window, crate::pdf::ZOOM_STEP) {
         viewer.set_zoom(viewer.zoom * factor, now);
@@ -418,13 +467,25 @@ fn stage(
     let layout = Pages::new(&sizes, width, viewer.zoom, header);
     // Back where the document was left, once its pages are laid out.
     let mut offset = viewer.restore.take();
-    if (view.zoom - viewer.zoom).abs() > f32::EPSILON {
-        let before = Pages::new(&sizes, width, view.zoom, header);
-        let anchor = view.anchor.take().unwrap_or(window.center()) - window.min;
-        offset = Some(rezoom(&sizes, &before, &layout, view.offset, anchor));
+    let zoomed = (view.zoom - viewer.zoom).abs() > f32::EPSILON;
+    let laid = if view.width > 0.0 { view.width } else { width };
+    if zoomed || (laid - width).abs() > 0.5 {
+        let before = Pages::new(&sizes, laid, view.zoom, header);
+        // A resize (a window's, or a pane's as a split opens) keeps the line
+        // at the top of the pages where it was, a zoom what it is about.
+        let (from, to) = if zoomed {
+            let anchor = view.anchor.take().unwrap_or(window.center()) - window.min;
+            (anchor, anchor)
+        } else {
+            (vec2(laid / 2.0, header), vec2(width / 2.0, header))
+        };
+        let place = offset.unwrap_or(view.offset);
+        offset = Some(rezoom(&sizes, &before, &layout, place, from, to));
         view.zoom = viewer.zoom;
         view.glide = None;
     }
+    view.width = width;
+    viewer.laid_width = width;
     let max_offset = (layout.size - window.size()).max(Vec2::ZERO);
     // A search hit, or a key, eases the pages to a place.
     if let Some((page, fraction)) = viewer.scroll_to.take()
@@ -436,7 +497,10 @@ fn stage(
         to.y = y;
         glide_to(view, to.clamp(Vec2::ZERO, max_offset), now);
     }
-    if enabled && let Some(to) = key_scroll(ui, view, viewport_height - header, layout.size.y) {
+    if enabled
+        && place.takes_keys()
+        && let Some(to) = key_scroll(ui, view, viewport_height - header, layout.size.y)
+    {
         glide_to(view, to.clamp(Vec2::ZERO, max_offset), now);
     }
     if let Some(glide) = view.glide {
@@ -528,10 +592,17 @@ fn stage(
     middle
 }
 
-/// Where to scroll after a zoom so the point under `anchor` (from the
-/// stage's corner) stays under it.
-fn rezoom(sizes: &[Vec2], before: &Pages, after: &Pages, offset: Vec2, anchor: Vec2) -> Vec2 {
-    let point = offset + anchor;
+/// Where to scroll after a zoom or a resize so the point that was under
+/// `from` (from the stage's corner) is under `to`.
+fn rezoom(
+    sizes: &[Vec2],
+    before: &Pages,
+    after: &Pages,
+    offset: Vec2,
+    from: Vec2,
+    to: Vec2,
+) -> Vec2 {
+    let point = offset + from;
     let page = before.page_at(point.y).min(sizes.len().saturating_sub(1));
     let ratio = after.scale / before.scale;
     let y = if sizes.is_empty() {
@@ -541,7 +612,7 @@ fn rezoom(sizes: &[Vec2], before: &Pages, after: &Pages, offset: Vec2, anchor: V
         after.tops[page] + down * sizes[page].y * after.scale
     };
     let x = after.size.x / 2.0 + (point.x - before.size.x / 2.0) * ratio;
-    (pos2(x, y) - anchor).to_vec2().max(Vec2::ZERO)
+    (pos2(x, y) - to).to_vec2().max(Vec2::ZERO)
 }
 
 fn glide_to(view: &mut View, to: Vec2, now: f64) {
@@ -907,7 +978,7 @@ fn failed(
     viewer: &Viewer,
     failure: Failure,
     window: Rect,
-    windowed: bool,
+    place: Place,
     actions: &mut Vec<Action>,
 ) {
     let (icon, title) = match failure {
@@ -951,7 +1022,7 @@ fn failed(
     )
     .clicked()
     {
-        if !windowed {
+        if place.on_card() {
             actions.push(Action::ClosePdf);
         }
         actions.push(Action::OpenFile(viewer.path.clone()));
@@ -971,12 +1042,12 @@ fn header(
     window: Rect,
     radius: f32,
     current: usize,
-    windowed: bool,
+    place: Place,
     actions: &mut Vec<Action>,
 ) {
     let rect = Rect::from_min_max(
         window.min,
-        pos2(window.right(), window.top() + header_height(window)),
+        pos2(window.right(), window.top() + place.header(window)),
     );
     let top = radius.round().clamp(0.0, 255.0) as u8;
     let corners = CornerRadius {
@@ -1010,7 +1081,7 @@ fn header(
         Vec::new()
     };
     let mut open = Vec::new();
-    if !windowed {
+    if place.on_card() {
         open.push(Action::ClosePdf);
     }
     open.push(Action::OpenFile(viewer.path.clone()));
@@ -1025,10 +1096,10 @@ fn header(
         ),
         Tool::new(Icon::ExternalLink, gettext("Open in default app"), open),
     ];
-    if !windowed {
+    if place.on_card() {
         file.push(Tool::new(
             Icon::PictureInPicture,
-            gettext("Pop out into its own window"),
+            gettext("Pop out (Shift+click for a new window)"),
             vec![Action::PopOutDocument],
         ));
     }
@@ -1042,10 +1113,14 @@ fn header(
     };
     let bar = Bar {
         inset: viewer_bar::EDGE,
-        back: back(windowed, locale, Action::ClosePdf),
+        back: place.on_card().then(|| back(locale, Action::ClosePdf)),
         zoom,
         groups: vec![find, file],
-        title: viewer.title.clone(),
+        title: if place.on_card() {
+            viewer.title.clone()
+        } else {
+            String::new()
+        },
         byline,
         field: palette.overlay,
     };
@@ -1053,22 +1128,12 @@ fn header(
     viewer_bar::show(&mut row, palette, locale, bar, actions);
 }
 
-/// The round button that leaves a document: back to the chat from the card,
-/// or closing its own window.
-pub(crate) fn back(windowed: bool, locale: crate::i18n::Locale, close: Action) -> Back {
-    let gettext = |text| crate::i18n::gettext(locale, text).into_owned();
-    if windowed {
-        Back {
-            icon: Icon::X,
-            hint: gettext("Close (Ctrl+W)"),
-            actions: vec![close],
-        }
-    } else {
-        Back {
-            icon: Icon::ChevronLeft,
-            hint: gettext("Close (Esc)"),
-            actions: vec![close],
-        }
+/// The round button that leaves a document's card, back to the chat.
+pub(crate) fn back(locale: crate::i18n::Locale, close: Action) -> Back {
+    Back {
+        icon: Icon::ChevronLeft,
+        hint: crate::i18n::gettext(locale, "Close (Esc)").into_owned(),
+        actions: vec![close],
     }
 }
 
@@ -1102,6 +1167,7 @@ fn zoom_control(viewer: &Viewer, width: f32, locale: crate::i18n::Locale) -> Zoo
 
 /// The search card under the header, sliding and fading in as it opens and
 /// out as it closes: the field, how many matches, and the way between them.
+#[allow(clippy::too_many_arguments)]
 fn search_card(
     ui: &mut egui::Ui,
     viewer: &mut Viewer,
@@ -1109,6 +1175,7 @@ fn search_card(
     palette: &Palette,
     locale: crate::i18n::Locale,
     window: Rect,
+    place: Place,
     current: usize,
 ) {
     let open = theme::animate(
@@ -1154,7 +1221,7 @@ fn search_card(
         focus: std::mem::take(&mut viewer.search.focus),
         status,
     };
-    match search_card_ui(ui, palette, locale, window, open, card) {
+    match search_card_ui(ui, palette, locale, window, place, open, card) {
         Some(SearchStep::Close) => viewer.close_search(),
         Some(SearchStep::Next) => viewer.step_hit(false),
         Some(SearchStep::Previous) => viewer.step_hit(true),
@@ -1190,6 +1257,7 @@ pub(crate) fn search_card_ui(
     palette: &Palette,
     locale: crate::i18n::Locale,
     window: Rect,
+    place: Place,
     open: f32,
     card: SearchCard,
 ) -> Option<SearchStep> {
@@ -1205,7 +1273,7 @@ pub(crate) fn search_card_ui(
     let rect = Rect::from_min_size(
         pos2(
             window.right() - SEARCH_INSET - width,
-            window.top() + header_height(window) + SEARCH_INSET - 8.0 * (1.0 - open),
+            window.top() + place.header(window) + SEARCH_INSET - 8.0 * (1.0 - open),
         ),
         vec2(width, SEARCH_HEIGHT),
     );
@@ -1323,7 +1391,7 @@ mod tests {
         let anchor = vec2(324.0, 500.0);
         let point = offset + anchor;
         let down = (point.y - before.tops[1]) / 800.0;
-        let moved = rezoom(&sizes, &before, &after, offset, anchor);
+        let moved = rezoom(&sizes, &before, &after, offset, anchor, anchor);
         let under = moved + anchor;
         assert!((under.y - (after.tops[1] + down * 1600.0)).abs() < 0.01);
         assert!(

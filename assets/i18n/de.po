@@ -747,6 +747,10 @@ msgstr "Im Ordner anzeigen"
 msgid "Open in new window"
 msgstr "In neuem Fenster öffnen"
 
+#: src/ui/conversation.rs
+msgid "Open in new tab"
+msgstr "In neuem Tab öffnen"
+
 msgid "Open in default app"
 msgstr "In Standard-App öffnen"
 
