@@ -2729,17 +2729,22 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 crate::ui::snow::sample(app, part != "christmas", part == "fireworks");
             }
             // Family with its people about, and in a snowball fight that does
-            // not end; `snow-pair` is the fight in a direct chat.
-            "snow-people" | "snow-fight" | "snow-pair" => {
+            // not end; `snow-pair` is the fight in a direct chat,
+            // and in `snow-melt` the other person goes offline after a while.
+            "snow-people" | "snow-fight" | "snow-pair" | "snow-melt" => {
                 crate::festive::pin(Some(crate::festive::Season::Christmas));
                 crate::ui::snow::sample(app, false, false);
-                if part != "snow-pair" {
+                if part != "snow-pair" && part != "snow-melt" {
                     app.open_chat = Some(FAMILY.to_owned());
                 }
                 app.settings.festive_direct = true;
                 app.settings.festive_people = true;
                 let others = app.chat(FAMILY).map(|chat| chat.participants.clone());
-                for id in others.unwrap_or_default() {
+                for id in others
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(app.open_chat.clone())
+                {
                     app.presence.insert(
                         id,
                         crate::app::Presence {
@@ -2748,8 +2753,10 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                         },
                     );
                 }
-                if part != "snow-people" {
-                    crate::ui::snow::fight(app);
+                match part {
+                    "snow-people" => {}
+                    "snow-melt" => crate::ui::snow::leave(app, 3.0),
+                    _ => crate::ui::snow::fight(app),
                 }
             }
             "sound-sticker" => sound_sticker_sample(app, Some(crate::model::MediaState::Idle)),
@@ -23489,21 +23496,34 @@ mod festive_tests {
         assert!(snow::people(&app).is_empty());
     }
 
-    /// A direct chat has a snowman for each of the two, on a switch of its
-    /// own, whether or not the other is online.
+    /// A direct chat has a snowman for each of the two while the other is
+    /// online, on a switch of its own; theirs melts once they are not.
     #[test]
-    fn a_direct_chat_has_two_snowmen_on_a_switch_of_its_own() {
-        let (mut app, ctx) = window("snow-pair");
-        app.presence.clear();
+    fn a_direct_chat_has_two_snowmen_until_the_other_goes_offline() {
+        let (mut app, ctx) = window("snow-melt");
         app.settings.festive_people = false;
         frame(&mut app, &ctx, 0.0, vec![]);
         frame(&mut app, &ctx, 0.1, vec![]);
         let other = app.open_chat.clone().expect("a chat is open");
-        assert_eq!(snow::people(&app), [super::ME.to_owned(), other]);
+        let both = [super::ME.to_owned(), other.clone()];
+        assert_eq!(snow::people(&app), both);
+        for step in 0..60 {
+            frame(&mut app, &ctx, 3.0 + f64::from(step) / 30.0, vec![]);
+        }
+        assert_eq!(app.presence.get(&other).map(|one| one.online), Some(false));
+        assert_eq!(
+            snow::people(&app),
+            both,
+            "it melts, and is not gone at once"
+        );
+        for step in 0..60 {
+            frame(&mut app, &ctx, 5.0 + f64::from(step) / 30.0, vec![]);
+        }
+        assert_eq!(snow::people(&app), [super::ME]);
         app.settings.festive_direct = false;
         app.settings.festive_people = true;
-        for step in 0..60 {
-            frame(&mut app, &ctx, 2.0 + f64::from(step) / 30.0, vec![]);
+        for step in 0..90 {
+            frame(&mut app, &ctx, 7.0 + f64::from(step) / 30.0, vec![]);
         }
         assert!(snow::people(&app).is_empty());
     }

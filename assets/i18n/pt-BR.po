@@ -626,8 +626,8 @@ msgid "Snowmen in direct chats"
 msgstr "Bonecos de neve em conversas diretas"
 
 #: src/ui/settings/festive.rs
-msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again."
-msgstr "Você e a outra pessoa ganham um pequeno boneco de neve cada, que joga uma bola de neve quando vocês escrevem. Uma resposta derruba o outro, e as próximas mensagens dessa pessoa o reconstroem."
+msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again. It melts when they go offline."
+msgstr "Você e a outra pessoa ganham um pequeno boneco de neve cada, que joga uma bola de neve quando vocês escrevem. Uma resposta derruba o outro, e as próximas mensagens dessa pessoa o reconstroem. Ele derrete quando ela fica offline."
 
 #: src/ui/settings.rs src/ui/settings/festive.rs
 msgid "Snowmen in groups"

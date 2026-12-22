@@ -35,11 +35,13 @@ use scene::{Bit, Body, COLUMN, Kind, Place, Scene};
 
 /// How long after the last input snow keeps falling, in seconds.
 const REST: f64 = 20.0;
-/// How long someone who wrote counts as about, in seconds: a group has no
-/// word on who is online.
+/// How long someone who wrote counts as about, in seconds, when WhatsApp does
+/// not say whether they are online: in a group, or when they hide it.
 const ABOUT: i64 = 5 * 60;
-/// Within this of writing they are about whatever WhatsApp says of them, and
-/// the message is news rather than history catching up.
+/// How long they do when it says they are not: they wrote from a notification
+/// or left at once, and what they threw has yet to land.
+const LINGER: i64 = 5;
+/// Within this a message is news rather than history catching up.
 const FRESH: i64 = 60;
 /// How often who is about is looked up while frames are drawn, in seconds.
 const LOOK: f64 = 1.0;
@@ -104,6 +106,9 @@ pub struct Snow {
     /// Demos keep them throwing.
     #[cfg(any(test, feature = "demo"))]
     fight: Option<(f64, usize)>,
+    /// Demos have everyone else go offline after this many seconds.
+    #[cfg(any(test, feature = "demo"))]
+    leave: Option<f64>,
 }
 
 impl Snow {
@@ -128,6 +133,8 @@ impl Default for Snow {
             wrote: Vec::new(),
             #[cfg(any(test, feature = "demo"))]
             fight: None,
+            #[cfg(any(test, feature = "demo"))]
+            leave: None,
         }
     }
 }
@@ -256,6 +263,15 @@ pub(super) fn fall(app: &mut App, ui: &egui::Ui, chat: &Chat) {
 /// who wrote throw.
 fn gather(app: &mut App, ctx: &egui::Context, chat: &Chat) {
     let now = ctx.input(|input| input.time);
+    #[cfg(any(test, feature = "demo"))]
+    if let Some(snow) = &mut app.snow
+        && snow.leave.is_some_and(|at| now >= at)
+    {
+        snow.leave = None;
+        for presence in app.presence.values_mut() {
+            presence.online = false;
+        }
+    }
     let place = (app.account().id.to_string(), chat.id.clone());
     let direct = chat.kind == ChatKind::Direct;
     let wanted = match chat.kind {
@@ -353,15 +369,15 @@ fn gather(app: &mut App, ctx: &egui::Context, chat: &Chat) {
 /// Who has a snowman in `chat`: us, then the others with the latest to write
 /// first, and in how many seconds the next of them is no longer about.
 ///
-/// In a direct chat it is always the two of us. Who is online in a group
-/// WhatsApp says only when asked after each member one by one, so there it
-/// goes by who types and who wrote lately, and by what is known already.
+/// WhatsApp says who is online only of people asked after one by one, which
+/// Zeus does as their own chat opens, and not of those who hide it. Else it
+/// goes by who types and who wrote lately.
 fn about(app: &App, chat: &Chat, now: i64) -> (Vec<String>, Option<i64>) {
     let me = app.me.clone().unwrap_or_default();
-    if !chat.is_group() {
-        let other = (chat.id != me).then(|| chat.id.clone());
-        return (std::iter::once(me).chain(other).collect(), None);
+    if chat.id == me {
+        return (vec![me], None);
     }
+    let direct = chat.kind == ChatKind::Direct;
     let mut others: Vec<(String, i64)> = Vec::new();
     let mut until: Option<i64> = None;
     let mut add = |id: &str, at: i64| match others.iter_mut().find(|(other, _)| other == id) {
@@ -369,7 +385,7 @@ fn about(app: &App, chat: &Chat, now: i64) -> (Vec<String>, Option<i64>) {
         None => others.push((id.to_owned(), at)),
     };
     for (id, _) in app.typing_in(&chat.id) {
-        add(&id, now);
+        add(if direct { &chat.id } else { &id }, now);
     }
     let online = |id: &str| app.presence.get(id).map(|presence| presence.online);
     let messages = app.conversations.get(&chat.id).map(|open| &open.messages);
@@ -379,18 +395,24 @@ fn about(app: &App, chat: &Chat, now: i64) -> (Vec<String>, Option<i64>) {
         .take_while(|message| message.timestamp > now - ABOUT);
     for message in recent.filter(|message| !message.from_me && is_written(&message.content)) {
         // Someone known to have gone does not stay for what they wrote.
-        let stays = if online(&message.sender) == Some(false) {
-            FRESH
+        let id = if direct { &chat.id } else { &message.sender };
+        let stays = if online(id) == Some(false) {
+            LINGER
         } else {
             ABOUT
         };
         let left = message.timestamp + stays - now;
         if left > 0 {
-            add(&message.sender, message.timestamp);
+            add(id, message.timestamp);
             until = Some(until.map_or(left, |until| until.min(left)));
         }
     }
-    for id in chat.participants.iter().filter(|id| **id != me) {
+    let members = if direct {
+        std::slice::from_ref(&chat.id)
+    } else {
+        &chat.participants[..]
+    };
+    for id in members.iter().filter(|id| **id != me) {
         if online(id) == Some(true) {
             add(id, 0);
         }
@@ -496,6 +518,15 @@ fn paint_settled(app: &App, ui: &egui::Ui, origin: Pos2, area: Rect, shown: f32)
     painter.multiply_opacity(shown);
     paint_drift(&painter, origin, &snow.scene, tints);
     for person in &snow.scene.people.all {
+        if let Some((reach, shown)) = person.puddle() {
+            let foot = pos2(origin.x + person.body.x, origin.y - person.body.y);
+            let water = PUDDLE.gamma_multiply(shown);
+            painter.add(egui::epaint::EllipseShape::filled(
+                foot,
+                vec2(reach * 1.5, reach * 0.28),
+                water,
+            ));
+        }
         // Its scarf has the colour their name has in the chat.
         let wool = app.palette.sender(crate::util::hue(&person.id));
         let body = &person.body;
@@ -796,6 +827,8 @@ fn paint_body(
     }
 }
 
+/// The water of one that melts.
+const PUDDLE: Color32 = Color32::from_rgb(0x74, 0xac, 0xe0);
 const COAL: Color32 = Color32::from_rgb(0x2a, 0x2d, 0x36);
 const CARROT: Color32 = Color32::from_rgb(0xf5, 0x82, 0x2c);
 const RED: Color32 = Color32::from_rgb(0xd9, 0x2f, 0x3a);
@@ -1014,6 +1047,12 @@ pub(crate) fn sample(app: &mut App, snowman: bool, fireworks: bool) {
 #[cfg(any(test, feature = "demo"))]
 pub(crate) fn fight(app: &mut App) {
     app.snow.get_or_insert_default().fight = Some((0.0, 0));
+}
+
+/// Has everyone but us go offline after `seconds`, for demos.
+#[cfg(any(test, feature = "demo"))]
+pub(crate) fn leave(app: &mut App, seconds: f64) {
+    app.snow.get_or_insert_default().leave = Some(seconds);
 }
 
 /// Whose snowmen stand on the composer.

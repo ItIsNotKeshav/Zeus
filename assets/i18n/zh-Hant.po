@@ -616,8 +616,8 @@ msgid "Snowmen in direct chats"
 msgstr "一對一聊天中的雪人"
 
 #: src/ui/settings/festive.rs
-msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again."
-msgstr "你和對方各有一個小雪人，傳送訊息時會丟雪球。回覆會打倒對方的雪人，對方接下來的訊息會把它重新堆起來。"
+msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again. It melts when they go offline."
+msgstr "你和對方各有一個小雪人，傳送訊息時會丟雪球。回覆會打倒對方的雪人，對方接下來的訊息會把它重新堆起來。對方離線後，雪人會融化。"
 
 #: src/ui/settings.rs src/ui/settings/festive.rs
 msgid "Snowmen in groups"

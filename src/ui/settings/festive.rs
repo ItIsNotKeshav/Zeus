@@ -63,7 +63,7 @@ fn people(ui: &mut egui::Ui, app: &mut App) {
         &gettext(locale, "Snowmen in direct chats"),
         &gettext(
             locale,
-            "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again.",
+            "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again. It melts when they go offline.",
         ),
         |settings| &mut settings.festive_direct,
     );

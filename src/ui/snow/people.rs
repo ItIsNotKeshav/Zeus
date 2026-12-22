@@ -15,8 +15,10 @@ pub const MOST: usize = 5;
 pub const LEAST: usize = 2;
 /// How much smaller they are than one rolled by hand.
 const SIZE: f32 = 0.62;
-/// How long one takes to come up out of the snow, or to go.
+/// How long one takes to come up out of the snow, and to melt once its person
+/// has gone.
 const RISE: f32 = 0.4;
+const MELT: f32 = 1.8;
 /// How many balls make one whole, and how long each takes to be put on.
 const WHOLE: u8 = 3;
 const BUILD: f32 = 0.35;
@@ -49,7 +51,7 @@ pub struct Person {
     pub name: String,
     spot: usize,
     pub body: Body,
-    /// How far it has come up, 0 to 1.
+    /// How far it has come up, 0 to 1, or how much is left as it melts.
     up: f32,
     leaving: bool,
     /// How many of its balls it has, and how many it shows so far.
@@ -68,14 +70,30 @@ impl Person {
             || self.body.waved < WAVING
     }
 
+    /// How much of it stands, eased.
+    fn standing(&self) -> f32 {
+        self.up * self.up * (3.0 - 2.0 * self.up)
+    }
+
+    /// The puddle it leaves as it melts: how far it reaches to each side, and
+    /// how much of it shows.
+    pub fn puddle(&self) -> Option<(f32, f32)> {
+        let gone = 1.0 - self.standing();
+        let shown = (gone * std::f32::consts::PI).sin();
+        self.leaving
+            .then_some((BALL_MAX * SIZE * (1.0 + gone), shown))
+    }
+
     /// The radii of the balls it shows, from the bottom up.
     fn radii(&self) -> Vec<f32> {
-        let size = BALL_MAX * SIZE * crate::theme::ease_out(self.up);
+        let size = BALL_MAX * SIZE;
         let mut radii = Vec::with_capacity(usize::from(WHOLE));
         for ball in 0..WHOLE {
             let on = (self.built - f32::from(ball)).clamp(0.0, 1.0);
             let on = crate::theme::ease_out(on);
-            let radius = size * TAPER.powi(i32::from(ball));
+            // The lowest goes first as it melts, so the head and its hat sink.
+            let gone = (1.0 - self.standing()) * (1.3 - 0.15 * f32::from(ball));
+            let radius = size * TAPER.powi(i32::from(ball)) * (1.0 - gone).max(0.0);
             if ball == 0 {
                 radii.push(radius * (LUMP + (1.0 - LUMP) * on));
             } else if on > 0.0 {
@@ -216,8 +234,12 @@ impl People {
     /// how high something stands at a place along the field.
     pub fn step(&mut self, dt: f32, place: Place, rest: impl Fn(f32) -> f32) -> Vec<Splash> {
         for person in &mut self.all {
-            let way = if person.leaving { -dt } else { dt };
-            person.up = (person.up + way / RISE).clamp(0.0, 1.0);
+            let way = if person.leaving {
+                -dt / MELT
+            } else {
+                dt / RISE
+            };
+            person.up = (person.up + way).clamp(0.0, 1.0);
             person.built = (person.built + dt / BUILD).min(f32::from(person.balls));
             // It is dressed once its head is on.
             person.body.dressed = if person.built < f32::from(WHOLE) {

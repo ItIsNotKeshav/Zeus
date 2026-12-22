@@ -185,9 +185,10 @@ rows sits in its own white rounded card.
   see whose it is. When someone writes, theirs throws a snowball. A reply throws it
   at the snowman of the person it answers and knocks it down; each message that
   person writes next, other than a reply, puts one of its three balls back, and
-  another chat or a restart starts whole. A direct chat has two, you on the
-  left and the other person on the right. WhatsApp does not say who is online in
-  a group, so there it is you and whoever is typing or wrote in the last 5
+  another chat or a restart starts whole. In a direct chat you stand on the
+  left, and the other person on the right while they are online; theirs melts
+  once they are not. WhatsApp does not say who is online in a group, nor of
+  people who hide it, so there it goes by who is typing or wrote in the last 5
   minutes, and Zeus does not ask WhatsApp about anyone. **Most snowmen at once**
   is 2 to 5 in a group, yours included; the latest to write come first. In the
   background, and with **Motion** reduced, no snowballs are thrown.

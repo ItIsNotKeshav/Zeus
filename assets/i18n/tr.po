@@ -623,8 +623,8 @@ msgid "Snowmen in direct chats"
 msgstr "Bireysel sohbetlerde kardan adamlar"
 
 #: src/ui/settings/festive.rs
-msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again."
-msgstr "Sizin ve karşınızdaki kişinin, yazdığınızda kartopu atan birer küçük kardan adamı olur. Yanıt diğerini yıkar, o kişinin sonraki mesajları onu yeniden yapar."
+msgid "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again. It melts when they go offline."
+msgstr "Sizin ve karşınızdaki kişinin, yazdığınızda kartopu atan birer küçük kardan adamı olur. Yanıt diğerini yıkar, o kişinin sonraki mesajları onu yeniden yapar. Çevrimdışı olduğunda erir."
 
 #: src/ui/settings.rs src/ui/settings/festive.rs
 msgid "Snowmen in groups"
