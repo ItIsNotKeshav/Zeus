@@ -172,9 +172,8 @@ rows sits in its own white rounded card.
   **Delivered** and **Read** sit under your message, not in it; click one
   for **Message info**.
 - **Christmas and New Year**: at the top of Settings from 1 December to 7
-  January, and on unless you turn it off. Snow falls behind the messages of
-  the open chat and settles on the message field, and the Classic doodles turn
-  festive. Drag the snow to roll a snowball; lift one onto another, and three
+  January, and on unless you turn it off. A little snow falls just above
+  the message field and settles on it, and the Classic doodles turn festive. Drag the snow to roll a snowball; lift one onto another, and three
   make a snowman. Throw one and it bursts, click a snowman and it waves. From
   27 December it wears a party hat, a click sends up fireworks, and midnight
   on New Year's Eve has its own. The snow stops 20 seconds after you last

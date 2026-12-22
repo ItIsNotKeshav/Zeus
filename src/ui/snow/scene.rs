@@ -31,9 +31,16 @@ const BURST: f32 = 620.0;
 /// The longest step taken at once: a window that comes back after a while
 /// carries on from where it was.
 const LONGEST: f32 = 0.05;
-/// One flake for this much of the chat, within `FLAKES`.
-const FLAKE_AREA: f32 = 5200.0;
-const FLAKES: std::ops::RangeInclusive<usize> = 24..=110;
+/// How far above the composer the snow comes from: it falls just there, not
+/// down the whole chat.
+pub const SKY: f32 = 110.0;
+/// How far a flake falls as it fades in, so the strip has no edge.
+const FADE: f32 = 36.0;
+/// One flake for this much of the composer's width, within `FLAKES`.
+const FLAKE_WIDTH: f32 = 70.0;
+const FLAKES: std::ops::RangeInclusive<usize> = 4..=16;
+/// The flakes a snowman's wave brings in.
+const GUST: usize = 14;
 /// The most bits of snow and sparks in the air at once.
 const BITS: usize = 320;
 
@@ -324,25 +331,25 @@ impl Scene {
             if landed {
                 self.lay(x, 9.0);
             }
-            !landed && flake.y < place.height + 4.0
+            // One blown past an end goes out beside it.
+            !landed && flake.y < place.top + place.radius
         });
         self.flakes = flakes;
         if !falling {
             self.due = 0.0;
             return;
         }
-        let wanted = ((place.width * place.height / FLAKE_AREA) as usize)
-            .clamp(*FLAKES.start(), *FLAKES.end());
+        let wanted = ((place.field / FLAKE_WIDTH) as usize).clamp(*FLAKES.start(), *FLAKES.end());
         // As many a second as keep that many in the air.
-        let falls_for = (place.height / 44.0).max(1.0);
+        let falls_for = SKY / 50.0;
         self.due += dt * wanted as f32 / falls_for;
         while self.due >= 1.0 {
             self.due -= 1.0;
             if self.flakes.len() < wanted {
                 let size = self.between(1.1, 2.7);
                 let flake = Flake {
-                    x: self.random() * place.width,
-                    y: -4.0,
+                    x: place.left + self.random() * place.field,
+                    y: place.top - self.between(0.8, 1.0) * SKY,
                     size,
                     speed: 20.0 + size * 14.0 + self.random() * 8.0,
                     phase: self.random() * std::f32::consts::TAU,
@@ -351,6 +358,12 @@ impl Scene {
                 self.flakes.push(flake);
             }
         }
+    }
+
+    /// How much of a flake shows: it fades in below the top of its strip, and
+    /// one still above that is not to be seen.
+    pub fn shows(&self, flake: &Flake) -> f32 {
+        ((flake.y - (self.place.top - SKY)) / FADE).clamp(0.0, 1.0)
     }
 
     /// Lets `volume` of snow settle around `x`, spread as a soft heap and
@@ -553,13 +566,13 @@ impl Scene {
 
     /// A gust that brings a flurry of flakes in at once.
     pub fn gust(&mut self) {
-        for _ in 0..36 {
-            if self.flakes.len() >= FLAKES.end() + 36 {
+        for _ in 0..GUST {
+            if self.flakes.len() >= FLAKES.end() + GUST {
                 break;
             }
             let flake = Flake {
-                x: self.random() * self.place.width,
-                y: self.between(-90.0, -4.0),
+                x: self.place.left + self.random() * self.place.field,
+                y: self.place.top - SKY - self.between(0.0, 90.0),
                 size: self.between(1.4, 2.8),
                 speed: self.between(90.0, 170.0),
                 phase: self.random() * std::f32::consts::TAU,

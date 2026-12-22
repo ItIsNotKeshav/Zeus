@@ -63,13 +63,33 @@ fn a_scene_left_alone_comes_to_rest() {
     run(&mut scene, 30.0, true);
     assert!(scene.moving());
     assert!(
-        (40..=110).contains(&scene.flakes.len()),
+        (4..=16).contains(&scene.flakes.len()),
         "{}",
         scene.flakes.len()
     );
     run(&mut scene, 40.0, false);
     assert_eq!(Pace::of(&scene, false), Pace::Still);
     assert!(scene.flakes.is_empty() && scene.bits.is_empty());
+}
+
+/// The snow keeps to a strip over the composer, also when a snowman's wave
+/// brings a flurry in: the chat above it stays clear.
+#[test]
+fn snow_falls_only_just_above_the_composer() {
+    let mut scene = scene();
+    let place = place();
+    for round in 0..40 {
+        if round == 20 {
+            scene.gust();
+        }
+        run(&mut scene, 0.5, true);
+        assert!(!scene.flakes.is_empty());
+        for flake in &scene.flakes {
+            let seen = scene.shows(flake) > 0.0;
+            assert!(!seen || flake.y >= place.top - SKY, "{flake:?}");
+            assert!(flake.y <= place.top + place.radius, "{flake:?}");
+        }
+    }
 }
 
 #[test]

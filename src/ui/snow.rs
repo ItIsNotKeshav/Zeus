@@ -1,5 +1,6 @@
-//! The Christmas and New Year look in the open chat (`crate::festive`): snow
-//! that falls behind the bubbles and settles on the composer, where it rolls
+//! The Christmas and New Year look in the open chat (`crate::festive`): a
+//! little snow that falls just above the composer, behind the bubbles, and
+//! settles on it, where it rolls
 //! into snowballs and three of them make a snowman, and the new year's
 //! fireworks.
 //!
@@ -160,6 +161,7 @@ pub(super) fn fall(app: &mut App, ui: &egui::Ui) {
         } else {
             (Cell::Dot, flake.size * 1.3)
         };
+        let tint = tint.gamma_multiply(snow.scene.shows(flake));
         quad(&mut mesh, cell, at, size, tint);
     }
     ui.painter().add(Shape::mesh(mesh));
