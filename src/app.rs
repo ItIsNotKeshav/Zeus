@@ -433,6 +433,9 @@ impl Conversation {
 pub struct Presence {
     pub online: bool,
     pub last_seen: Option<i64>,
+    /// Whether WhatsApp has let on when they are here. Those who hide it look
+    /// offline, with no last seen, whatever they do.
+    pub known: bool,
 }
 
 /// Messages swept by dragging over them (#246): everything from the row
@@ -4363,6 +4366,12 @@ impl App {
                 if older && !messages.is_empty() {
                     conversation.phone_delivered = true;
                 }
+                // Whoever just wrote throws a snowball, in season.
+                let news = if older {
+                    Vec::new()
+                } else {
+                    crate::ui::snow::news(conversation, &messages)
+                };
                 conversation.merge(messages, older);
                 if older {
                     conversation.loading_older = false;
@@ -4377,6 +4386,9 @@ impl App {
                     self.refresh_viewer_album(&chat);
                 }
                 if live && self.open_chat.as_deref() == Some(chat.as_str()) {
+                    if let Some(snow) = &mut self.snow {
+                        snow.wrote(news);
+                    }
                     if !older && was_empty {
                         self.scroll_to_bottom = true;
                     } else if !older && self.at_bottom {
@@ -4722,7 +4734,16 @@ impl App {
                 online,
                 last_seen,
             } => {
-                self.presence.insert(id, Presence { online, last_seen });
+                let before = self.presence.get(&id).is_some_and(|before| before.known);
+                let known = before || online || last_seen.is_some();
+                self.presence.insert(
+                    id,
+                    Presence {
+                        online,
+                        last_seen,
+                        known,
+                    },
+                );
             }
             Event::Avatar { id, full, path } => {
                 // A changed picture arrives under the file name of the one it

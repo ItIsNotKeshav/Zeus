@@ -90,6 +90,10 @@ themes, updates, scrolling or the app lock.
   it falls at `LOOP_FRAME`, stops 20 s after the last input, and asks for
   nothing in the background or at rest. Keep it so
   (`festive_tests::snow_asks_for_few_frames_and_for_none_once_left_alone`).
+  `ui/snow/people.rs` is the snowmen of who is about (`Settings::festive_direct`,
+  `Settings::festive_people`).
+  `snow::about` finds them in what is already in memory: never subscribe to a
+  group's members for it. `snow::news` reads throws from `Event::Messages`.
 - `src/theme.rs` owns colours, fonts, and icons; `src/ui/widgets.rs` the
   shared controls. New icons go in `assets/icons/` as 24px Lucide-style SVGs
   and in the `fastframe_icons::icons!` table; an icon fastframe-icons already

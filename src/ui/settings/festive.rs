@@ -6,7 +6,10 @@ use egui::{CornerRadius, Margin, Rect, Sense, Stroke, StrokeKind, vec2};
 use super::{CARD_PAD_TOP, CARD_PAD_X, ROW_TAIL, card_fill, toggle};
 use crate::app::App;
 use crate::i18n::gettext;
+use crate::model::Action;
 use crate::theme;
+use crate::ui::snow::people::{LEAST, MOST};
+use crate::ui::{controls, widgets};
 
 /// How tall the picture is: a snowman and some sky.
 const PICTURE: f32 = 132.0;
@@ -44,8 +47,70 @@ pub(super) fn card(ui: &mut egui::Ui, app: &mut App) {
                         ),
                         |settings| &mut settings.festive,
                     );
+                    let on = app.settings.festive;
+                    fold(ui, "festive-people", on, |ui| people(ui, app));
                 });
         });
+}
+
+/// A snowman for each of the two in a direct chat, and for each person who is
+/// about in a group, with how many at most.
+fn people(ui: &mut egui::Ui, app: &mut App) {
+    let locale = app.locale;
+    toggle(
+        ui,
+        app,
+        &gettext(locale, "Snowmen in direct chats"),
+        &gettext(
+            locale,
+            "You and the other person each get a small snowman that throws a snowball when you write. A reply knocks the other one down, and their next messages build it up again. It melts when they go offline.",
+        ),
+        |settings| &mut settings.festive_direct,
+    );
+    toggle(
+        ui,
+        app,
+        &gettext(locale, "Snowmen in groups"),
+        &gettext(
+            locale,
+            "Everyone who is around gets a small snowman that throws a snowball when they write. A reply knocks down the snowman of whoever it answers, and their next messages build it up again. It shows who is typing or wrote in the last 5 minutes.",
+        ),
+        |settings| &mut settings.festive_people,
+    );
+    let on = app.settings.festive_people;
+    fold(ui, "festive-people-most", on, |ui| {
+        let palette = app.palette;
+        let title = gettext(locale, "Most snowmen at once");
+        widgets::setting_row(ui, &palette, &title, "", |ui| {
+            let most = app.settings.festive_people_most;
+            let selected = usize::from(most).clamp(LEAST, MOST);
+            controls::dropdown(
+                ui,
+                &palette,
+                "festive-people-most",
+                &title,
+                &selected.to_string(),
+                controls::WIDTH,
+                |ui| {
+                    for count in LEAST..=MOST {
+                        if controls::option(ui, &palette, &count.to_string(), count == selected) {
+                            app.settings.festive_people_most = count as u8;
+                            app.actions.push(Action::SettingsChanged);
+                        }
+                    }
+                },
+            );
+        });
+    });
+}
+
+/// Rows that unfold under the switch they belong to, as an accordion's do.
+fn fold(ui: &mut egui::Ui, salt: &str, open: bool, rows: impl FnOnce(&mut egui::Ui)) {
+    let id = egui::Id::new(salt);
+    let mut state =
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open);
+    state.set_open(open);
+    state.show_body_unindented(ui, rows);
 }
 
 /// The chat's own wallpaper colour with a bare composer, which the snow comes

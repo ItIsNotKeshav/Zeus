@@ -174,7 +174,7 @@ fn show_pane(app: &mut App, ui: &mut egui::Ui, chat: Chat, pane: Pane) {
     // lies on the open chat's composer alone.
     let snowy = matches!(pane, Pane::Solo | Pane::Active);
     if snowy {
-        super::snow::fall(app, ui);
+        super::snow::fall(app, ui, &chat);
     }
     let composing = snowy
         && chat.can_send()
