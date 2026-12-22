@@ -13445,10 +13445,11 @@ mod tests {
             app.backend = backend;
             let chat = sample_ids()[0].to_owned();
             let conversation = app.conversations.get_mut(&chat).unwrap();
+            let path = std::path::PathBuf::from("synthetic-selection-document.pdf");
             let mut document = conversation.message("ada-doc").unwrap().clone();
             if let Content::Document { media, .. } = &mut document.content {
                 // Exercise the downloaded-file control that normally opens a PDF.
-                media.path = Some(std::path::PathBuf::from("synthetic-selection-document.pdf"));
+                media.path = Some(path.clone());
             }
             document.from_me = true;
             document.timestamp = crate::util::now();
@@ -13463,6 +13464,16 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.enable_accesskit();
             app.attach(&ctx);
+            // There is no such file, so its preview fails on a thread of its own
+            // and the cards shrink: let that happen before anything is aimed at.
+            let started = std::time::Instant::now();
+            while matches!(
+                crate::pdf::preview(&ctx, &path, 64, 0.5),
+                crate::pdf::Preview::Pending
+            ) {
+                assert!(started.elapsed() < std::time::Duration::from_secs(30));
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             for _ in 0..3 {
                 render(&mut app, &ctx);
             }
