@@ -88,6 +88,9 @@ Calls, Profile, Settings) at its foot and no rail. `--demo-page rail` (or
 chats' avatars; `--demo-page accounts` opens the account switcher drawer from the
 tab bar over two numbers, and `account-menu` over one. `--demo-page starred` and
 `archived` show the list with its title menu naming that view.
+Use `--demo-page christmas` for the festive look whatever the day (demos have
+none otherwise), `snowman` or `new-year` for a snowman in either hat, and
+`fireworks` for fireworks.
 Use `--demo-page rtl-self` for a self-chat of mixed Hebrew, Arabic, and
 English lines. `--demo-page pdf` sends a made-up three-page report in the chat
 and opens it in the PDF viewer; `pdf-search` searches it for "pump",

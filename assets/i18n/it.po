@@ -615,6 +615,30 @@ msgstr "Annulla invio"
 msgid "{current} of {count}"
 msgstr "{current} di {count}"
 
+#: src/ui/settings.rs src/ui/settings/festive.rs
+msgid "Christmas and New Year"
+msgstr "Natale e Capodanno"
+
+#: src/ui/settings.rs
+msgid "Snow"
+msgstr "Neve"
+
+#: src/ui/settings.rs
+msgid "Snowman"
+msgstr "Pupazzo di neve"
+
+#: src/ui/settings.rs
+msgid "Festive"
+msgstr "Festivo"
+
+#: src/ui/settings/festive.rs
+msgid "Snow settles on the message field. Drag it to roll a snowball, and stack three for a snowman."
+msgstr "La neve si posa sul campo del messaggio. Trascinala per fare una palla di neve e impilane tre per un pupazzo."
+
+#: src/ui/snow.rs
+msgid "Happy New Year!"
+msgstr "Buon anno!"
+
 #: src/ui/settings/appearance.rs
 msgid "iMessage style"
 msgstr "Stile iMessage"
