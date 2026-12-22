@@ -2934,6 +2934,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                 if send.clicked() {
                                     send_click = true;
                                 }
+                                super::scheduled::send_menu(app, ui, &chat.id, &send);
                             }
                         });
                         pill
