@@ -1991,29 +1991,28 @@ fn image_chip(ui: &mut egui::Ui, palette: &Palette, label: &str, host: &str) -> 
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A picture beside the document (or named absolutely) that exists, as
-/// an image the loaders read.
+/// A picture beside the document that exists, as an image the loaders read.
+/// It is shown without a click, in a document anyone may have sent, so it is
+/// never one named by a full path: on Windows a path such as
+/// `\\host\share\a.png` would sign in to that host. Nor is it an SVG,
+/// whose renderer opens whatever files the picture names.
 fn local_image(folder: Option<&Path>, src: &str) -> Option<std::path::PathBuf> {
-    let lower = src.to_ascii_lowercase();
-    if lower.contains("://") && !lower.starts_with("file://") {
+    if src.contains("://") {
         return None;
     }
-    let name = src.strip_prefix("file://").unwrap_or(src);
-    let name = name.split(['?', '#']).next().unwrap_or(name);
+    let name = src.split(['?', '#']).next().unwrap_or(src);
     let name = crate::markdown::percent_decode(name);
-    let path = Path::new(&name);
-    let path = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        folder?.join(path)
-    };
+    if !crate::markdown::is_relative(&name) {
+        return None;
+    }
+    let path = folder?.join(&name);
     let image = path
         .extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| {
             matches!(
                 extension.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp"
+                "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp"
             )
         });
     (image && path.is_file()).then_some(path)
@@ -2108,6 +2107,26 @@ mod tests {
         assert_eq!(local_image(None, "https://example.com/a.png"), None);
         assert_eq!(
             local_image(Some(Path::new("/nowhere")), "missing.png"),
+            None
+        );
+    }
+
+    /// A received document shows its pictures without being asked, so only
+    /// ones beside it count, and none that can open other files.
+    #[test]
+    fn a_picture_is_only_read_from_beside_the_document() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["a.png", "b c.png", "logo.svg"] {
+            std::fs::write(root.path().join(name), b"x").unwrap();
+        }
+        let folder = Some(root.path());
+        assert!(local_image(folder, "a.png").is_some());
+        assert!(local_image(folder, "./b%20c.png").is_some());
+        assert_eq!(local_image(folder, "logo.svg"), None);
+        let full = root.path().join("a.png");
+        assert_eq!(local_image(folder, &full.to_string_lossy()), None);
+        assert_eq!(
+            local_image(folder, &format!("file://{}", full.display())),
             None
         );
     }
