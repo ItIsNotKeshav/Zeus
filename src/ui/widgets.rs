@@ -375,20 +375,13 @@ pub fn paint_avatar(
 ) {
     let size = rect.width();
     let mut painted = false;
-    if let Some(picture) = picture {
-        let image = egui::Image::new(crate::image_cache::fit_avatar_uri(
-            ui.ctx(),
-            picture,
-            Vec2::splat(size),
-        ))
-        .fit_to_exact_size(Vec2::splat(size))
-        .corner_radius(size / 2.0);
-        if let Ok(egui::load::TexturePoll::Ready { .. }) =
-            image.load_for_size(ui.ctx(), Vec2::splat(size))
-        {
-            image.paint_at(ui, rect);
-            painted = true;
-        }
+    if let Some(texture) =
+        picture.and_then(|picture| crate::avatars::texture(ui.ctx(), picture, size))
+    {
+        egui::Image::from_texture(texture)
+            .corner_radius(size / 2.0)
+            .paint_at(ui, rect);
+        painted = true;
     }
     if !painted {
         let hue = crate::util::hue(id);
@@ -3017,6 +3010,65 @@ pub fn card_corners(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Scrolling down a list of chats, past more photos than the photo cache
+    /// holds, and back up after a pause never shows a row's initials where its
+    /// picture belongs, not for one frame.
+    #[test]
+    fn scrolling_back_never_shows_initials_for_a_picture() {
+        let dir = tempfile::tempdir().expect("temp");
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let paths: Vec<_> = (0..40u8)
+            .map(|index| {
+                let path = dir.path().join(format!("{index}.jpg"));
+                image::RgbImage::from_pixel(96, 96, image::Rgb([index, 90, 200]))
+                    .save(&path)
+                    .expect("saved");
+                path
+            })
+            .collect();
+        let palette = Palette::nothing_dark();
+        // How many of the ten rows from `first` painted initials.
+        let bare = |time: f64, first: usize| {
+            let raw = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| {
+                for (row, path) in paths[first..first + 10].iter().enumerate() {
+                    let rect = Rect::from_min_size(pos2(0.0, row as f32 * 50.0), Vec2::splat(48.0));
+                    paint_avatar(ui, &palette, rect, "Ada", "1@s.whatsapp.net", Some(path));
+                }
+                crate::image_cache::sweep(ui.ctx());
+                crate::avatars::sweep(ui.ctx());
+            });
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .filter(|shape| matches!(shape.shape, egui::Shape::Text(_)))
+                .count()
+        };
+        for first in 0..=30 {
+            // Until every row has loaded, however slow the machine.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while bare(0.0, first) > 0 {
+                assert!(std::time::Instant::now() < deadline, "never decoded");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+        for photo in 0..400 {
+            crate::image_cache::include(&ctx, &format!("bytes://photo-{photo}"), b"photo");
+        }
+        bare(1.0, 30);
+        bare(120.0, 30);
+        let flashed: usize = (0..=30)
+            .rev()
+            .map(|first| bare(121.0 + (30 - first) as f64 / 60.0, first))
+            .sum();
+        assert_eq!(flashed, 0, "rows painted without their picture");
+    }
 
     /// A badge's text is centred by its glyphs: the ink of "@" and of a
     /// count lands on the round's centre, whatever room the font keeps above

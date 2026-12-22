@@ -75,7 +75,7 @@ pub(crate) fn sample<'a>(
         textures: ctx.tex_manager().read().num_allocated(),
         font_atlas: ctx.fonts(|fonts| fonts.font_image_size()),
         loader_bytes: loader_bytes(ctx),
-        image_cache: crate::image_cache::len(ctx),
+        image_cache: crate::image_cache::len(ctx) + crate::avatars::len(ctx),
         animation_frames: crate::animation::resident_frames(ctx),
         accounts,
         gpu,
