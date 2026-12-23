@@ -23069,75 +23069,119 @@ mod rail_tests {
     }
 
     /// An available release is an accent icon in the list header while the
-    /// rail is hidden (and in the rail's place with the list hidden). It does
-    /// not toast, and a tap opens the release page.
+    /// rail is hidden (and in the rail's place with the list hidden). A tap
+    /// opens the in-place updater, even when the update is already downloaded.
     #[test]
-    fn an_update_sits_in_the_list_header_and_opens_its_release() {
-        let (mut app, ctx) = open("chat", false);
-        assert!(
-            ctx.read_response(rail::update_id()).is_none(),
-            "no icon without a release"
-        );
-        let url = "https://github.com/ItIsNotKeshav/Zeus/releases/tag/v99.0.0";
-        app.update = Some(crate::updates::Release {
-            version: "99.0.0".into(),
-            url: url.into(),
-            published_at: None,
-        });
-        let texts = frame_at(&mut app, &ctx, egui::vec2(1180.0, 780.0), Vec::new());
-        assert!(
-            texts.iter().all(|text| !text.contains("is available")),
-            "the update pill is gone: {texts:?}"
-        );
-        // A moved button keeps its previous rect for one frame.
-        frame(&mut app, &ctx, 1180.0, Vec::new());
-        let button = ctx
-            .read_response(rail::update_id())
-            .expect("the update icon is drawn");
-        let header = list_header(&ctx).expect("the list header is drawn");
-        assert!(rail_rect(&ctx).is_none(), "no rail beside the full list");
-        assert!(
-            header.contains_rect(button.rect),
-            "in the list header: {header:?} {:?}",
-            button.rect
-        );
-        let center = button.rect.center();
-        frame(
-            &mut app,
-            &ctx,
-            1180.0,
-            vec![egui::Event::PointerMoved(center)],
-        );
-        frame(
-            &mut app,
-            &ctx,
-            1180.0,
-            vec![egui::Event::PointerButton {
-                pos: center,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        let output = shown(
-            &mut app,
-            &ctx,
-            egui::vec2(1180.0, 780.0),
-            vec![egui::Event::PointerButton {
-                pos: center,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        assert!(
-            output.platform_output.commands.iter().any(|command| {
-                matches!(command, egui::OutputCommand::OpenUrl(open) if open.url.contains("v99.0.0"))
-            }),
-            "tap opens the release: {:?}",
-            output.platform_output.commands
-        );
-        assert!(!app.show_update, "tap does not open the update window");
+    fn update_shortcuts_open_the_in_app_updater() {
+        use crate::updates::{DownloadState, Installation, Kind, Prepared, Release};
+
+        for (page, ready) in [("chat", false), ("chat", true), ("rail", true)] {
+            let (mut app, ctx) = open(page, false);
+            assert!(
+                ctx.read_response(rail::update_id()).is_none(),
+                "no icon without a release"
+            );
+            app.update = Some(Release {
+                version: "99.0.0".into(),
+                url: "https://github.com/ItIsNotKeshav/Zeus/releases/tag/v99.0.0".into(),
+                published_at: None,
+            });
+            let installation = Installation {
+                executable: "/demo/zapfast".into(),
+                kind: Kind::Portable,
+            };
+            app.settings.download_updates_automatically = false;
+            app.update_support = Some(Ok(installation.clone()));
+            if ready {
+                app.update_download =
+                    DownloadState::Ready(Box::new(Prepared::sample(installation, "99.0.0")));
+            }
+            let size = egui::vec2(1180.0, 780.0);
+            let texts = frame_at(&mut app, &ctx, size, Vec::new());
+            assert!(
+                texts.iter().all(|text| !text.contains("is available")),
+                "the update pill is gone: {texts:?}"
+            );
+            // A moved button keeps its previous rect for one frame.
+            let output = shown(&mut app, &ctx, size, Vec::new());
+            let button = ctx
+                .read_response(rail::update_id())
+                .expect("the update icon is drawn")
+                .rect;
+            if page == "chat" {
+                let header = list_header(&ctx).expect("the list header is drawn");
+                let new_chat = stop_rect(&ctx, Stop::NewChat).expect("New chat is drawn");
+                assert!(rail_rect(&ctx).is_none(), "no rail beside the full list");
+                assert!(header.contains_rect(button));
+                assert!((button.center().y - new_chat.center().y).abs() < 0.5);
+                assert!((button.size() - new_chat.size()).length() < 0.5);
+                assert!(button.right() <= new_chat.left());
+            } else {
+                let rail = rail_rect(&ctx).expect("the rail is drawn");
+                let settings = destination_rect(&ctx, Destination::Settings);
+                assert!(rail.contains_rect(button));
+                assert!((button.center().x - settings.center().x).abs() < 0.5);
+            }
+            let center = button.center();
+            let mut shapes: Vec<_> = output.shapes.iter().map(|clipped| &clipped.shape).collect();
+            let mut circular = false;
+            while let Some(shape) = shapes.pop() {
+                match shape {
+                    egui::Shape::Vec(children) => shapes.extend(children),
+                    egui::Shape::Circle(circle)
+                        if circle.center.distance(center) < 0.5
+                            && (circle.radius - 12.0).abs() < 0.5 =>
+                    {
+                        circular = true;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(circular, "the update arrow sits on a centered circle");
+            frame(
+                &mut app,
+                &ctx,
+                1180.0,
+                vec![egui::Event::PointerMoved(center)],
+            );
+            frame(
+                &mut app,
+                &ctx,
+                1180.0,
+                vec![egui::Event::PointerButton {
+                    pos: center,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            let output = shown(
+                &mut app,
+                &ctx,
+                size,
+                vec![egui::Event::PointerButton {
+                    pos: center,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+            assert!(
+                output.platform_output.commands.iter().all(|command| {
+                    !matches!(command, egui::OutputCommand::OpenUrl(_))
+                }),
+                "the shortcut must keep the update in Zeus"
+            );
+            assert!(app.show_update, "tap opens the in-app update window");
+            frame(&mut app, &ctx, 1180.0, Vec::new());
+            let texts = frame_at(&mut app, &ctx, size, Vec::new());
+            let expected = if ready {
+                "Restart to update"
+            } else {
+                "Download update"
+            };
+            assert!(texts.iter().any(|text| text == expected), "{texts:?}");
+        }
     }
 
     /// Beside the full list there is no rail: a floating tab bar (Chats,

@@ -462,8 +462,10 @@ opens the other.
 ## Updates
 
 Zeus asks GitHub once a day for a newer release, sending only its
-version; there is no switch for it. **Update** in the status message at the
-bottom left downloads and verifies it, and **Restart to update** installs it when convenient. Downloads are checked against the
+version; there is no switch for it. The update arrow in the chat list header
+(or navigation rail) opens the same update window as Settings > General > About.
+**Download update** downloads and verifies the release, and **Restart to update**
+installs it when convenient. Downloads are checked against the
 release's SHA-256 checksums, whose manifest must carry a valid Ed25519
 publisher signature; a missing or invalid signature stops the update. The
 updater keeps a backup and restores it if the new version cannot start.
