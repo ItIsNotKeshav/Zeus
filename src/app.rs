@@ -7190,9 +7190,22 @@ impl App {
     /// where the chat can mention everyone), which the composer draws bold
     /// as the sent message will show them.
     pub(crate) fn composer_mention_ranges(&self) -> Vec<std::ops::Range<usize>> {
-        let text = self.composer.as_str();
+        Self::mention_ranges(
+            &self.composer,
+            &self.composer_mentions,
+            self.current_chat().is_some_and(Chat::can_mention_everyone),
+        )
+    }
+
+    /// Resolves the marks against the exact buffer the text editor lays out,
+    /// including the new buffer immediately after a keystroke.
+    pub(crate) fn mention_ranges(
+        text: &str,
+        mentions: &[ComposerMention],
+        can_mention_everyone: bool,
+    ) -> Vec<std::ops::Range<usize>> {
         let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
-        for mention in &self.composer_mentions {
+        for mention in mentions {
             let shown = format!("@{}", mention.name);
             for (at, _) in text.match_indices(&shown) {
                 let end = at + shown.len();
@@ -7209,7 +7222,7 @@ impl App {
                 }
             }
         }
-        if self.current_chat().is_some_and(Chat::can_mention_everyone) {
+        if can_mention_everyone {
             for (at, _) in text.match_indices('@') {
                 if let Some(end) = crate::mentions::everyone_token_end(text, at) {
                     ranges.push(at..end);
@@ -7928,6 +7941,23 @@ impl App {
             && self.hides_to_tray()
         {
             self.hide_intent = true;
+        }
+    }
+
+    /// Windows replaces Mica with a system-coloured fallback when the window
+    /// is inactive or energy saver is on. Use our own opaque background then
+    /// and restore the material when the window is active again.
+    pub fn window_backdrop_available(&self, ctx: &egui::Context) -> bool {
+        if cfg!(windows) {
+            let conditions = self.power.conditions();
+            ctx.input(|input| {
+                let viewport = input.viewport();
+                viewport.focused != Some(false) && viewport.minimized != Some(true)
+            }) && !conditions.saver
+                && !conditions.display_off
+                && !conditions.locked
+        } else {
+            true
         }
     }
 
@@ -9792,6 +9822,17 @@ impl App {
                         format!("@{name}")
                     };
                     let inserted = format!("{mention} ");
+                    // A deleted selection may still be in the text editor's
+                    // undo history. When a new person is actually picked,
+                    // discard selections no longer in the rest of the draft:
+                    // an old person with the same name could otherwise win.
+                    let before = &self.composer[..start];
+                    let after = &self.composer[end..];
+                    self.composer_mentions.retain(|old| {
+                        let shown = format!("@{}", old.name);
+                        find_named_mention(before, &shown).is_some()
+                            || find_named_mention(after, &shown).is_some()
+                    });
                     self.composer.replace_range(start..end, &inserted);
                     if !everyone {
                         self.composer_mentions.push(ComposerMention { id, name });
@@ -9799,11 +9840,16 @@ impl App {
                     let cursor = self.composer[..start + inserted.len()].chars().count();
                     self.set_composer_cursor(ctx, cursor);
                     self.focus_composer = true;
+                    ctx.request_discard("picked composer mention");
                 }
                 self.emoji_start = None;
                 self.mention_start = None;
             }
-            Action::CloseMentions => self.mention_start = None,
+            Action::CloseMentions => {
+                if self.mention_start.take().is_some() {
+                    ctx.request_discard("closed composer mentions");
+                }
+            }
             Action::SaveSticker(path) => {
                 self.backend.send(Command::SaveSticker { path });
                 self.toast(crate::i18n::gettext(self.locale, "Added to favorites"));
@@ -11925,6 +11971,8 @@ impl App {
                     ack.done();
                 }
                 fastframe_power::Event::Resumed => {
+                    #[cfg(windows)]
+                    crate::backdrop::invalidate();
                     nudge = true;
                 }
             }

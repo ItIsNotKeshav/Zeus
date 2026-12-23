@@ -12438,6 +12438,119 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_picked_mention_back_to_at_reopens_suggestions() {
+        for (query, picked) in [("ol", "@Olive "), ("all", "@all ")] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            app.actions
+                .push(crate::model::Action::OpenChat(SAMPLES[1].id.into()));
+            render(&mut app, &ctx);
+
+            frame_with(&mut app, &ctx, vec![egui::Event::Text("@".into())]);
+            frame_with(&mut app, &ctx, vec![egui::Event::Text(query.into())]);
+            frame_with(
+                &mut app,
+                &ctx,
+                vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+            );
+            assert_eq!(app.composer, picked);
+            assert!(app.mention_start.is_none());
+
+            for _ in 1..picked.chars().count() {
+                ctx.data_mut(|data| {
+                    data.remove::<egui::Rect>(crate::ui::conversation::suggestion_list_id());
+                });
+                frame_with(
+                    &mut app,
+                    &ctx,
+                    vec![key(egui::Key::Backspace, egui::Modifiers::NONE)],
+                );
+            }
+            assert_eq!(app.composer, "@");
+            assert_eq!(app.mention_start, Some(0));
+            assert!(
+                ctx.data(|data| data
+                    .get_temp::<egui::Rect>(crate::ui::conversation::suggestion_list_id())
+                    .is_some()),
+                "the reopened list is painted in this frame"
+            );
+
+            // The reopened list must actually be usable again.
+            frame_with(&mut app, &ctx, vec![egui::Event::Text("ol".into())]);
+            frame_with(
+                &mut app,
+                &ctx,
+                vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+            );
+            assert_eq!(app.composer, "@Olive ");
+        }
+    }
+
+    #[test]
+    fn mention_formatting_survives_the_keystrokes_own_frame() {
+        for (query, picked) in [("ol", "@Olive "), ("all", "@all ")] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            app.actions
+                .push(crate::model::Action::OpenChat(SAMPLES[1].id.into()));
+            render(&mut app, &ctx);
+            frame_with(&mut app, &ctx, vec![egui::Event::Text("@".into())]);
+            frame_with(&mut app, &ctx, vec![egui::Event::Text(query.into())]);
+            frame_with(
+                &mut app,
+                &ctx,
+                vec![key(egui::Key::Enter, egui::Modifiers::NONE)],
+            );
+            assert_eq!(app.composer, picked);
+            render(&mut app, &ctx);
+
+            let draft = format!("{picked}x");
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1180.0, 780.0),
+                    )),
+                    events: vec![egui::Event::Text("x".into())],
+                    ..Default::default()
+                },
+                |ui| {
+                    let ctx = ui.ctx().clone();
+                    app.background_frame(&ctx);
+                    app.frame_ui(ui);
+                },
+            );
+            output.textures_delta.clear();
+            assert_eq!(app.composer, draft);
+            let mut shapes: Vec<_> = output.shapes.iter().map(|shape| &shape.shape).collect();
+            let mut painted = false;
+            while let Some(shape) = shapes.pop() {
+                match shape {
+                    egui::Shape::Vec(children) => shapes.extend(children),
+                    egui::Shape::Text(text) if text.galley.text() == draft => {
+                        let sections = &text.galley.job.sections;
+                        assert!(
+                            sections.iter().any(|section| {
+                                let range = section.byte_range.start.0..section.byte_range.end.0;
+                                &draft[range] == picked.trim_end()
+                                    && section.format.font_id
+                                        == crate::theme::bold(section.format.font_id.size)
+                                    && section.format.color == app.palette.accent
+                            }),
+                            "picked mention should stay marked on the edited frame"
+                        );
+                        painted = true;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(painted, "the edited draft is drawn");
+        }
+    }
+
+    #[test]
     fn right_click_anywhere_on_a_message_opens_its_menu() {
         let mut app = app();
         let ctx = egui::Context::default();

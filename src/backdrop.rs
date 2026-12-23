@@ -214,10 +214,24 @@ pub fn clear_color(window: egui::Color32) -> egui::Color32 {
 }
 
 /// Gives the window its material while `palette` wants one, takes it away
-/// otherwise, and records which for [`active`]. Cheap to call every frame.
-pub fn apply(frame: &eframe::Frame, palette: &crate::theme::Palette, transparent: bool) {
-    let wanted = palette.shows_desktop() && transparent && blur();
-    ACTIVE.store(platform::apply(frame, palette, wanted), Ordering::Relaxed);
+/// otherwise, and records which for [`active`]. Returns whether that changed.
+/// Cheap to call every frame.
+pub fn apply(
+    frame: &eframe::Frame,
+    palette: &crate::theme::Palette,
+    transparent: bool,
+    available: bool,
+) -> bool {
+    let wanted = palette.shows_desktop() && transparent && blur() && available;
+    let active = platform::apply(frame, palette, wanted);
+    ACTIVE.swap(active, Ordering::Relaxed) != active
+}
+
+/// Windows may lose the native frame configuration when the machine sleeps.
+/// Forget the cached attributes so the first pass after a wake reapplies them.
+#[cfg(windows)]
+pub fn invalidate() {
+    platform::invalidate();
 }
 
 #[cfg(target_os = "macos")]
@@ -405,6 +419,10 @@ mod platform {
     /// accepted the backdrop, so DWM is asked only when something changes.
     type Applied = (isize, bool, bool, u32, u32);
     static APPLIED: Mutex<Option<(Applied, bool)>> = Mutex::new(None);
+
+    pub fn invalidate() {
+        *APPLIED.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    }
 
     /// `color` as a COLORREF, which is 0x00BBGGRR.
     fn colorref(color: egui::Color32) -> u32 {

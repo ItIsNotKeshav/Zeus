@@ -1849,19 +1849,24 @@ fn emoji_suggestions(app: &mut App, ui: &mut egui::Ui, field: egui::Id) {
 }
 
 /// Group-member suggestions above the composer.
-fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id) {
+fn mention_picker(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    chat: &Chat,
+    field: egui::Id,
+) -> Vec<(String, String)> {
     let cursor = egui::TextEdit::load_state(ui.ctx(), field)
         .and_then(|state| state.cursor.char_range())
         .map(|range| range.primary.index.0)
         .unwrap_or_else(|| app.composer.chars().count());
     let Some((end, query)) = active_mention(&app.composer, app.mention_start, cursor) else {
         app.mention_start = None;
-        return;
+        return Vec::new();
     };
     let start = app.mention_start.expect("checked above");
     let candidates = app.mention_candidates(chat, query);
     if candidates.is_empty() {
-        return;
+        return candidates;
     }
     let down = take_plain_key(ui, Key::ArrowDown);
     let up = take_plain_key(ui, Key::ArrowUp);
@@ -1992,6 +1997,7 @@ fn mention_picker(app: &mut App, ui: &mut egui::Ui, chat: &Chat, field: egui::Id
             end,
         });
     }
+    candidates
 }
 
 /// Draws the composer and queues sends with the originating account and selected mentions.
@@ -2217,7 +2223,15 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                     }
                     _ => None,
                 });
-                (has_focus && typed(":"), mention.filter(|_| has_focus))
+                // A picked mention closes the list. Deleting its label back
+                // to a standalone @ should offer the members again.
+                let backspace = input.events.iter().any(|event| {
+                    matches!(event, egui::Event::Key { key: Key::Backspace, pressed: true, .. })
+                });
+                (
+                    has_focus && typed(":"),
+                    mention.or(backspace.then_some('@')).filter(|_| has_focus),
+                )
             });
             forget_pending_posters(ui.ctx(), app);
             attachment_strip(app, ui, &chat.id, calm);
@@ -2226,7 +2240,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                 return;
             }
             emoji_suggestions(app, ui, id);
-            mention_picker(app, ui, chat, id);
+            let shown_mentions = mention_picker(app, ui, chat, id);
             // `consume_key(NONE, Enter)` also matches Shift+Enter. Check the
             // event modifiers directly. An active suggestion list consumes
             // plain Enter first when it has a selection.
@@ -2495,29 +2509,28 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                     palette.text,
                                 );
                                 let composer_rtl = crate::bidi::base_rtl(&app.composer);
-                                // Picked mentions show bold, as the sent
-                                // message draws them. The ranges are this
-                                // frame's; a keystroke shifts them a frame
-                                // later, when the buffer is the composer again.
-                                let marked = app.composer_mention_ranges();
-                                let marked_text = app.composer.clone();
+                                // The editor lays out both the old text and
+                                // the edited text in one pass. Resolve marks
+                                // on that exact buffer so picked mentions keep
+                                // their formatting as other text is edited.
+                                let mentions = app.composer_mentions();
+                                let can_mention_everyone = chat.can_mention_everyone();
                                 let mark = mention_format(&palette);
                                 let mut layouter = |ui: &egui::Ui,
                                                     text: &dyn egui::TextBuffer,
                                                     wrap: f32| {
-                                    let marks: &[std::ops::Range<usize>] =
-                                        if text.as_str() == marked_text {
-                                            &marked
-                                        } else {
-                                            &[]
-                                        };
+                                    let marks = App::mention_ranges(
+                                        text.as_str(),
+                                        &mentions,
+                                        can_mention_everyone,
+                                    );
                                     let (galley, found) = crate::bidi::layout_editor_marked(
                                         ui,
                                         text.as_str(),
                                         &format,
                                         wrap,
                                         true,
-                                        marks,
+                                        &marks,
                                         &mark,
                                     );
                                     clusters = found;
@@ -2858,6 +2871,16 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                         .is_none()
                                 {
                                     app.mention_start = None;
+                                }
+                                if response.changed() {
+                                    let candidates = active_mention(&app.composer, app.mention_start, cursor)
+                                        .map_or_else(Vec::new, |(_, query)| app.mention_candidates(chat, query));
+                                    if candidates != shown_mentions {
+                                        // The list was drawn before the editor changed.
+                                        // Update its contents and height before showing the
+                                        // edited frame, only when the results change.
+                                        ui.ctx().request_discard("mention suggestions changed");
+                                    }
                                 }
                                 // The composer waits for the image preview to
                                 // close before taking focus back.

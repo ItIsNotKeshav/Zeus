@@ -1015,7 +1015,17 @@ impl Shell {
         // Windows 11 rounds a window drawn without the system's frame.
         #[cfg(windows)]
         zeus::ui::frame::round_corners(frame);
-        zeus::backdrop::apply(frame, &app.palette, self.transparent);
+        if zeus::backdrop::apply(
+            frame,
+            &app.palette,
+            self.transparent,
+            app.window_backdrop_available(ctx),
+        ) && cfg!(windows)
+        {
+            // OpenGL clears before window logic, so the new background needs
+            // another frame even if nothing else requests one on focus loss.
+            ctx.request_repaint();
+        }
         // A message carried out of the window last frame: its files go on
         // to the system's drag and drop.
         zeus::drag_out::perform(frame);

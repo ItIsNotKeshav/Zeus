@@ -2984,6 +2984,48 @@ fn a_wake_reconnects_every_account_and_a_sleep_saves_first() {
     assert!(commands.try_recv().is_err());
 }
 
+/// Windows' solid Mica fallback must not show through the selected theme.
+#[cfg(windows)]
+#[test]
+fn the_window_uses_its_own_background_when_mica_falls_back() {
+    let app = app();
+    let ctx = egui::Context::default();
+    let available = |focused, minimized, expected| {
+        let mut input = egui::RawInput::default();
+        let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+        viewport.focused = Some(focused);
+        viewport.minimized = Some(minimized);
+        let _ = ctx.run_ui(input, |ui| {
+            assert_eq!(app.window_backdrop_available(ui.ctx()), expected);
+        });
+    };
+
+    available(true, false, true);
+    available(false, false, false);
+    available(true, true, false);
+    available(true, false, true);
+    use fastframe_power::Conditions;
+    for conditions in [
+        Conditions {
+            saver: true,
+            ..Default::default()
+        },
+        Conditions {
+            display_off: true,
+            ..Default::default()
+        },
+        Conditions {
+            locked: true,
+            ..Default::default()
+        },
+    ] {
+        app.power.set_conditions(conditions);
+        available(true, false, false);
+    }
+    app.power.set_conditions(Conditions::default());
+    available(true, false, true);
+}
+
 /// Windows often reports the wake before Wi-Fi is back, so the network
 /// coming back reconnects every account again, once per return.
 #[test]
@@ -12611,6 +12653,33 @@ fn a_member_picked_after_another_trigger_goes_out_as_a_mention() {
     let (text, mentions) = app.encode_composer_mentions("123@g.us", app.composer.clone());
     assert_eq!(text, "hi @1 ");
     assert_eq!(mentions, vec!["1@s.whatsapp.net".to_owned()]);
+}
+
+#[test]
+fn repicking_an_erased_mention_uses_the_new_member_even_with_the_same_name() {
+    let mut app = app();
+    let ctx = egui::Context::default();
+    app.chats.push(group_chat(3));
+    app.open_chat("123@g.us".into());
+
+    for member in ["1@s.whatsapp.net", "2@s.whatsapp.net"] {
+        // The second query replaces the previously selected mention after
+        // its name has been deleted and typed again.
+        app.composer = "@Alex".into();
+        app.apply(
+            Action::InsertMention {
+                id: member.into(),
+                name: "Alex".into(),
+                start: 0,
+                end: app.composer.len(),
+            },
+            &ctx,
+        );
+    }
+
+    let (text, mentions) = app.encode_composer_mentions("123@g.us", app.composer.clone());
+    assert_eq!(text, "@2 ");
+    assert_eq!(mentions, vec!["2@s.whatsapp.net".to_owned()]);
 }
 
 #[test]
