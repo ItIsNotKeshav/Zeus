@@ -2995,9 +2995,10 @@ fn the_window_uses_its_own_background_when_mica_falls_back() {
         let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
         viewport.focused = Some(focused);
         viewport.minimized = Some(minimized);
-        let _ = ctx.run_ui(input, |ui| {
+        let mut output = ctx.run_ui(input, |ui| {
             assert_eq!(app.window_backdrop_available(ui.ctx()), expected);
         });
+        output.textures_delta.clear();
     };
 
     available(true, false, true);
