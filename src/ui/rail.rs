@@ -60,7 +60,7 @@ pub fn destination_id(destination: Destination) -> egui::Id {
     egui::Id::new(("nav-rail-destination", destination as u8))
 }
 
-/// Stable id of the update ellipse, for tests.
+/// Stable id of the update shortcut, for tests.
 pub fn update_id() -> egui::Id {
     egui::Id::new("nav-rail-update")
 }
@@ -276,7 +276,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, hidden: bool) {
                                 matches!(destination, Destination::Locked | Destination::Settings)
                             };
                         if update_here {
-                            update_button(app, ui, &palette);
+                            update_button(app, ui);
                             update_drawn = true;
                         }
                         ui.add_space(GAP);
@@ -306,15 +306,21 @@ fn divider(ui: &mut egui::Ui, palette: &Palette) {
     ui.painter().rect_filled(line, 0.0, palette.outline);
 }
 
-/// Filled ellipse above Archived while a release is waiting. Opens that
-/// release's page, where the update is downloaded.
-fn update_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
-    let Some(release) = app.update.clone() else {
-        return;
-    };
+/// Update shortcut above Archived while a release is waiting.
+fn update_button(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(GAP);
     let (cell, _) = ui.allocate_exact_size(vec2(ui.available_width(), HIT_AREA), Sense::hover());
     let hit = Rect::from_center_size(cell.center(), Vec2::splat(HIT_AREA));
+    update_shortcut(app, ui, hit);
+}
+
+/// The same centered, circular button in the rail and chat list header.
+/// Opens the built-in update window, just as Settings does.
+pub(super) fn update_shortcut(app: &mut App, ui: &mut egui::Ui, hit: Rect) {
+    let Some(release) = &app.update else {
+        return;
+    };
+    let palette = app.palette;
     let response = ui
         .interact(hit, update_id(), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -326,27 +332,23 @@ fn update_button(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
         egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
     });
     if ui.is_rect_visible(hit) {
-        let hovered = response.hovered() || response.has_focus();
-        let fill = if hovered {
-            palette.accent_hover
-        } else {
-            palette.accent_fill
-        };
+        let lit = theme::animate(
+            ui.ctx(),
+            response.id.with("update-hover"),
+            response.hovered() || response.has_focus(),
+            theme::MOTION_QUICK,
+        );
+        let fill = palette.accent_fill.lerp_to_gamma(palette.accent_hover, lit);
         let scale = if response.is_pointer_button_down_on() {
             0.92
         } else {
             1.0
         };
-        let ellipse = Rect::from_center_size(cell.center(), vec2(32.0, 24.0) * scale);
-        ui.painter().add(egui::Shape::ellipse_filled(
-            ellipse.center(),
-            ellipse.size() * 0.5,
-            fill,
-        ));
-        theme::paint_icon(ui, Icon::ArrowUp, ellipse, 14.0 * scale, palette.on_accent);
+        ui.painter().circle_filled(hit.center(), 12.0 * scale, fill);
+        theme::paint_icon(ui, Icon::ArrowUp, hit, 14.0 * scale, palette.on_accent);
     }
     if response.on_hover_text(label).clicked() {
-        app.actions.push(Action::OpenUrl(release.url));
+        app.actions.push(Action::ShowUpdate);
     }
 }
 
