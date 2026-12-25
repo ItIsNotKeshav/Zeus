@@ -3061,6 +3061,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "chat-header-menu" => app.open_header_menu = app.open_chat.clone(),
             // The chat list's title menu (Chats, Starred, Archived) open.
             "title-menu" => app.demo_popup = Some("title-menu"),
+            // The same menu while the list shows only the channels.
+            "title-menu-channels" => {
+                app.chat_filter = crate::model::ChatFilter::Channels;
+                app.demo_popup = Some("title-menu");
+            }
             // Appearance's accent colour picker open over Settings.
             "accent-picker" => app.demo_popup = Some("accent-picker"),
             "interactive-actions" => interactive_actions_sample(app),
@@ -18695,6 +18700,76 @@ mod tests {
         );
         output.textures_delta.clear();
         output.shapes
+    }
+
+    /// With Channels on screen the title has a right-click menu as well. A
+    /// click still opens the menu of the lists with its rows drawn, and
+    /// Chats, its first row, leads back to every chat.
+    #[test]
+    fn the_title_menu_shows_its_rows_while_channels_are_on_screen() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        use crate::model::{Action, ChatFilter};
+        for filter in [ChatFilter::All, ChatFilter::Channels] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            app.actions.push(Action::SetChatFilter(filter));
+            for _ in 0..3 {
+                frame_sized(&mut app, &ctx, 780.0, Vec::new());
+            }
+            let title = ctx
+                .read_response(crate::ui::chats::title_menu_id())
+                .expect("the title is the menu's button")
+                .rect;
+            let click = |app: &mut App, button: egui::PointerButton, at: egui::Pos2| {
+                for pressed in [true, false] {
+                    let button = egui::Event::PointerButton {
+                        pos: at,
+                        button,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    };
+                    frame_sized(
+                        app,
+                        &ctx,
+                        780.0,
+                        vec![egui::Event::PointerMoved(at), button],
+                    );
+                }
+                let mut drawn = Vec::new();
+                for step in 0..60 {
+                    let shapes = frame_sized(app, &ctx, 780.0, Vec::new());
+                    if step == 59 {
+                        for clipped in &shapes {
+                            texts(&clipped.shape, &mut drawn);
+                        }
+                    }
+                }
+                drawn
+            };
+            let drawn = click(&mut app, egui::PointerButton::Primary, title.center());
+            for row in ["Starred", "Archived"] {
+                assert!(drawn.iter().any(|text| text == row), "{filter:?}: no {row}");
+            }
+            let first = title.left_bottom() + egui::vec2(60.0, 22.0);
+            click(&mut app, egui::PointerButton::Primary, first);
+            assert_eq!(app.chat_filter, ChatFilter::All, "{filter:?}");
+            if filter == ChatFilter::Channels {
+                app.actions.push(Action::SetChatFilter(filter));
+                let drawn = click(&mut app, egui::PointerButton::Secondary, title.center());
+                assert!(
+                    drawn.iter().any(|text| text.ends_with("ute all channels")),
+                    "the right-click menu still opens"
+                );
+                assert!(!drawn.iter().any(|text| text == "Starred"), "and only it");
+            }
+        }
     }
 
     fn tab() -> Vec<egui::Event> {
