@@ -870,7 +870,12 @@ fn title_menu(app: &mut App, ui: &mut egui::Ui, buttons: f32, _macos: bool) {
             (Icon::BellOff, "Mute all channels")
         };
         let width = widgets::menu_width(ui, &[label], true).max(180.0);
+        // An id of its own: under the title menu's, which a popup of this
+        // button has by default, each would answer for the other, and this
+        // one, with no place to open at, would restart that menu's fade-in
+        // every frame and leave it empty.
         egui::Popup::context_menu(&response)
+            .id(response.id.with("channels-menu"))
             .width(width)
             .frame(widgets::menu_frame(&palette))
             .show_frosted(ui.ctx(), |ui| {
