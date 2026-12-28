@@ -89,7 +89,7 @@ pub enum Destination {
 impl Destination {
     /// Whether the window shows this destination now: its icon is lit.
     pub fn lit(self, app: &App) -> bool {
-        let chats = app.page == Page::Chats && !app.show_starred;
+        let chats = app.page == Page::Chats && !app.show_starred && !app.show_statuses;
         match self {
             Self::Chats => chats && !app.show_archived && !app.locked_folder_open(),
             Self::Calls => app.page == Page::Calls,
@@ -120,6 +120,9 @@ impl Destination {
             }
             if app.show_starred {
                 actions.push(Action::ToggleStarred);
+            }
+            if app.show_statuses {
+                actions.push(Action::ShowStatuses(false));
             }
         };
         match self {

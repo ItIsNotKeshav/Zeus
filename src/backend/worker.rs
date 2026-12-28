@@ -68,6 +68,7 @@ mod prefetch;
 mod scheduled;
 mod sealed;
 mod star_recovery;
+mod statuses;
 mod sticker_pace;
 mod stickers;
 use stickers::UnfetchedSound;
@@ -1132,6 +1133,7 @@ pub async fn run(
         account_session: 0,
         receipts_watch: None,
         receipts_pruned: Instant::now(),
+        statuses_pruned: Instant::now(),
         early: Default::default(),
         link_watch: Default::default(),
         last_resume_reconnect: None,
@@ -1166,6 +1168,7 @@ pub async fn run(
     worker.start_media_sweep();
     discard_attachment_staging(&worker.dirs.media_cache_dir());
     discard_attachment_staging(&worker.dirs.sticker_cache_dir());
+    discard_attachment_staging(&worker.dirs.status_cache_dir());
     // Saved stickers are user data, but an interrupted download's staging
     // file never is: a favourite fetched when the process died would
     // otherwise stay there forever, this folder having no other sweep.
@@ -1273,6 +1276,7 @@ async fn serve(
                 worker.expire_timer_acks();
                 worker.settle_overdue_sealed();
                 worker.prune_waiting_receipts();
+                worker.prune_statuses();
                 worker.reconcile_call().await;
                 worker.release_idle_archive();
             }
@@ -1689,6 +1693,8 @@ struct Worker {
     receipts_watch: Option<(ChatId, String)>,
     /// When receipts that never found their message were last dropped.
     receipts_pruned: Instant,
+    /// When expired 24-hour status updates were last pruned.
+    statuses_pruned: Instant,
     /// The phone's reads and reactions waiting for their message.
     early: early_events::EarlyEvents,
     /// Notices a link that stays open after a sleep but carries nothing.
@@ -4108,6 +4114,9 @@ impl Worker {
         self.carry_names_to_phone(&lid_chat, &chat);
         let mapped = self.canonical_str(&lid_chat);
         self.rekey_deferred_history(&lid_chat, &mapped);
+        if self.archive.rekey_status_author(&lid_chat, &mapped).unwrap_or(false) {
+            self.emit_statuses();
+        }
         for id in self.early.rekey(&lid_chat, &mapped) {
             if matches!(self.archive.message(&mapped, &id), Ok(Some(_))) {
                 self.settle_early_events(&mapped, &id);
@@ -4691,6 +4700,8 @@ impl Worker {
                 self.recover_first_names();
                 self.recover_stars();
                 self.recover_link_previews();
+                self.emit_statuses();
+                self.emit_status_privacy();
                 let _ = self.archive.retry_poll_votes();
                 self.pump_poll_votes();
                 if let Some(client) = self.client.clone() {
@@ -5151,6 +5162,7 @@ impl Worker {
             }
             E::LabelEditUpdate(update) => self.phone_label_edited(update),
             E::LabelAssociationUpdate(update) => self.phone_label_worn(update).await,
+            E::StatusPrivacyUpdate(_) => self.emit_status_privacy(),
             E::ServerAck(ack) => self.server_ack(ack),
             _ => {}
         }
@@ -5676,6 +5688,7 @@ impl Worker {
     fn ingest(&mut self, message: &Arc<wa::Message>, info: &MessageInfo) {
         self.learn_source(&info.source);
         if info.source.chat.is_status_broadcast() {
+            self.ingest_status(message, info);
             return;
         }
         let chat = self.canonical(&info.source.chat);
@@ -6719,6 +6732,27 @@ impl Worker {
             }
         }
         let compressed = lazy.compressed_bytes().clone();
+        // `INITIAL_STATUS_V3` (1) carries status updates rather than chats.
+        if !on_demand && lazy.sync_type() == 1 {
+            let parsing = tokio::task::spawn_blocking(move || {
+                let mut stream = HistorySyncStream::new(&compressed, MAX_DECOMPRESSED);
+                let mut scratch = wa::Conversation::default();
+                while stream
+                    .next_conversation_into(&mut scratch)
+                    .map_err(|error| error.to_string())?
+                {}
+                stream
+                    .remainder()
+                    .map(|remainder| remainder.status_v3_messages)
+                    .map_err(|error| error.to_string())
+            });
+            match self.serving_chat_opens(parsing).await {
+                Ok(Ok(entries)) => self.ingest_history_statuses(entries),
+                Ok(Err(error)) => log::debug!("status history chunk unreadable: {error}"),
+                Err(_) => log::warn!("status history parsing worker failed"),
+            }
+            return;
+        }
         if lazy.decompressed_size() > HISTORY_STREAM_ABOVE {
             // An initial chunk inflates to tens of megabytes: parsed whole,
             // all its chats would sit in memory at once before filing.
@@ -7978,6 +8012,38 @@ impl Worker {
             } => self.set_call_input(microphone, camera, push_to_talk),
             Command::SetCallTalking(talking) => self.set_call_talking(talking),
             Command::LoadCallLog => self.emit_call_log(),
+            Command::LoadStatuses => {
+                self.emit_statuses();
+                self.emit_status_privacy();
+            }
+            Command::PostTextStatus {
+                text,
+                background_argb,
+                font,
+            } => self.post_text_status(text, background_argb, font),
+            Command::PostImageStatus { path, caption } => self.post_image_status(path, caption),
+            Command::RevokeStatus { id } => self.revoke_status(id),
+            Command::MarkStatusViewed { id } => self.mark_status_viewed(id),
+            Command::FetchStatusVideo { id } => self.fetch_status_video(id),
+            Command::PickStatusImage => {
+                let events = self.events.clone();
+                let waker = self.waker.clone();
+                tokio::task::spawn_blocking(move || {
+                    let Some(path) = rfd::FileDialog::new()
+                        .set_title("Choose a photo for your status")
+                        .add_filter("Images", &["jpg", "jpeg", "png", "webp", "bmp"])
+                        .pick_file()
+                    else {
+                        return;
+                    };
+                    let _ = events.send(Event::StatusImagePicked(path));
+                    waker.wake();
+                });
+            }
+            Command::StatusMediaReady { id, path } => self.status_media_ready(id, path),
+            Command::StatusVideoReady { id, result } => self.status_video_ready(id, result),
+            Command::StatusPosted { result } => self.status_posted(result),
+            Command::StatusRevoked { id, result } => self.status_revoked(id, result),
             Command::RefreshPoll { chat, message } => self.refresh_poll(chat, message),
             Command::PollHistoryFailed {
                 chat,
@@ -22177,6 +22243,7 @@ mod receipt_tests {
             chat_export: chat_export::State::default(),
             receipts_watch: None,
             receipts_pruned: Instant::now(),
+            statuses_pruned: Instant::now(),
             early: Default::default(),
             link_watch: Default::default(),
             last_resume_reconnect: None,

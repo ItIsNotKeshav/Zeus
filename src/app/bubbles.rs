@@ -456,6 +456,13 @@ impl App {
         if !self.settings.chat_bubbles {
             self.bubbles.clear();
         }
+        if !self.settings.status_updates {
+            for account in &mut self.accounts {
+                account.show_statuses = false;
+                account.status_viewer = None;
+                account.status_compose = None;
+            }
+        }
     }
 
     /// Whether `action` may leave a bubble's window: what a pop-out allows,

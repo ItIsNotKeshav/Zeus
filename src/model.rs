@@ -4010,6 +4010,26 @@ pub enum Action {
     ShowArchived(bool),
     /// Shows or hides the starred messages in the left panel.
     ToggleStarred,
+    /// Shows or leaves the WhatsApp Status (stories) view.
+    ShowStatuses(bool),
+    /// Opens the status viewer at `author`'s first unseen (or first) post.
+    OpenStatus(String),
+    /// Closes the status viewer or composer.
+    CloseStatusViewer,
+    /// Opens the status composer in text mode.
+    OpenTextStatusComposer,
+    /// Opens a file picker to post an image status.
+    PickStatusImage,
+    /// Closes the status composer.
+    CloseStatusComposer,
+    /// Submits the active status composer draft.
+    SubmitStatus,
+    /// Deletes (revokes) one of our own status posts.
+    RevokeStatus(String),
+    /// Requests the video file for a status post when the viewer reaches it.
+    FetchStatusVideo(String),
+    /// Marks a status post as viewed.
+    MarkStatusViewed(String),
     /// Mutes (`true`) or unmutes every followed channel.
     MuteAllChannels(bool),
     /// Joins the group of the invite being previewed.

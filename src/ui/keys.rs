@@ -296,6 +296,12 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
             actions.push(Action::CloseChat);
         } else if app.page == Page::Settings || app.page == Page::Calls {
             actions.push(Action::Open(Page::Chats));
+        } else if app.show_statuses && app.status_compose.is_some() {
+            actions.push(Action::CloseStatusComposer);
+        } else if app.show_statuses && app.status_viewer.is_some() {
+            actions.push(Action::CloseStatusViewer);
+        } else if app.show_statuses {
+            actions.push(Action::ShowStatuses(false));
         } else if search_focused || !app.search.is_empty() {
             if !app.search.is_empty() {
                 actions.push(Action::Search(String::new()));

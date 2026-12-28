@@ -150,6 +150,24 @@ pub struct Account {
     /// them instead of the chats.
     pub starred: Vec<crate::archive::Starred>,
     pub show_starred: bool,
+    /// Whether the left panel shows WhatsApp Status updates (stories).
+    pub show_statuses: bool,
+    /// Active (non-expired) status updates for this account.
+    pub statuses: Vec<crate::status::StatusPost>,
+    /// Last synced status audience summary.
+    pub status_privacy: crate::status::StatusAudienceSummary,
+    /// Whether statuses have been loaded from the worker.
+    pub status_loaded: bool,
+    /// Search query in the Status list.
+    pub status_search: String,
+    /// Currently open story viewer, if any.
+    pub status_viewer: Option<crate::status::StatusViewerState>,
+    /// Active story composer draft, if any.
+    pub status_compose: Option<crate::status::StatusComposeDraft>,
+    /// Video status ids already requested this session (requested once per post).
+    pub status_videos_asked: HashSet<String>,
+    /// Video download errors keyed by status id.
+    pub status_video_errors: HashMap<String, String>,
     /// Ids of the starred messages of each chat, for the mark in the
     /// conversation. Filled when a chat opens and on every confirmed star.
     pub stars: HashMap<ChatId, HashSet<String>>,
@@ -285,6 +303,15 @@ impl Account {
             labels: Vec::new(),
             starred: Vec::new(),
             show_starred: false,
+            show_statuses: false,
+            statuses: Vec::new(),
+            status_privacy: crate::status::StatusAudienceSummary::Unknown,
+            status_loaded: false,
+            status_search: String::new(),
+            status_viewer: None,
+            status_compose: None,
+            status_videos_asked: HashSet::new(),
+            status_video_errors: HashMap::new(),
             stars: HashMap::new(),
             pins: HashMap::new(),
             chat_pins: HashMap::new(),
@@ -348,6 +375,11 @@ impl Account {
             self.link,
             LinkStatus::Connected | LinkStatus::Connecting | LinkStatus::Disconnected { .. }
         ) || (!self.chats.is_empty() && !matches!(self.link, LinkStatus::LoggedOut))
+    }
+
+    /// Number of other contacts with at least one unseen, non-expired status.
+    pub fn unseen_status_authors(&self) -> usize {
+        crate::status::unseen_author_count(&self.statuses, crate::util::now())
     }
 
     /// The taskbar count: unarchived, unmuted, unlocked chats that look
