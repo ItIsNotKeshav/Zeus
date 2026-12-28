@@ -2497,6 +2497,10 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                         // Grow from one to six lines, then scroll. The height
                         // is this frame's draft, measured above, rather than
                         // the scroll area's memory of the last frame.
+                        // egui's default scroll-area fade paints a 20 pt dark
+                        // gradient over the top line whenever the field scrolls
+                        // or eases its height while typing.
+                        ui.spacing_mut().scroll.fade.strength = 0.0;
                         egui::ScrollArea::vertical()
                             .id_salt("composer-scroll")
                             .max_height(shown_height)
@@ -14214,6 +14218,65 @@ mod tests {
         assert_eq!(
             super::sticker_handoff(&ctx, chat, 1.5 + super::STICKER_HANDOFF + 0.01),
             None
+        );
+    }
+
+    #[test]
+    fn composer_scroll_area_disables_top_edge_fade() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, _) = App::headless(
+            crate::paths::AppDirs::under(dir.path()),
+            crate::settings::Settings::default(),
+        );
+        app.link = crate::backend::LinkStatus::Connected;
+        app.window_focused = true;
+        let chat = Chat::new("peer@s.whatsapp.net".into(), "Peer".into());
+        app.chats.push(chat.clone());
+        app.open_chat = Some(chat.id.clone());
+        app.composer = (0..12)
+            .map(|line| format!("Line {line} of a long message in the composer"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut last_pill = None;
+        let mut fade_meshes = 0usize;
+        for step in 0..3 {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 500.0))),
+                    time: Some(f64::from(step) * 0.05),
+                    ..Default::default()
+                },
+                |ui| {
+                    show(&mut app, ui);
+                },
+            );
+            output.textures_delta.clear();
+            let pill = ctx.data(|data| data.get_temp::<Rect>(composer_pill_id()));
+            if let Some(pill) = pill {
+                last_pill = Some(pill);
+                fade_meshes = output
+                    .shapes
+                    .iter()
+                    .filter(|clipped| {
+                        let egui::Shape::Mesh(mesh) = &clipped.shape else {
+                            return false;
+                        };
+                        mesh.texture_id == egui::TextureId::default()
+                            && pill.contains_rect(mesh.calc_bounds())
+                            && mesh
+                                .vertices
+                                .iter()
+                                .any(|vertex| vertex.color == Color32::TRANSPARENT)
+                    })
+                    .count();
+            }
+        }
+        assert!(last_pill.is_some(), "composer pill was drawn");
+        assert_eq!(
+            fade_meshes, 0,
+            "composer scroll area must not paint a fade gradient over typed text"
         );
     }
 
