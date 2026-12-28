@@ -14222,6 +14222,72 @@ mod tests {
     }
 
     #[test]
+    fn reaction_room_animates_live_add_and_remove_without_animating_first_sight() {
+        let ctx = egui::Context::default();
+        let chat = "peer@s.whatsapp.net";
+        let step = |time: f64, id: &str, reacted: bool, calm: bool| -> f32 {
+            let mut value = 0.0;
+            let _ = ctx.run_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                },
+                |_| {
+                    value = super::reaction_room(&ctx, chat, id, reacted, calm);
+                },
+            );
+            value
+        };
+
+        // Already-reacted message scrolled into view starts settled at 1.0.
+        assert_eq!(step(1.0, "old-reacted", true, false), 1.0);
+
+        // Live reaction added to a previously seen message eases from 0 to 1.
+        assert_eq!(step(2.0, "live", false, false), 0.0);
+        let start = step(2.016, "live", true, false);
+        assert_eq!(start, 0.0);
+        let mid = step(
+            2.016 + f64::from(super::REACTION_ROOM_OPEN) * 0.5,
+            "live",
+            true,
+            false,
+        );
+        assert!(mid > 0.1 && mid < 0.99, "mid open should be eased: {mid}");
+        let end = step(
+            2.016 + f64::from(super::REACTION_ROOM_OPEN) + 0.05,
+            "live",
+            true,
+            false,
+        );
+        assert_eq!(end, 1.0);
+
+        // Removing the last reaction eases back down to 0.
+        let close_start = step(3.0, "live", false, false);
+        assert_eq!(close_start, 1.0);
+        let close_mid = step(
+            3.0 + f64::from(super::REACTION_ROOM_CLOSE) * 0.5,
+            "live",
+            false,
+            false,
+        );
+        assert!(
+            close_mid > 0.01 && close_mid < 0.9,
+            "mid close should be eased: {close_mid}"
+        );
+        let close_end = step(
+            3.0 + f64::from(super::REACTION_ROOM_CLOSE) + 0.05,
+            "live",
+            false,
+            false,
+        );
+        assert_eq!(close_end, 0.0);
+
+        // Reduced motion snaps immediately.
+        assert_eq!(step(4.0, "calm", false, true), 0.0);
+        assert_eq!(step(4.016, "calm", true, true), 1.0);
+    }
+
+    #[test]
     fn composer_scroll_area_disables_top_edge_fade() {
         let dir = tempfile::tempdir().unwrap();
         let (mut app, _) = App::headless(

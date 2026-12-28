@@ -194,8 +194,15 @@ pub(super) fn above_balloon(
             actions.push(Action::OpenInfo(message.sender.clone()));
         }
     }
-    if members.iter().any(|member| !member.reactions.is_empty()) {
-        ui.add_space(TAPBACK_ROOM);
+    let room = reaction_room(
+        ui.ctx(),
+        &view.chat.id,
+        &message.id,
+        members.iter().any(|member| !member.reactions.is_empty()),
+        crate::motion::reduced(ui.ctx()),
+    );
+    if room > 0.0 {
+        ui.add_space(TAPBACK_ROOM * room);
     }
     last.map(|(_, balloon)| balloon)
 }

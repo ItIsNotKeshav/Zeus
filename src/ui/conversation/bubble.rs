@@ -571,40 +571,82 @@ pub(super) fn bubble_row(
                         reactions(ui, view, member, Some(disc), actions);
                     }
                 }
-            } else if reacted {
-                // Off the spacing scale on purpose: the chips overlap the
-                // bubble's lower edge.
-                ui.add_space(-5.0);
-                // Chips hang off the bubble's far side: the right of a
-                // received message, the left of one we sent.
-                let bubble_width = ui
-                    .ctx()
-                    .data(|data| data.get_temp::<Rect>(id.with("rect")))
-                    .map_or(max_width, |rect| rect.width());
-                let lead = if with_avatar {
-                    SENDER_AVATAR + 8.0
-                } else {
-                    0.0
-                };
-                let layout = if right {
-                    Layout::left_to_right(Align::Center)
-                } else {
-                    Layout::right_to_left(Align::Center)
-                };
-                ui.allocate_ui_with_layout(vec2(lead + bubble_width, 0.0), layout, |ui| {
-                    // A right-to-left row lays its first item last.
-                    let mut shown = members
-                        .iter()
-                        .filter(|member| !member.reactions.is_empty())
-                        .collect::<Vec<_>>();
-                    if !right {
-                        shown.reverse();
+            } else {
+                let room = reaction_room(
+                    ui.ctx(),
+                    &view.chat.id,
+                    &message.id,
+                    reacted,
+                    reduce_motion,
+                );
+                if reacted || room > 0.0 {
+                    let bubble_bottom = ui.min_rect().bottom();
+                    let pill_top = ui.cursor().top() - 5.0;
+                    let height_id = id.with("reaction-row-height");
+                    let full_extension = if reacted {
+                        // Chips hang off the bubble's far side: the right of a
+                        // received message, the left of one we sent.
+                        let bubble_width = ui
+                            .ctx()
+                            .data(|data| data.get_temp::<Rect>(id.with("rect")))
+                            .map_or(max_width, |rect| rect.width());
+                        let lead = if with_avatar {
+                            SENDER_AVATAR + 8.0
+                        } else {
+                            0.0
+                        };
+                        let layout = if right {
+                            Layout::left_to_right(Align::Center)
+                        } else {
+                            Layout::right_to_left(Align::Center)
+                        };
+                        let mut row_height = 0.0_f32;
+                        let child_rect = Rect::from_min_max(
+                            pos2(ui.max_rect().left(), pill_top),
+                            pos2(
+                                ui.max_rect().right(),
+                                ui.max_rect().bottom().max(pill_top + 100.0),
+                            ),
+                        );
+                        let mut row_ui = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt(id.with("reaction-row"))
+                                .max_rect(child_rect)
+                                .layout(*ui.layout()),
+                        );
+                        row_ui.allocate_ui_with_layout(
+                            vec2(lead + bubble_width, 0.0),
+                            layout,
+                            |ui| {
+                                // A right-to-left row lays its first item last.
+                                let mut shown = members
+                                    .iter()
+                                    .filter(|member| !member.reactions.is_empty())
+                                    .collect::<Vec<_>>();
+                                if !right {
+                                    shown.reverse();
+                                }
+                                for member in shown {
+                                    reactions(ui, view, member, None, actions);
+                                }
+                                row_height = ui.min_rect().height();
+                            },
+                        );
+                        let extension =
+                            (row_height + 2.0 * ui.spacing().item_spacing.y - 1.0).max(0.0);
+                        ui.ctx()
+                            .data_mut(|data| data.insert_temp(height_id, extension));
+                        extension
+                    } else {
+                        ui.ctx()
+                            .data(|data| data.get_temp::<f32>(height_id))
+                            .unwrap_or(0.0)
+                    };
+                    if room > 0.0 && full_extension > 0.0 {
+                        let target_y = bubble_bottom + full_extension * room;
+                        ui.add_space(target_y - ui.cursor().top());
                     }
-                    for member in shown {
-                        reactions(ui, view, member, None, actions);
-                    }
-                });
-                ui.add_space(4.0);
+                }
             }
             // Members without a pill record that, so the first reaction
             // that arrives live pops like any later change.
@@ -712,6 +754,85 @@ pub(super) fn bubble_row(
         }
     }
     response
+}
+
+/// How long a message row takes to open room for its first reaction, and to
+/// close that room once the last reaction is removed.
+pub(super) const REACTION_ROOM_OPEN: f32 = theme::MOTION_PANEL;
+pub(super) const REACTION_ROOM_CLOSE: f32 = theme::MOTION_PANEL * theme::CLOSE;
+
+#[derive(Clone, Copy)]
+struct ReactionRoom {
+    frame: u64,
+    pass: u64,
+    reacted: bool,
+    open: f32,
+    from: f32,
+    turned: f64,
+}
+
+/// Share (0..=1) of the extra vertical room a row reserves for reactions.
+/// First sight of a message (or scrolling it back into view) settles at once;
+/// a reaction added or removed live eases smoothly so surrounding rows glide
+/// instead of snapping.
+pub(super) fn reaction_room(
+    ctx: &egui::Context,
+    chat: &str,
+    message_id: &str,
+    reacted: bool,
+    calm: bool,
+) -> f32 {
+    let id = egui::Id::new(("reaction-room", chat, message_id));
+    let frame = ctx.cumulative_frame_nr();
+    let pass = ctx.cumulative_pass_nr();
+    let now = ctx.input(|input| input.time);
+    let previous = ctx.data(|data| data.get_temp::<ReactionRoom>(id));
+    if let Some(prev) = previous
+        && prev.pass == pass
+    {
+        return prev.open;
+    }
+    let target = if reacted { 1.0 } else { 0.0 };
+    let state = match previous {
+        Some(mut prev) if !calm && prev.frame + 1 >= frame => {
+            if prev.reacted != reacted {
+                prev.from = prev.open;
+                prev.turned = now;
+                prev.reacted = reacted;
+            }
+            let duration = if prev.reacted {
+                REACTION_ROOM_OPEN
+            } else {
+                REACTION_ROOM_CLOSE
+            };
+            let t = if duration <= 0.0 {
+                1.0
+            } else {
+                ((now - prev.turned) as f32 / duration).clamp(0.0, 1.0)
+            };
+            prev.open = if t >= 1.0 {
+                target
+            } else {
+                egui::lerp(prev.from..=target, theme::ease_out(t))
+            };
+            prev.frame = frame;
+            prev.pass = pass;
+            if (prev.open - target).abs() > 1e-4 {
+                crate::motion::request_frame(ctx);
+            }
+            prev
+        }
+        _ => ReactionRoom {
+            frame,
+            pass,
+            reacted,
+            open: target,
+            from: target,
+            turned: f64::NEG_INFINITY,
+        },
+    };
+    ctx.data_mut(|data| data.insert_temp(id, state));
+    state.open
 }
 
 /// How far the tail of `message`'s bubble hangs below it, where it has one, in
