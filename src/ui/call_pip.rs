@@ -70,6 +70,8 @@ const GRIP_CORNER: f32 = 14.0;
 const COVER_LIMIT: f32 = 1.4;
 /// The muted sign in the top corner.
 const BADGE: f32 = 22.0;
+/// Height of the hover pill showing that the other side muted their mic.
+const PEER_MUTED_PILL_HEIGHT: f32 = 22.0;
 
 fn viewport_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("zeus-call-pip")
@@ -777,6 +779,11 @@ fn controls(
         }
     }
 
+    // On video calls, show when the other side muted their microphone.
+    if let Some(notice) = peer_muted_notice(call, shown) {
+        paint_peer_muted_pill(ui, call, shown, &notice, card, over_picture);
+    }
+
     // Along the bottom, in the middle: mute, the camera, hang up.
     let count = if call.video { 3.0 } else { 2.0 };
     let width = count * BUTTON + (count - 1.0) * BUTTON_GAP;
@@ -848,6 +855,158 @@ fn controls(
                 app.actions.push(Action::HangupCall);
             }
         },
+    );
+}
+
+/// Label shown on hover in a video call PiP when the other party muted their
+/// microphone. Returns `None` for voice calls or when nobody else is muted.
+fn peer_muted_notice(call: &CallUpdate, shown: &Shown) -> Option<String> {
+    if !call.video {
+        return None;
+    }
+    let locale = shown.locale;
+    if call.group.is_some() {
+        let muted: Vec<&str> = shown
+            .people
+            .iter()
+            .filter(|person| person.joined && person.muted)
+            .map(|person| person.name.as_str())
+            .collect();
+        return match muted.as_slice() {
+            [] => None,
+            [one] => Some(gettext(locale, "{name} is muted").replace("{name}", one)),
+            [first, rest @ ..] => Some(
+                gettext(locale, "{name} +{count} muted")
+                    .replace("{name}", first)
+                    .replace("{count}", &rest.len().to_string()),
+            ),
+        };
+    }
+    if !call.peer_muted {
+        return None;
+    }
+    if shown.peer.is_empty() {
+        Some(gettext(locale, "Muted").into_owned())
+    } else {
+        Some(gettext(locale, "{name} is muted").replace("{name}", &shown.peer))
+    }
+}
+
+/// Horizontal bounds inside `card` available for the peer-muted hover pill.
+fn peer_muted_bounds(
+    card: Rect,
+    over_picture: bool,
+    own_inset_shown: bool,
+    own_muted: bool,
+) -> (f32, f32) {
+    if over_picture {
+        let left = card.left() + EDGE;
+        let right = if own_inset_shown {
+            card.right() - EDGE - card.width() * INSET_SHARE - 6.0
+        } else {
+            card.right() - EDGE
+        };
+        (left, right.max(left))
+    } else {
+        let left = title_left(card);
+        let right = if own_muted {
+            badge_rect(card).left() - 6.0
+        } else {
+            card.right() - EDGE
+        };
+        (left, right.max(left))
+    }
+}
+
+/// Placement of the peer-muted hover pill of `pill_width` inside `card`.
+fn peer_muted_pill_rect(
+    card: Rect,
+    pill_width: f32,
+    over_picture: bool,
+    own_inset_shown: bool,
+    own_muted: bool,
+) -> Rect {
+    let (left_bound, right_bound) =
+        peer_muted_bounds(card, over_picture, own_inset_shown, own_muted);
+    let width = pill_width.min((right_bound - left_bound).max(0.0));
+    if over_picture {
+        let row_top = card.bottom() - EDGE - BUTTON;
+        let top = row_top - 8.0 - PEER_MUTED_PILL_HEIGHT;
+        let left = (card.center().x - width / 2.0)
+            .min(right_bound - width)
+            .max(left_bound);
+        Rect::from_min_size(pos2(left, top), vec2(width, PEER_MUTED_PILL_HEIGHT))
+    } else {
+        let middle = lights(card)[0].center().y;
+        let left = (right_bound - width).max(left_bound);
+        Rect::from_min_size(
+            pos2(left, middle - PEER_MUTED_PILL_HEIGHT / 2.0),
+            vec2(width, PEER_MUTED_PILL_HEIGHT),
+        )
+    }
+}
+
+/// Draws the hover pill indicating that the other party muted their mic.
+fn paint_peer_muted_pill(
+    ui: &egui::Ui,
+    call: &CallUpdate,
+    shown: &Shown,
+    notice: &str,
+    card: Rect,
+    over_picture: bool,
+) {
+    const PAD_X: f32 = 8.0;
+    const ICON: f32 = 12.0;
+    const ICON_GAP: f32 = 5.0;
+    let own_inset_shown = call.group.is_none() && call.camera_on;
+    let (left_bound, right_bound) =
+        peer_muted_bounds(card, over_picture, own_inset_shown, call.muted);
+    let max_text = (right_bound - left_bound - PAD_X * 2.0 - ICON - ICON_GAP).max(0.0);
+    if max_text < 12.0 {
+        return;
+    }
+    let palette = shown.palette;
+    let (fill, stroke, tint) = if over_picture {
+        (
+            Color32::from_black_alpha(170),
+            Stroke::new(0.5, Color32::from_white_alpha(35)),
+            Color32::WHITE,
+        )
+    } else {
+        (
+            palette.surface_active,
+            Stroke::new(0.5, palette.outline),
+            palette.text,
+        )
+    };
+    let font = theme::medium(theme::TEXT_CAPTION);
+    let full = ui
+        .painter()
+        .layout_no_wrap(notice.to_owned(), font.clone(), tint);
+    let shown_text = if full.size().x <= max_text {
+        notice.to_owned()
+    } else {
+        gettext(shown.locale, "Mic muted").into_owned()
+    };
+    let line = widgets::line(ui, &shown_text, font, tint, max_text, 1);
+    let pill_width = PAD_X * 2.0 + ICON + ICON_GAP + line.size().x;
+    let pill = peer_muted_pill_rect(card, pill_width, over_picture, own_inset_shown, call.muted);
+    let corners = CornerRadius::same((PEER_MUTED_PILL_HEIGHT / 2.0) as u8);
+    ui.painter().rect_filled(pill, corners, fill);
+    ui.painter()
+        .rect_stroke(pill, corners, stroke, StrokeKind::Inside);
+    let icon_rect = Rect::from_min_size(
+        pos2(pill.left() + PAD_X, pill.center().y - ICON / 2.0),
+        Vec2::splat(ICON),
+    );
+    theme::paint_icon(ui, Icon::MicOff, icon_rect, ICON, tint);
+    line.paint(
+        ui,
+        pos2(
+            icon_rect.right() + ICON_GAP,
+            pill.center().y - line.size().y / 2.0,
+        ),
+        tint,
     );
 }
 
@@ -1168,6 +1327,79 @@ mod tests {
         for (rect, _, _) in grips(card) {
             assert!(card.contains_rect(rect), "{rect:?}");
             assert!(rect.is_positive(), "{rect:?}");
+        }
+    }
+
+    #[test]
+    fn peer_muted_notice_only_shows_on_video_calls_when_peer_is_muted() {
+        let shown = Shown {
+            locale: Locale::English,
+            palette: Palette::dark(),
+            peer: "Maya".to_owned(),
+            picture: None,
+            people: vec![
+                CallPerson {
+                    id: "1@s.whatsapp.net".to_owned(),
+                    name: "Maya".to_owned(),
+                    picture: None,
+                    joined: true,
+                    video: true,
+                    muted: true,
+                },
+                CallPerson {
+                    id: "2@s.whatsapp.net".to_owned(),
+                    name: "Omar".to_owned(),
+                    picture: None,
+                    joined: false,
+                    video: false,
+                    muted: true,
+                },
+            ],
+            me: None,
+        };
+        let mut voice = CallUpdate::placing(1, "1@s.whatsapp.net".to_owned(), false);
+        voice.peer_muted = true;
+        assert_eq!(peer_muted_notice(&voice, &shown), None);
+
+        let mut video = CallUpdate::placing(2, "1@s.whatsapp.net".to_owned(), true);
+        assert_eq!(peer_muted_notice(&video, &shown), None);
+        video.peer_muted = true;
+        assert_eq!(
+            peer_muted_notice(&video, &shown).as_deref(),
+            Some("Maya is muted")
+        );
+
+        let mut group = CallUpdate::placing(3, "g@g.us".to_owned(), true);
+        group.group = Some(crate::calls::GroupCall::default());
+        assert_eq!(
+            peer_muted_notice(&group, &shown).as_deref(),
+            Some("Maya is muted")
+        );
+
+        let mut multi = shown;
+        multi.people[1].joined = true;
+        assert_eq!(
+            peer_muted_notice(&group, &multi).as_deref(),
+            Some("Maya +1 muted")
+        );
+    }
+
+    #[test]
+    fn peer_muted_pill_stays_clear_of_controls_and_inset() {
+        for size in [SIZE, MIN_SIZE] {
+            let card = Rect::from_min_size(Pos2::ZERO, size);
+            let row_top = card.bottom() - EDGE - BUTTON;
+            let inset_left = card.right() - EDGE - card.width() * INSET_SHARE;
+
+            let over = peer_muted_pill_rect(card, 110.0, true, true, false);
+            assert!(card.contains_rect(over), "{size:?}: {over:?}");
+            assert!(over.bottom() < row_top, "above bottom controls");
+            assert!(over.right() < inset_left, "clear of own camera inset");
+
+            let off = peer_muted_pill_rect(card, 110.0, false, false, true);
+            assert!(card.contains_rect(off), "{size:?}: {off:?}");
+            assert!(off.left() >= title_left(card), "right of traffic lights");
+            assert!(off.right() < badge_rect(card).left(), "clear of own badge");
         }
     }
 }

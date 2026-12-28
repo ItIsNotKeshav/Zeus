@@ -46,6 +46,8 @@ pub struct CallPerson {
     pub joined: bool,
     /// Whether their camera's picture is arriving.
     pub video: bool,
+    /// Whether their microphone is muted.
+    pub muted: bool,
 }
 
 /// The live call floating in a small always-on-top window of its own
@@ -198,6 +200,7 @@ impl App {
     /// Ourselves on a group call, as our own tile shows us: our photo under
     /// "You". `None` on a one-to-one call.
     pub fn call_self(&mut self) -> Option<CallPerson> {
+        let muted = self.call.as_ref()?.muted;
         self.call.as_ref()?.group.as_ref()?;
         let you = crate::i18n::gettext(self.locale, "You").into_owned();
         self.with_call_account(|app| {
@@ -208,6 +211,7 @@ impl App {
                 id,
                 joined: true,
                 video: false,
+                muted,
             })
         })
     }
@@ -231,6 +235,7 @@ impl App {
                     picture: app.avatar(&person.id),
                     joined: person.joined,
                     video: person.video,
+                    muted: person.muted,
                     id: person.id,
                 })
                 .collect()
@@ -985,6 +990,7 @@ mod tests {
             phase,
             started: (phase == CallPhase::Active).then(Instant::now),
             muted: false,
+            peer_muted: false,
             camera_on: false,
             remote_video: false,
             video_requested: false,
@@ -1231,6 +1237,7 @@ mod tests {
                     id: ADA.to_owned(),
                     joined: true,
                     video,
+                    muted: false,
                 }],
             });
             update

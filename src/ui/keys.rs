@@ -1024,6 +1024,7 @@ mod tests {
             phase: crate::calls::CallPhase::Active,
             started: Some(std::time::Instant::now()),
             muted: false,
+            peer_muted: false,
             camera_on: false,
             remote_video: false,
             video_requested: false,

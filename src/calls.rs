@@ -172,6 +172,8 @@ pub struct CallUpdate {
     /// Set when the call became active; the timer counts from here.
     pub started: Option<Instant>,
     pub muted: bool,
+    /// Whether the peer of a one-to-one call announced their microphone is muted.
+    pub peer_muted: bool,
     pub camera_on: bool,
     /// Whether the peer's picture has started arriving.
     pub remote_video: bool,
@@ -217,6 +219,8 @@ pub struct Participant {
     /// Whether their camera's picture is arriving: set by their first frame, cleared when they
     /// say their video stopped or leave the call.
     pub video: bool,
+    /// Whether the participant announced their microphone is muted.
+    pub muted: bool,
 }
 
 impl GroupCall {
@@ -238,6 +242,7 @@ impl CallUpdate {
             phase: CallPhase::Placing,
             started: None,
             muted: false,
+            peer_muted: false,
             camera_on: false,
             remote_video: false,
             video_requested: false,
@@ -1865,6 +1870,8 @@ pub struct Call {
     speaker: Option<AudioOutput>,
     video_pipe: Option<VideoPipeline>,
     remote_video: bool,
+    /// Whether the peer of a one-to-one call announced their microphone is muted.
+    peer_muted: bool,
     microphone: Option<String>,
     speaker_device: Option<String>,
     camera: Option<String>,
@@ -1902,6 +1909,8 @@ struct GroupRoster {
     participants: Vec<GroupCallParticipant>,
     /// The members whose pictures are arriving, by their roster JID.
     video: Vec<Jid>,
+    /// The members whose microphones are muted, by their roster JID.
+    muted: Vec<Jid>,
     /// Whether we joined through a call link.
     link: bool,
     /// Us (our privacy id and phone number), on a call we started: the roster lists our own entry
@@ -1966,6 +1975,11 @@ impl GroupRoster {
                 .iter()
                 .any(|person| &person.jid.to_non_ad() == jid && person.is_connected())
         });
+        self.muted.retain(|jid| {
+            participants
+                .iter()
+                .any(|person| &person.jid.to_non_ad() == jid && person.is_connected())
+        });
         true
     }
 
@@ -2000,6 +2014,28 @@ impl GroupRoster {
         self.video.len() != before
     }
 
+    /// Notes that `participant` muted or unmuted their microphone. Returns whether that changed
+    /// anything.
+    fn mute_changed(&mut self, participant: &Jid, muted: bool) -> bool {
+        let Some(jid) = self
+            .member(participant)
+            .map(|person| person.jid.to_non_ad())
+        else {
+            return false;
+        };
+        if muted {
+            if self.muted.contains(&jid) {
+                return false;
+            }
+            self.muted.push(jid);
+            true
+        } else {
+            let before = self.muted.len();
+            self.muted.retain(|known| known != &jid);
+            self.muted.len() != before
+        }
+    }
+
     fn view(&self) -> GroupCall {
         GroupCall {
             link: self.link,
@@ -2011,6 +2047,7 @@ impl GroupRoster {
                     id: participant_id(person),
                     joined: person.is_connected(),
                     video: self.video.contains(&person.jid.to_non_ad()),
+                    muted: self.muted.contains(&person.jid.to_non_ad()),
                 })
                 .collect(),
         }
@@ -2154,6 +2191,7 @@ impl Call {
                 rang: std::time::Instant::now(),
                 video_pipe,
                 remote_video: false,
+                peer_muted: false,
                 microphone,
                 speaker_device: speaker,
                 camera,
@@ -2193,6 +2231,7 @@ impl Call {
             speaker: None,
             video_pipe: None,
             remote_video: false,
+            peer_muted: false,
             microphone: None,
             speaker_device: None,
             camera: None,
@@ -2288,6 +2327,7 @@ impl Call {
                 rang: std::time::Instant::now(),
                 video_pipe,
                 remote_video: false,
+                peer_muted: false,
                 microphone,
                 speaker_device: None,
                 camera,
@@ -2403,6 +2443,7 @@ impl Call {
                 rang: std::time::Instant::now(),
                 video_pipe,
                 remote_video: false,
+                peer_muted: false,
                 microphone: None,
                 speaker_device: None,
                 camera,
@@ -2520,6 +2561,7 @@ impl Call {
             speaker: None,
             video_pipe: None,
             remote_video: false,
+            peer_muted: false,
             microphone: None,
             speaker_device: None,
             camera: None,
@@ -2582,6 +2624,7 @@ impl Call {
             phase: self.phase,
             started: self.started,
             muted: self.handle.as_ref().is_some_and(|handle| handle.is_muted()),
+            peer_muted: self.peer_muted,
             camera_on: self
                 .video_pipe
                 .as_ref()
@@ -3123,6 +3166,19 @@ impl Call {
                     }
                 }
                 None
+            }
+            CallEvent::PeerMuteChanged { participant, muted } => {
+                if let Some(roster) = self.group.as_mut() {
+                    if roster.mute_changed(participant, *muted) {
+                        return Some(self.update());
+                    }
+                    return None;
+                }
+                if self.peer_muted == *muted {
+                    return None;
+                }
+                self.peer_muted = *muted;
+                Some(self.update())
             }
             // The peer's reports on what it received, which is what the camera's rate follows.
             CallEvent::RtcpReceived {
@@ -4372,6 +4428,7 @@ mod tests {
             phase,
             started: None,
             muted: false,
+            peer_muted: false,
             camera_on,
             remote_video: false,
             video_requested: false,
@@ -5183,6 +5240,7 @@ mod tests {
             speaker: None,
             video_pipe: None,
             remote_video: false,
+            peer_muted: false,
             microphone: None,
             speaker_device: None,
             camera: None,
@@ -5254,11 +5312,13 @@ mod tests {
                     id: "200000000000001@lid".to_owned(),
                     joined: true,
                     video: false,
+                    muted: false,
                 },
                 Participant {
                     id: "200000000000002@lid".to_owned(),
                     joined: false,
                     video: false,
+                    muted: false,
                 },
             ]
         );
@@ -5329,6 +5389,88 @@ mod tests {
             [false, false],
             "someone who left and came back has not sent a picture yet"
         );
+    }
+
+    #[test]
+    fn peer_mute_changes_are_published_for_direct_and_group_calls() {
+        let mut direct = dialing();
+        direct.video = true;
+        direct.phase = CallPhase::Active;
+        let peer: Jid = PEER.parse().unwrap();
+        assert!(!direct.update().peer_muted);
+
+        let muted = CallEvent::PeerMuteChanged {
+            participant: peer.clone(),
+            muted: true,
+        };
+        let update = direct.media(&muted).expect("publishes mute");
+        assert!(update.peer_muted);
+        assert!(direct.media(&muted).is_none(), "deduplicates repeated mute");
+
+        let unmuted = CallEvent::PeerMuteChanged {
+            participant: peer,
+            muted: false,
+        };
+        let update = direct.media(&unmuted).expect("publishes unmute");
+        assert!(!update.peer_muted);
+
+        let incoming = group_offer(vec![
+            member("200000000000001", true),
+            member("200000000000002", true),
+        ]);
+        let mut group = Call::ringing(GROUP.to_owned(), Box::new(incoming), true);
+        group.phase = CallPhase::Active;
+        let sender: Jid = "200000000000002:4@lid".parse().unwrap();
+        let stranger: Jid = "200000000000099@lid".parse().unwrap();
+        let muted_list = |call: &Call| -> Vec<bool> {
+            call.update()
+                .group
+                .unwrap()
+                .participants
+                .iter()
+                .map(|person| person.muted)
+                .collect()
+        };
+
+        assert!(
+            group
+                .media(&CallEvent::PeerMuteChanged {
+                    participant: stranger,
+                    muted: true,
+                })
+                .is_none(),
+            "a stranger does not change roster mute state"
+        );
+        assert!(
+            group
+                .media(&CallEvent::PeerMuteChanged {
+                    participant: sender.clone(),
+                    muted: true,
+                })
+                .is_some()
+        );
+        assert_eq!(muted_list(&group), [false, true]);
+        assert!(
+            group
+                .media(&CallEvent::PeerMuteChanged {
+                    participant: sender.clone(),
+                    muted: true,
+                })
+                .is_none()
+        );
+
+        // Leaving clears their mute state so rejoining starts unmuted.
+        let left = roster(2, vec![member("200000000000001", true)]);
+        group.media(&CallEvent::GroupUpdated(Box::new(left)));
+        let back = roster(
+            3,
+            vec![
+                member("200000000000001", true),
+                member("200000000000002", true),
+            ],
+        );
+        group.media(&CallEvent::GroupUpdated(Box::new(back)));
+        assert_eq!(muted_list(&group), [false, false]);
     }
 
     /// A call link the call service will not let us into fails as a call that never came up,
