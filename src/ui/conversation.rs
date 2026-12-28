@@ -2494,13 +2494,13 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                         ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
                         ui.add_space(top);
-                        // Grow from one to six lines, then scroll. The height
-                        // is this frame's draft, measured above, rather than
-                        // the scroll area's memory of the last frame.
                         // egui's default scroll-area fade paints a 20 pt dark
                         // gradient over the top line whenever the field scrolls
                         // or eases its height while typing.
                         ui.spacing_mut().scroll.fade.strength = 0.0;
+                        // Grow from one to six lines, then scroll. The height
+                        // is this frame's draft, measured above, rather than
+                        // the scroll area's memory of the last frame.
                         egui::ScrollArea::vertical()
                             .id_salt("composer-scroll")
                             .max_height(shown_height)
@@ -3799,8 +3799,10 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     let row_tops = std::cell::RefCell::new(Vec::new());
     let now = crate::util::now();
     // The same presence that draws the typing bubble. While anyone is
-    // composing, the status word stays hidden.
-    let composing = !typing.is_empty();
+    // composing, or while an upload is on its way at the end of the chat, the
+    // older status word stays hidden so it gives way at once instead of after
+    // the upload lands.
+    let composing = !typing.is_empty() || !uploads.is_empty();
     let status_rows = status_rows(
         &conversation.messages,
         chat.kind,
@@ -4142,16 +4144,11 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
             .get(layer)
             .map_or(egui::layers::ShapeIdx(0), |list| list.next_idx())
     });
-    // The typing bubble counts as a newest row of its own: when it appears
-    // the list rises for it as for a message, instead of jumping by its
-    // height. Its leaving lifts nothing, since the list only grows a lift.
-    let newest = conversation.messages.last().map(|message| {
-        if typing.is_empty() {
-            message.id.clone()
-        } else {
-            format!("{}\u{0}typing", message.id)
-        }
-    });
+    // Uploads and the typing bubble count as newest rows of their own: when
+    // any of them appears, the list glides up for it as for a text message
+    // instead of claiming space in one frame.
+    let newest = glide_newest(&conversation.messages, &uploads, !typing.is_empty());
+    let typing_start = std::cell::Cell::new(None);
     // The messages scroll on under the frosted header and composer; the
     // scroll bar keeps to the clear stretch between them.
     let clear = ui.available_rect_before_wrap();
@@ -4581,12 +4578,13 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                         } else if first_in_run && !new_day && previous.is_some() {
                             ui.add_space(run_gap(&palette));
                         }
-                        let shows_time = message_says_time(
-                            &conversation.messages,
-                            message_index,
-                            members.len(),
-                            previous.map(|previous| previous.timestamp),
-                        );
+                        let shows_time = uploads.is_empty()
+                            && message_says_time(
+                                &conversation.messages,
+                                message_index,
+                                members.len(),
+                                previous.map(|previous| previous.timestamp),
+                            );
                         let flash = jump
                             .as_ref()
                             .filter(|jump| row_contains(&jump.message))
@@ -5053,15 +5051,39 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                     let fly = front && !reduce_motion;
                     let names = view.mention_names;
                     let inside = view.time_inside;
-                    if let Some(upload) =
-                        upload_rows(ui, &palette, &uploads, names, inside, fly, view.locale)
-                    {
+                    let last_visible = conversation
+                        .messages
+                        .iter()
+                        .rev()
+                        .find(|message| !held.contains(&message.id));
+                    let lead_gap = last_visible.is_some_and(|message| {
+                        !(message.from_me && !message.content.is_notice())
+                            && crate::util::day_key(message.timestamp) == crate::util::day_key(now)
+                            && (inside || !time_line_above(Some(message.timestamp), now))
+                    });
+                    let reserve_under_time = !inside
+                        && !time_line_above(last_visible.map(|message| message.timestamp), now);
+                    if let Some(upload) = upload_rows(
+                        ui,
+                        &uploads,
+                        UploadRows {
+                            palette: &palette,
+                            names,
+                            footer: inside,
+                            fly,
+                            locale: view.locale,
+                            rows: Some(&row_tops),
+                            lead_gap,
+                            reserve_under_time,
+                        },
+                    ) {
                         actions.push(Action::CancelUpload {
                             chat: chat.id.clone(),
                             upload,
                         });
                     }
                     if !typing.is_empty() {
+                        typing_start.set(Some(super::swipe::mark(ui)));
                         typing_indicator(ui, &view, &typing);
                     }
                     // Room to scroll the last message clear of a composer
@@ -5147,7 +5169,15 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
     if edited.is_some() {
         glided.push((lifted_layer, egui::layers::ShapeIdx(0)));
     }
-    glide_new_message(ui, &chat.id, newest, &output, &glided, &row_tops.borrow());
+    glide_new_message(
+        ui,
+        &chat.id,
+        newest,
+        &output,
+        &glided,
+        &row_tops.borrow(),
+        typing_start.get(),
+    );
     app.scroll_route.place(scroll_pane, output.inner_rect);
     sticky_date(ui, &palette, app.locale, chat, &output, visible_day, under);
     let at_bottom =
@@ -14219,6 +14249,113 @@ mod tests {
             super::sticker_handoff(&ctx, chat, 1.5 + super::STICKER_HANDOFF + 0.01),
             None
         );
+    }
+
+    #[test]
+    fn glide_newest_tracks_uploads_and_typing() {
+        let chat = "peer@s.whatsapp.net";
+        let m1 = crate::archive::tests::message(chat, "m1", 100, true);
+        let u1 = crate::model::Upload {
+            id: 7,
+            chat: chat.to_owned(),
+            kind: crate::model::UploadKind::Sticker,
+            name: String::new(),
+            preview: None,
+            sent: 0,
+            total: 0,
+            caption: None,
+            mentions: Vec::new(),
+            batch: None,
+            staged: None,
+            message: None,
+        };
+        let u2 = crate::model::Upload { id: 8, ..u1.clone() };
+        assert_eq!(glide_newest(&[], &[], false), None);
+        assert_eq!(
+            glide_newest(std::slice::from_ref(&m1), &[], false).as_deref(),
+            Some("m1")
+        );
+        let with_upload = glide_newest(std::slice::from_ref(&m1), std::slice::from_ref(&u1), false);
+        assert_ne!(with_upload.as_deref(), Some("m1"));
+        let with_second = glide_newest(std::slice::from_ref(&m1), &[u1.clone(), u2], false);
+        assert_ne!(with_second, with_upload);
+        let typing_before = glide_newest(std::slice::from_ref(&m1), &[], true);
+        let typing_with_upload =
+            glide_newest(std::slice::from_ref(&m1), std::slice::from_ref(&u1), true);
+        assert_ne!(
+            typing_before, typing_with_upload,
+            "an upload appearing while the peer is typing still triggers a glide"
+        );
+    }
+
+    #[test]
+    fn sticker_flight_hands_off_from_upload_to_sent_sticker_message() {
+        let ctx = egui::Context::default();
+        let chat = "peer@s.whatsapp.net";
+        let from = Rect::from_min_size(pos2(20.0, 400.0), vec2(72.0, 72.0));
+        let upload = crate::model::Upload {
+            id: 42,
+            chat: chat.to_owned(),
+            kind: crate::model::UploadKind::Sticker,
+            name: String::new(),
+            preview: None,
+            sent: 0,
+            total: 0,
+            caption: None,
+            mentions: Vec::new(),
+            batch: None,
+            staged: None,
+            message: None,
+        };
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                time: Some(10.0),
+                ..Default::default()
+            },
+            |_| {
+                super::record_sticker_flight(&ctx, chat, from);
+            },
+        );
+        let started = super::take_flight(&ctx, &upload, 10.05).expect("claims sticker flight");
+        assert_eq!(started, (from, 10.05));
+        // Upload finishes mid-flight and its archived sticker message lands.
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                time: Some(10.15),
+                ..Default::default()
+            },
+            |_| {
+                super::note_live_flights(&ctx, chat, &[]);
+            },
+        );
+        let media = |mime: &str| crate::model::Media {
+            mime: mime.to_owned(),
+            size: 128,
+            width: Some(512),
+            height: Some(512),
+            album: None,
+            path: None,
+            state: MediaState::Idle,
+        };
+        let mut msg = crate::archive::tests::message(chat, "s1", crate::util::now(), true);
+        msg.content = Content::Sticker {
+            media: media("image/webp"),
+            animated: false,
+            audio: None,
+        };
+        assert_eq!(
+            super::carried_flight(&ctx, chat, &msg, 10.15),
+            Some((from, 10.05))
+        );
+        // A document message cannot steal a sticker's flight.
+        let mut doc = crate::archive::tests::message(chat, "d1", crate::util::now(), true);
+        doc.content = Content::Document {
+            file_name: "report.pdf".to_owned(),
+            caption: None,
+            media: media("application/pdf"),
+            pages: None,
+        };
+        assert_eq!(super::carried_flight(&ctx, chat, &doc, 10.15), None);
     }
 
     #[test]

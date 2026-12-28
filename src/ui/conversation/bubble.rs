@@ -248,7 +248,7 @@ pub(super) fn bubble_arriving(
         .data(|data| data.get_temp::<f64>(upload_seen_id(&view.chat.id)));
     let uploaded = message.from_me
         && sent_attachment(message)
-        && seen.is_some_and(|drawn| now - drawn <= TYPING_HANDOFF);
+        && seen.is_some_and(|drawn| now - drawn <= UPLOAD_HANDOFF);
     let arrived = if uploaded {
         f64::NEG_INFINITY
     } else {
@@ -833,6 +833,28 @@ pub(super) fn reaction_room(
     };
     ctx.data_mut(|data| data.insert_temp(id, state));
     state.open
+}
+
+/// Height of the under-bubble timestamp/status row ([`reference_timestamp`]),
+/// shared with uploads so a sending sticker or file reserves the exact room
+/// its sent message will occupy and never shifts upward once sent.
+pub(super) fn under_timestamp_height(ui: &egui::Ui, palette: &Palette) -> f32 {
+    let time_font = theme::regular(theme::TEXT_MICRO);
+    let status_font = theme::regular(10.0);
+    let glyph_font = theme::semibold(theme::TEXT_CAPTION);
+    let (line_height, word_height) = ui.fonts_mut(|fonts| {
+        let time = fonts.row_height(&time_font);
+        let word = fonts.row_height(&theme::bold(status_font.size));
+        let glyph = fonts.row_height(&glyph_font);
+        (time.max(word).max(glyph), word)
+    });
+    let spacing = if palette.bubbles == theme::BubbleStyle::Messages {
+        let above = ui.spacing().item_spacing.y + (line_height - word_height) / 2.0;
+        (STATUS_DROP - above).max(0.0)
+    } else {
+        2.0
+    };
+    spacing + line_height
 }
 
 /// How far the tail of `message`'s bubble hangs below it, where it has one, in

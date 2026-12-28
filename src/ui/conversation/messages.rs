@@ -284,12 +284,38 @@ pub(super) fn shape_follows_transcript(shape: &egui::Shape, viewport: Rect) -> b
     bounds.intersects(viewport) && bounds.left() < viewport.right() - 18.0
 }
 
+/// Key representing the bottom-most state of a transcript for [`glide_new_message`]:
+/// the newest message, the newest upload on its way, and whether anyone is typing.
+/// A change to any of these lets the transcript glide smoothly for the newly claimed space.
+pub(super) fn glide_newest(
+    messages: &[Message],
+    uploads: &[crate::model::Upload],
+    typing: bool,
+) -> Option<String> {
+    let last_message = messages.last().map(|message| message.id.as_str());
+    let last_upload = uploads.last().map(|upload| upload.id);
+    if last_message.is_none() && last_upload.is_none() && !typing {
+        return None;
+    }
+    let mut key = last_message.unwrap_or_default().to_owned();
+    if let Some(upload) = last_upload {
+        key.push_str("\u{0}u:");
+        key.push_str(&upload.to_string());
+    }
+    if typing {
+        key.push_str("\u{0}typing");
+    }
+    Some(key)
+}
+
 /// Lifts the list for a new last message and draws it rising into place:
 /// each row a [`wave_delay`] after the row below it, on the sent bubble's
 /// vertical spring. `rows` are the tops of the rows laid out this pass, and
 /// `layers` the layers they were drawn on, each with its first shape of the
 /// pass: the transcript's, and the one a message edited in its bubble is
-/// lifted onto.
+/// lifted onto. `skip_from`, when set, marks the first shape of the typing
+/// indicator on the main transcript layer so a message or upload landing above
+/// it glides without shoving the typing indicator off the bottom.
 pub(super) fn glide_new_message<R>(
     ui: &egui::Ui,
     chat: &str,
@@ -297,6 +323,7 @@ pub(super) fn glide_new_message<R>(
     output: &egui::scroll_area::ScrollAreaOutput<R>,
     layers: &[(egui::LayerId, egui::layers::ShapeIdx)],
     rows: &[f32],
+    skip_from: Option<egui::layers::ShapeIdx>,
 ) {
     let id = Glide::id(chat);
     let now = ui.input(|input| input.time);
@@ -324,7 +351,7 @@ pub(super) fn glide_new_message<R>(
         && before.newest != newest
         && before.at_bottom
         && at_bottom
-        && height > before.height
+        && height > before.height + 1.0
     {
         // A message arriving mid-glide adds a lift to what is left, so fast
         // sends do not snap the list back to its old place. The newest row
@@ -357,9 +384,14 @@ pub(super) fn glide_new_message<R>(
         shifts[below.min(WAVE_ROWS)]
     };
     ui.ctx().graphics_mut(|graphics| {
-        for &(layer, first_shape) in layers {
+        for (layer_index, &(layer, first_shape)) in layers.iter().enumerate() {
             let list = graphics.entry(layer);
-            for index in first_shape.0..list.next_idx().0 {
+            let limit = if layer_index == 0 {
+                skip_from.map_or(list.next_idx().0, |stop| stop.0.min(list.next_idx().0))
+            } else {
+                list.next_idx().0
+            };
+            for index in first_shape.0..limit {
                 list.mutate_shape(egui::layers::ShapeIdx(index), |clipped| {
                     let clip_slides = slides_with_transcript(clipped.clip_rect, viewport);
                     if clip_slides || shape_follows_transcript(&clipped.shape, viewport) {

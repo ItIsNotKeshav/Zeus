@@ -31,6 +31,18 @@ pub(super) struct UploadLook<'a> {
     pub(super) cancelled: &'a std::cell::Cell<Option<crate::model::UploadId>>,
 }
 
+/// Parameters for drawing a chat's in-flight uploads in [`upload_rows`].
+pub(super) struct UploadRows<'a> {
+    pub(super) palette: &'a Palette,
+    pub(super) names: &'a dyn Fn(&str) -> String,
+    pub(super) footer: bool,
+    pub(super) fly: bool,
+    pub(super) locale: crate::i18n::Locale,
+    pub(super) rows: Option<&'a std::cell::RefCell<Vec<f32>>>,
+    pub(super) lead_gap: bool,
+    pub(super) reserve_under_time: bool,
+}
+
 /// Attachments on their way, as your own messages at the end of the chat,
 /// each at the size its message will have: a picture or clip with a
 /// progress ring over it, pictures sent together as their album's grid
@@ -42,12 +54,8 @@ pub(super) struct UploadLook<'a> {
 /// one the person asked to stop, if they did.
 pub(super) fn upload_rows(
     ui: &mut egui::Ui,
-    palette: &Palette,
     uploads: &[crate::model::Upload],
-    names: &dyn Fn(&str) -> String,
-    footer: bool,
-    fly: bool,
-    locale: crate::i18n::Locale,
+    opts: UploadRows<'_>,
 ) -> Option<crate::model::UploadId> {
     let first = uploads.first()?;
     let cancelled = std::cell::Cell::new(None);
@@ -58,15 +66,16 @@ pub(super) fn upload_rows(
     ui.ctx()
         .data_mut(|data| data.insert_temp(upload_seen_id(&first.chat), now));
     let look = UploadLook {
-        palette,
-        bubble: own_bubble_width(palette, ui.available_width()),
-        names,
-        footer,
-        fly,
-        locale,
+        palette: opts.palette,
+        bubble: own_bubble_width(opts.palette, ui.available_width()),
+        names: opts.names,
+        footer: opts.footer,
+        fly: opts.fly,
+        locale: opts.locale,
         cancelled: &cancelled,
     };
     let mut rest = uploads;
+    let mut first_run = true;
     while let Some(upload) = rest.first() {
         let members = upload.batch.map_or(1, |batch| {
             let together = |next: &&crate::model::Upload| next.batch == Some(batch);
@@ -74,12 +83,22 @@ pub(super) fn upload_rows(
         });
         let (run, after) = rest.split_at(members.max(1));
         rest = after;
-        ui.add_space(run_gap(look.palette));
+        if first_run && opts.lead_gap {
+            ui.add_space(run_gap(look.palette));
+        }
+        first_run = false;
+        if let Some(rows) = opts.rows {
+            rows.borrow_mut().push(ui.cursor().top());
+        }
         if run.len() > 1 {
             upload_album(ui, look, run);
         } else {
             upload_row(ui, look, upload);
         }
+    }
+    if opts.reserve_under_time {
+        let height = under_timestamp_height(ui, look.palette);
+        ui.allocate_space(vec2(ui.available_width(), height));
     }
     cancelled.get()
 }
@@ -353,11 +372,14 @@ pub(super) fn sticker_texture(
     Some((poll.texture_id()?, poll.size()?))
 }
 
+/// How long after an upload was last drawn its archived message may take its
+/// place without popping in or losing its in-flight carry.
+pub(super) const UPLOAD_HANDOFF: f64 = STICKER_HANDOFF;
+
 /// A sticker on its way: drawn where its message will be, at the right edge
-/// without a bubble, faded a little with a turning ring beside it, whose X
-/// stops it. It pops
-/// out of its bottom right corner as a sent bubble does, once; its message
-/// carries that pop on when it takes the sticker's place.
+/// without a bubble, faded a little with a turning ring beside it once landed,
+/// whose X stops it. It flies from the clicked sticker tile (or the composer
+/// field) on the same spring as a sent text message.
 pub(super) fn upload_sticker(
     ui: &mut egui::Ui,
     look: UploadLook<'_>,
@@ -368,78 +390,85 @@ pub(super) fn upload_sticker(
     let square = Vec2::splat(STICKER_SIDE);
     let texture = sticker_texture(ui, path, Rect::from_min_size(ui.cursor().min, square));
     let size = texture.map_or(square, |(_, natural)| fit_sticker(natural.x, natural.y));
+    let now = ui.input(|input| input.time);
+    let start = crate::ui::swipe::mark(ui);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), Sense::hover());
     let rest = Rect::from_min_size(pos2(row.right() - size.x, row.top()), size);
-    let now = ui.input(|input| input.time);
     let id = ui.id().with(("upload-sticker", upload.id));
-    let since = ui.ctx().data_mut(|data| *data.get_temp_mut_or(id, now));
+    let first_sight = ui.ctx().data(|data| data.get_temp::<bool>(id)).is_none();
+    ui.ctx().data_mut(|data| {
+        data.insert_temp(id, true);
+    });
+    if first_sight
+        && look.fly
+        && !has_sticker_flight(ui.ctx(), &upload.chat, upload.id)
+        && let Some(pill) = ui.ctx().data(|data| data.get_temp::<Rect>(composer_pill_id()))
+    {
+        record_sticker_flight(ui.ctx(), &upload.chat, pill);
+    }
+    let flight = look.fly.then(|| take_flight(ui.ctx(), upload, now)).flatten();
     ui.ctx().data_mut(|data| {
         data.insert_temp(
             sticker_seen_id(&upload.chat),
-            StickerSeen { since, drawn: now },
+            StickerSeen {
+                since: f64::NEG_INFINITY,
+                drawn: now,
+            },
         );
     });
-    let elapsed = now - since;
-    let settled = crate::motion::reduced(ui.ctx()) || POP.settled(elapsed);
-    let (scale, opacity) = if settled {
-        (1.0, 1.0)
-    } else {
-        crate::motion::request_frame(ui.ctx());
-        (pop_scale(elapsed), pop_opacity(elapsed))
-    };
-    let pop = scale_about(rest.right_bottom(), scale);
-    let rect = pop.mul_rect(rest);
     let painter = ui.painter_at(row.expand(4.0));
     match texture {
         Some((texture, _)) => {
             painter.image(
                 texture,
-                rect,
+                rest,
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                Color32::WHITE.gamma_multiply((1.0 - STICKER_WAITING_FADE) * opacity),
+                Color32::WHITE.gamma_multiply(1.0 - STICKER_WAITING_FADE),
             );
         }
         None => {
-            painter.rect_filled(rect, theme::RADIUS, palette.surface.gamma_multiply(opacity));
+            painter.rect_filled(rest, theme::RADIUS, palette.surface);
             theme::paint_icon(
                 ui,
                 Icon::Sticker,
-                Rect::from_center_size(rect.center(), Vec2::splat(28.0 * scale)),
-                28.0 * scale,
-                palette.secondary.gamma_multiply(opacity),
+                Rect::from_center_size(rest.center(), Vec2::splat(28.0)),
+                28.0,
+                palette.secondary,
             );
         }
     }
-    // The ring shows only once the sticker has settled into its place. While
-    // it is still popping in, a spinner turning on its corner reads as a
-    // second animation and hides the one that is already carrying it there.
-    if settled {
-        // Waiting for the phone's servers, so a ring turns without a number.
-        let chip = Rect::from_min_size(
-            rect.right_bottom() - Vec2::splat(STICKER_CHIP + 4.0),
-            Vec2::splat(STICKER_CHIP),
-        );
-        let lit = cancel_target(ui, look, upload, chip.center(), STICKER_CHIP);
-        painter.circle_filled(
-            chip.center(),
-            STICKER_CHIP / 2.0,
-            Color32::from_black_alpha(((120.0 + 60.0 * lit) * opacity) as u8),
-        );
-        progress_ring(
-            ui,
-            chip.center(),
-            STICKER_CHIP / 2.0 - 3.0,
-            None,
-            Color32::WHITE.gamma_multiply(opacity),
-        );
-        theme::paint_icon(
-            ui,
-            Icon::X,
-            Rect::from_center_size(chip.center(), Vec2::splat(13.0)),
-            13.0,
-            Color32::WHITE.gamma_multiply(opacity),
-        );
+    if let Some((from, started)) = flight {
+        fly_from_composer(ui, start, &upload.chat, from, rest, now - started);
+        return;
     }
+    // The ring shows only once the sticker has settled into its place. While
+    // it is still flying in, a spinner turning on its corner reads as a
+    // second animation and hides the one that is already carrying it there.
+    // Waiting for the phone's servers, so a ring turns without a number.
+    let chip = Rect::from_min_size(
+        rest.right_bottom() - Vec2::splat(STICKER_CHIP + 4.0),
+        Vec2::splat(STICKER_CHIP),
+    );
+    let lit = cancel_target(ui, look, upload, chip.center(), STICKER_CHIP);
+    painter.circle_filled(
+        chip.center(),
+        STICKER_CHIP / 2.0,
+        Color32::from_black_alpha((120.0 + 60.0 * lit) as u8),
+    );
+    progress_ring(
+        ui,
+        chip.center(),
+        STICKER_CHIP / 2.0 - 3.0,
+        None,
+        Color32::WHITE,
+    );
+    theme::paint_icon(
+        ui,
+        Icon::X,
+        Rect::from_center_size(chip.center(), Vec2::splat(13.0)),
+        13.0,
+        Color32::WHITE,
+    );
 }
 
 /// The bubble of an upload, at the right edge, `eased` of the way into place.
@@ -1529,16 +1558,23 @@ pub(super) fn paint_tile_ghosts(
     ui.add_space(card.height);
 }
 
-/// An attachment just sent from a chat's composer or its chat bubble, on
-/// its way from its tile to its row in that window's transcript.
+/// Which kind of upload an [`AttachmentFlight`] belongs to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum FlightTarget {
+    Staged(crate::app::AttachmentId),
+    Sticker(Option<crate::model::UploadId>),
+}
+
+/// An attachment or sticker just sent from a chat's composer, picker, or chat
+/// bubble, on its way from its tile to its row in that window's transcript.
 #[derive(Clone)]
 pub(super) struct AttachmentFlight {
     pub(super) chat: String,
     /// The window it flies in: the main window and a chat bubble's may
     /// show the same chat, and only the one it was sent from flies it.
     pub(super) viewport: egui::ViewportId,
-    pub(super) staged: crate::app::AttachmentId,
-    /// Where its picture or card was drawn in the strip, on screen.
+    pub(super) target: FlightTarget,
+    /// Where its picture, card, or sticker tile was drawn, on screen.
     pub(super) from: Rect,
     pub(super) sent: f64,
     /// Unix seconds at the send, to tell its message from older fresh ones.
@@ -1568,9 +1604,48 @@ pub(super) const FLIGHT_WAIT: f64 = 3.0;
 pub(super) fn flight_kept(flight: &AttachmentFlight, now: f64) -> bool {
     match flight.started {
         None => now - flight.sent < FLIGHT_WAIT,
-        Some(_) if flight.message.is_none() && now - flight.drawn > TYPING_HANDOFF => false,
+        Some(_) if flight.message.is_none() && now - flight.drawn > UPLOAD_HANDOFF => false,
         Some(started) => !send_settled(now - started),
     }
+}
+
+/// Starts a flight for a sticker sent to `chat` from `from` (the clicked
+/// sticker tile in the picker, or the composer pill as fallback).
+pub(crate) fn record_sticker_flight(ctx: &egui::Context, chat: &str, from: Rect) {
+    let now = ctx.input(|input| input.time);
+    let wall = crate::util::now();
+    let viewport = ctx.viewport_id();
+    let flight = AttachmentFlight {
+        chat: chat.to_owned(),
+        viewport,
+        target: FlightTarget::Sticker(None),
+        from,
+        sent: now,
+        wall,
+        started: None,
+        drawn: now,
+        live: true,
+        message: None,
+    };
+    ctx.data_mut(|data| {
+        let known = data.get_temp_mut_or_default::<Flights>(attachment_flights_id());
+        known.retain(|flight| flight_kept(flight, now));
+        known.push(flight);
+    });
+}
+
+fn has_sticker_flight(ctx: &egui::Context, chat: &str, upload: crate::model::UploadId) -> bool {
+    let viewport = ctx.viewport_id();
+    ctx.data(|data| data.get_temp::<Flights>(attachment_flights_id()))
+        .is_some_and(|flights| {
+            flights.iter().any(|flight| {
+                flight.chat == chat
+                    && flight.viewport == viewport
+                    && flight.message.is_none()
+                    && (matches!(flight.target, FlightTarget::Sticker(None))
+                        || matches!(flight.target, FlightTarget::Sticker(Some(id)) if id == upload))
+            })
+        })
 }
 
 /// Starts a flight for each attachment staged in `chat`'s composer as it is
@@ -1606,7 +1681,7 @@ pub(crate) fn start_flights(
         .map(|&(staged, from)| AttachmentFlight {
             chat: chat.to_owned(),
             viewport,
-            staged,
+            target: FlightTarget::Staged(staged),
             from,
             sent: now,
             wall,
@@ -1630,9 +1705,15 @@ pub(super) fn note_live_flights(ctx: &egui::Context, chat: &str, uploads: &[crat
     ctx.data_mut(|data| {
         let flights = data.get_temp_mut_or_default::<Flights>(attachment_flights_id());
         for flight in flights.iter_mut().filter(|flight| flight.chat == chat) {
-            flight.live = uploads
-                .iter()
-                .any(|upload| upload.staged == Some(flight.staged));
+            flight.live = match flight.target {
+                FlightTarget::Staged(staged) => uploads
+                    .iter()
+                    .any(|upload| upload.staged == Some(staged)),
+                FlightTarget::Sticker(Some(id)) => uploads.iter().any(|upload| upload.id == id),
+                FlightTarget::Sticker(None) => uploads
+                    .iter()
+                    .any(|upload| upload.kind == crate::model::UploadKind::Sticker),
+            };
         }
         flights.retain(|flight| flight_kept(flight, now));
     });
@@ -1645,7 +1726,10 @@ pub(super) fn flying_attachments(ctx: &egui::Context, chat: &str) -> Vec<crate::
         .unwrap_or_default()
         .into_iter()
         .filter(|flight| flight.chat == chat && flight_kept(flight, now))
-        .map(|flight| flight.staged)
+        .filter_map(|flight| match flight.target {
+            FlightTarget::Staged(staged) => Some(staged),
+            FlightTarget::Sticker(_) => None,
+        })
         .collect()
 }
 
@@ -1656,17 +1740,36 @@ pub(super) fn take_flight(
     upload: &crate::model::Upload,
     now: f64,
 ) -> Option<(Rect, f64)> {
-    let staged = upload.staged?;
     let viewport = ctx.viewport_id();
     ctx.data_mut(|data| {
         let flights = data.get_temp_mut_or_default::<Flights>(attachment_flights_id());
-        let ours = |flight: &&mut AttachmentFlight| {
-            flight.chat == upload.chat
-                && flight.viewport == viewport
-                && flight.staged == staged
-                && flight.message.is_none()
+        let flight = if upload.kind == crate::model::UploadKind::Sticker {
+            let claimed = flights.iter().position(|flight| {
+                flight.chat == upload.chat
+                    && flight.viewport == viewport
+                    && flight.message.is_none()
+                    && flight.target == FlightTarget::Sticker(Some(upload.id))
+            });
+            let index = claimed.or_else(|| {
+                flights.iter().position(|flight| {
+                    flight.chat == upload.chat
+                        && flight.viewport == viewport
+                        && flight.message.is_none()
+                        && flight.target == FlightTarget::Sticker(None)
+                })
+            })?;
+            let flight = &mut flights[index];
+            flight.target = FlightTarget::Sticker(Some(upload.id));
+            flight
+        } else {
+            let staged = upload.staged?;
+            flights.iter_mut().rev().find(|flight| {
+                flight.chat == upload.chat
+                    && flight.viewport == viewport
+                    && flight.target == FlightTarget::Staged(staged)
+                    && flight.message.is_none()
+            })?
         };
-        let flight = flights.iter_mut().rev().find(ours)?;
         let started = *flight.started.get_or_insert(now);
         flight.drawn = now;
         let flying = !send_settled(now - started);
@@ -1681,13 +1784,14 @@ pub(super) fn upload_seen_id(chat: &str) -> egui::Id {
 }
 
 /// Whether `message` is one of ours that went as an upload drawn as a row:
-/// a picture, a clip, a file or a sound that is not a voice message.
+/// a picture, a clip, a file, a sticker, or a sound that is not a voice message.
 pub(super) fn sent_attachment(message: &Message) -> bool {
     matches!(
         message.content,
         Content::Image { .. }
             | Content::Video { note: false, .. }
             | Content::Document { .. }
+            | Content::Sticker { .. }
             | Content::Audio {
                 voice_note: false,
                 ..
@@ -1738,6 +1842,7 @@ pub(super) fn carried_flight(
     if !message.from_me || !sent_attachment(message) || album_id(message).is_some() {
         return None;
     }
+    let is_sticker = matches!(message.content, Content::Sticker { .. });
     let viewport = ctx.viewport_id();
     ctx.data_mut(|data| {
         let flights = data.get_temp_mut_or_default::<Flights>(attachment_flights_id());
@@ -1752,7 +1857,8 @@ pub(super) fn carried_flight(
                 && flight.message.is_none()
                 && !flight.live
                 && flight.started.is_some()
-                && now - flight.drawn <= TYPING_HANDOFF
+                && matches!(flight.target, FlightTarget::Sticker(_)) == is_sticker
+                && now - flight.drawn <= UPLOAD_HANDOFF
                 && message.timestamp >= flight.wall - 1
         };
         let index = flights

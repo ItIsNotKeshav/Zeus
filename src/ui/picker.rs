@@ -1219,7 +1219,7 @@ const SHELF_TAB: f32 = 34.0;
 struct StickerChoices {
     /// The "+" tile: make a sticker from a file.
     create: bool,
-    send: Option<PathBuf>,
+    send: Option<(PathBuf, Rect)>,
     save: Option<PathBuf>,
     forget: Option<PathBuf>,
     /// Taking a sticker out of Recent.
@@ -1520,7 +1520,17 @@ fn sticker_tab(app: &mut App, ui: &mut egui::Ui, palette: &Palette) {
     if choices.create {
         app.actions.push(Action::PickStickerPicture);
     }
-    if let Some(path) = choices.send {
+    if let Some((path, rect)) = choices.send {
+        if app.picture_edit.is_none()
+            && !crate::motion::reduced(ui.ctx())
+            && let Some(chat) = app
+                .bubbles
+                .picker
+                .as_deref()
+                .or(app.open_chat.as_deref())
+        {
+            super::conversation::record_sticker_flight(ui.ctx(), chat, rect);
+        }
         app.actions.push(Action::SendSticker(path));
     }
     if let Some(path) = choices.save {
@@ -1836,7 +1846,7 @@ fn sticker_grid(
                     .clicked()
                     && path.extension().is_none_or(|extension| extension != "was")
                 {
-                    choices.send = Some(path.clone());
+                    choices.send = Some((path.clone(), rect));
                 }
             }
         });
