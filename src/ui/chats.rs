@@ -1197,53 +1197,13 @@ fn lock_button(app: &mut App, ui: &mut egui::Ui, macos: bool) {
     }
 }
 
-/// The accent arrow among the header's buttons while a release is waiting,
-/// as the rail's update ellipse was: it opens that release's page, where the
-/// update is downloaded. It keeps the rail's id, so tests find it either way.
+/// The accent arrow among the header's buttons while a release is waiting.
 fn update_button(app: &mut App, ui: &mut egui::Ui) {
-    let Some(release) = app.update.clone() else {
-        return;
-    };
-    let palette = app.palette;
     let (rect, _) = ui.allocate_exact_size(
         Vec2::splat(HEADER_ICON + theme::ICON_BUTTON_PAD),
         Sense::hover(),
     );
-    let response = ui
-        .interact(rect, super::rail::update_id(), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    theme::reveal_focus(&response);
-    let locale = app.locale;
-    let label = crate::i18n::gettext(locale, "Update available, version {current} to {next}")
-        .replace("{current}", env!("CARGO_PKG_VERSION"))
-        .replace("{next}", &release.version);
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), &label)
-    });
-    if ui.is_rect_visible(rect) {
-        let lit = theme::animate(
-            ui.ctx(),
-            response.id.with("update-hover"),
-            response.hovered() || response.has_focus(),
-            theme::MOTION_QUICK,
-        );
-        let fill = palette.accent_fill.lerp_to_gamma(palette.accent_hover, lit);
-        let scale = if response.is_pointer_button_down_on() {
-            0.92
-        } else {
-            1.0
-        };
-        let ellipse = Rect::from_center_size(rect.center(), vec2(28.0, 22.0) * scale);
-        ui.painter().add(egui::Shape::ellipse_filled(
-            ellipse.center(),
-            ellipse.size() * 0.5,
-            fill,
-        ));
-        theme::paint_icon(ui, Icon::ArrowUp, ellipse, 14.0 * scale, palette.on_accent);
-    }
-    if response.on_hover_text(label).clicked() {
-        app.actions.push(Action::OpenUrl(release.url));
-    }
+    super::rail::update_shortcut(app, ui, rect);
 }
 
 /// How wide `buttons` are drawn, with the spacing between them.
