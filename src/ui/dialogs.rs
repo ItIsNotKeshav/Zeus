@@ -12,6 +12,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
     if app.dialog != Some(Dialog::StickerMaker) {
         release_sticker_maker(ctx);
     }
+    if !matches!(app.dialog, Some(Dialog::MemberTag(_))) {
+        ctx.data_mut(|data| {
+            data.remove::<(String, String)>(egui::Id::new("member-tag-primed"));
+        });
+    }
     let Some(dialog) = app.dialog.clone() else {
         return;
     };
@@ -83,6 +88,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::AddGroupMembers(_) => 420.0,
                 Dialog::ConfirmResetInviteLink(_)
                 | Dialog::ConfirmRemoveMember { .. }
+                | Dialog::MemberTag(_)
                 | Dialog::ConfirmJoinCallLink { .. } => 380.0,
             });
             ui.spacing_mut().item_spacing.y = 8.0;
@@ -158,6 +164,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 Dialog::ConfirmRemoveMember { chat, member } => {
                     confirm_remove_member(app, ui, &chat, &member)
                 }
+                Dialog::MemberTag(chat) => member_tag(app, ui, &chat),
                 Dialog::ConfirmJoinCallLink { token, video } => {
                     confirm_join_call_link(app, ui, token, video)
                 }
@@ -2586,6 +2593,239 @@ fn confirm_remove_member(app: &mut App, ui: &mut egui::Ui, chat: &str, member: &
             change: crate::group_admin::MemberChange::Remove,
         },
     );
+}
+
+/// The Member Tag dialog's text field, for focus and interaction tests.
+pub fn member_tag_field_id() -> egui::Id {
+    egui::Id::new("member-tag-field")
+}
+
+/// The Member Tag dialog's Save button, for interaction tests.
+pub fn member_tag_save_button_id() -> egui::Id {
+    egui::Id::new("member-tag-save")
+}
+
+/// The Member Tag dialog's Remove button, for interaction tests.
+pub fn member_tag_remove_button_id() -> egui::Id {
+    egui::Id::new("member-tag-remove")
+}
+
+/// Adds, edits or removes our own per-group member tag, scoped to one account
+/// and group.
+fn member_tag(app: &mut App, ui: &mut egui::Ui, chat: &str) {
+    let (eligible, existing, group_name) = {
+        let ours = app.our_ids();
+        match app.chat(chat) {
+            Some(row) if row.can_edit_member_tag(&ours) => (
+                true,
+                row.own_member_tag(&ours).map(str::to_owned),
+                app.chat_title(row),
+            ),
+            _ => (false, None, String::new()),
+        }
+    };
+    if !eligible {
+        app.actions.push(Action::CloseDialog);
+        return;
+    }
+    let palette = app.palette;
+    let locale = app.locale;
+    let saving = app.member_tag_saving.contains(chat);
+    let mut draft = match app.member_tag_draft.take() {
+        Some(draft) if draft.chat == chat => draft,
+        _ => crate::app::MemberTagDraft {
+            chat: chat.to_owned(),
+            text: existing.clone().unwrap_or_default(),
+            error: None,
+        },
+    };
+    let heading = if existing.is_some() {
+        crate::i18n::gettext(locale, "Edit member tag")
+    } else {
+        crate::i18n::gettext(locale, "Add member tag")
+    };
+    title(ui, app, heading.as_ref());
+    theme::paragraph(
+        ui,
+        crate::i18n::gettext(
+            locale,
+            "Your tag shows your role in {group}. Current and future members of this group can see it.",
+        )
+        .replace("{group}", &group_name),
+        theme::regular(theme::TEXT_CONTROL),
+        palette.secondary,
+    );
+    ui.add_space(crate::theme::SPACE_XS);
+
+    let field_id = member_tag_field_id();
+    // Capture Enter before TextEdit consumes it while surrendering focus.
+    let mut submit = !saving
+        && ui.memory(|memory| memory.has_focus(field_id))
+        && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+
+    let before = draft.text.clone();
+    let format = egui::TextFormat::simple(theme::regular(theme::TEXT_BODY), palette.text);
+    let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap: f32| {
+        crate::bidi::layout_field(ui, text.as_str(), &format, wrap)
+    };
+    let align = if crate::bidi::base_rtl(&draft.text) {
+        Align::RIGHT
+    } else {
+        Align::LEFT
+    };
+    let typed = draft.text.chars().count();
+    let counter_color = if typed > crate::model::MEMBER_TAG_LIMIT {
+        palette.danger
+    } else {
+        palette.dim
+    };
+    let hint = crate::i18n::gettext(locale, "Member tag");
+    let field = Frame::new()
+        .fill(palette.surface)
+        .corner_radius(CornerRadius::same(theme::RADIUS))
+        .inner_margin(Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let counter = widgets::line(
+                    ui,
+                    &format!("{typed}/{}", crate::model::MEMBER_TAG_LIMIT),
+                    theme::regular(theme::TEXT_CAPTION),
+                    counter_color,
+                    60.0,
+                    1,
+                );
+                let width = (ui.available_width() - counter.size().x - 8.0).max(40.0);
+                let response = ui.add_enabled(
+                    !saving,
+                    egui::TextEdit::singleline(&mut draft.text)
+                        .id(field_id)
+                        .hint_text(
+                            egui::RichText::new(hint.as_ref())
+                                .color(palette.dim)
+                                .font(theme::regular(theme::TEXT_BODY)),
+                        )
+                        .font(theme::regular(theme::TEXT_BODY))
+                        .text_color(palette.text)
+                        .frame(Frame::NONE)
+                        .char_limit(crate::model::MEMBER_TAG_LIMIT)
+                        .desired_width(width)
+                        .horizontal_align(align)
+                        .layouter(&mut layouter),
+                );
+                let (spot, _) = ui.allocate_exact_size(counter.size(), Sense::hover());
+                counter.paint(ui, spot.min, counter_color);
+                response
+            })
+            .inner
+        });
+    theme::focus_outline(
+        ui,
+        field.inner.id,
+        field.response.rect,
+        f32::from(theme::RADIUS),
+    );
+    let scope = (app.account().id.as_str().to_owned(), chat.to_owned());
+    let primed = egui::Id::new("member-tag-primed");
+    if !saving && ui.data(|data| data.get_temp::<(String, String)>(primed).as_ref() != Some(&scope))
+    {
+        ui.data_mut(|data| data.insert_temp(primed, scope));
+        field.inner.request_focus();
+    }
+    if draft.text != before {
+        draft.error = None;
+    }
+
+    let validation = crate::group_admin::validate_member_tag(&draft.text);
+    let valid_tag = match &validation {
+        Ok(Some(tag)) => Some(tag.as_str()),
+        _ => None,
+    };
+    let can_save = !saving && valid_tag.is_some_and(|tag| existing.as_deref() != Some(tag));
+
+    if let Err(error) = validation {
+        theme::paragraph(
+            ui,
+            error.message(locale),
+            theme::regular(theme::TEXT_CAPTION),
+            palette.danger,
+        );
+    } else if let Some(error) = &draft.error {
+        theme::paragraph(
+            ui,
+            error.as_str(),
+            theme::regular(theme::TEXT_CAPTION),
+            palette.danger,
+        );
+    } else {
+        theme::paragraph(
+            ui,
+            crate::i18n::gettext(
+                locale,
+                "Up to {count} characters. Special characters, checkmarks, and links cannot be used.",
+            )
+            .replace("{count}", &crate::model::MEMBER_TAG_LIMIT.to_string()),
+            theme::regular(theme::TEXT_CAPTION),
+            palette.dim,
+        );
+    }
+    ui.add_space(crate::theme::SPACE_S);
+
+    let mut remove = false;
+    let save_label = if saving {
+        crate::i18n::gettext(locale, "Saving…")
+    } else {
+        crate::i18n::gettext(locale, "Save")
+    };
+    let cancel_label = crate::i18n::gettext(locale, "Cancel");
+    ui.horizontal(|ui| {
+        if existing.is_some() {
+            let remove_label = crate::i18n::gettext(locale, "Remove");
+            let button = ui
+                .add_enabled_ui(!saving, |ui| {
+                    theme::soft_button(ui, &palette, None, remove_label.as_ref(), false)
+                })
+                .inner;
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(member_tag_remove_button_id(), button.rect));
+            if button.clicked() {
+                remove = true;
+            }
+        } else {
+            ui.ctx()
+                .data_mut(|data| data.remove::<Rect>(member_tag_remove_button_id()));
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let save_button = ui
+                .add_enabled_ui(can_save, |ui| {
+                    theme::pill_button(ui, &palette, save_label.as_ref(), true)
+                })
+                .inner;
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(member_tag_save_button_id(), save_button.rect));
+            submit |= save_button.clicked();
+            if theme::pill_button(ui, &palette, cancel_label.as_ref(), false).clicked() {
+                app.actions.push(Action::CloseDialog);
+            }
+        });
+    });
+
+    let tag_to_save = if submit && can_save {
+        valid_tag.map(str::to_owned)
+    } else {
+        None
+    };
+    app.member_tag_draft = Some(draft);
+    if remove {
+        app.actions.push(Action::SetMemberTag {
+            chat: chat.to_owned(),
+            tag: None,
+        });
+    } else if let Some(tag) = tag_to_save {
+        app.actions.push(Action::SetMemberTag {
+            chat: chat.to_owned(),
+            tag: Some(tag),
+        });
+    }
 }
 
 /// A destructive button and Cancel, at the right.

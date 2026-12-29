@@ -53,6 +53,7 @@ const PERMISSIONS_STOP: u8 = 11;
 const ADD_MEMBERS_STOP: u8 = 12;
 const COPY_LINK_STOP: u8 = 13;
 const RESET_LINK_STOP: u8 = 14;
+const MEMBER_TAG_STOP: u8 = 15;
 const TAB_STOP: u8 = 20;
 const LEAVE_STOP: u8 = 30;
 const RETRY_STOP: u8 = 31;
@@ -198,7 +199,7 @@ fn members_open_id() -> egui::Id {
 }
 
 /// What is typed in the member search, for the chat shown.
-fn member_filter_id() -> egui::Id {
+pub(crate) fn member_filter_id() -> egui::Id {
     egui::Id::new("chat-info-member-filter")
 }
 
@@ -503,6 +504,8 @@ struct Shown {
     can_add: bool,
     can_share_link: bool,
     can_manage: bool,
+    can_edit_member_tag: bool,
+    own_member_tag: Option<String>,
     muted_until: Option<i64>,
     muted: bool,
     /// A group's description, when it has one.
@@ -542,6 +545,8 @@ impl Shown {
             can_add: chat.can_add_members(),
             can_share_link: chat.can_share_invite_link(),
             can_manage: chat.can_manage_group(),
+            can_edit_member_tag: chat.can_edit_member_tag(&ours),
+            own_member_tag: chat.own_member_tag(&ours).map(str::to_owned),
             muted_until: chat.muted_until,
             muted: chat.muted(crate::util::now()),
             description: chat
@@ -1351,14 +1356,33 @@ fn members(app: &mut App, ui: &mut egui::Ui, group: &Shown) {
         invite_link(app, ui, id, group.can_manage);
         ui.add_space(crate::theme::SPACE_XS);
     }
+    if group.can_edit_member_tag {
+        let response = member_tag_row(app, ui, group.own_member_tag.as_deref(), MEMBER_TAG_STOP);
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(member_tag_row_id(), response.rect));
+        if response.clicked() {
+            app.actions
+                .push(Action::ShowDialog(Dialog::MemberTag(id.to_owned())));
+        }
+        ui.add_space(crate::theme::SPACE_XS);
+    } else {
+        ui.ctx()
+            .data_mut(|data| data.remove::<Rect>(member_tag_row_id()));
+    }
     let roles = app
         .chat(id)
         .map(crate::group_admin::Roles::of)
+        .unwrap_or_default();
+    let member_tags: std::collections::BTreeMap<String, String> = app
+        .chat(id)
+        .and_then(|chat| chat.group_settings.as_ref())
+        .map(|settings| settings.member_tags.clone())
         .unwrap_or_default();
     let ours: Vec<String> = app.our_ids().into_iter().map(str::to_owned).collect();
     let ours: Vec<&str> = ours.iter().map(String::as_str).collect();
     let locale = app.locale;
     let mut chosen: Option<(String, crate::group_admin::MemberChange)> = None;
+    let mut edit_tag = false;
     if members.len() > SEARCH_FROM {
         let width = ui.available_width();
         widgets::search_field(
@@ -1379,6 +1403,9 @@ fn members(app: &mut App, ui: &mut egui::Ui, group: &Shown) {
         .filter(|(member, name)| {
             needle.is_empty()
                 || name.to_lowercase().contains(&needle)
+                || member_tags
+                    .get(member)
+                    .is_some_and(|tag| tag.to_lowercase().contains(&needle))
                 || crate::model::phone_of(member).is_some_and(|phone| phone.contains(&needle))
         })
         .collect();
@@ -1397,7 +1424,13 @@ fn members(app: &mut App, ui: &mut egui::Ui, group: &Shown) {
                 ui.allocate_exact_size(vec2(ui.available_width(), MEMBER_HEIGHT), Sense::click());
             response
                 .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
-            let mine = app.me.as_deref() == Some(member.as_str());
+            let mine = ours.contains(&member.as_str());
+            let edit_own_tag = mine && group.can_edit_member_tag;
+            let clickable = !mine || edit_own_tag;
+            if mine {
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(own_member_row_id(), rect));
+            }
             let admin = roles.is_admin(member);
             let changes = roles.changes(member, &ours);
             // The menu's button sits at the row's end, over the row.
@@ -1427,7 +1460,7 @@ fn members(app: &mut App, ui: &mut egui::Ui, group: &Shown) {
             if ui.is_rect_visible(rect) {
                 // The chat list's own hover, reaching a little past the
                 // margin the avatars line up on.
-                if response.hovered() && !mine {
+                if response.hovered() && clickable {
                     widgets::highlight_card(
                         ui,
                         &palette,
@@ -1489,9 +1522,25 @@ fn members(app: &mut App, ui: &mut egui::Ui, group: &Shown) {
                 }
                 let left = rect.left() + 54.0;
                 let width = (end - left).max(20.0);
-                let subtitle = crate::model::phone_of(member)
-                    .filter(|_| !name.starts_with('+'))
-                    .map(crate::util::phone);
+                let member_tag = member_tags
+                    .get(member.as_str())
+                    .map(|tag| crate::group_admin::sanitize_member_tag_display(tag))
+                    .filter(|tag| !tag.is_empty());
+                let (subtitle, subtitle_color) = if let Some(tag) = member_tag {
+                    (Some(tag), palette.secondary)
+                } else if edit_own_tag {
+                    (
+                        Some(crate::i18n::gettext(locale, "Add member tag").into_owned()),
+                        palette.accent,
+                    )
+                } else {
+                    (
+                        crate::model::phone_of(member)
+                            .filter(|_| !name.starts_with('+'))
+                            .map(crate::util::phone),
+                        palette.dim,
+                    )
+                };
                 let line = widgets::line(
                     ui,
                     name,
@@ -1511,11 +1560,11 @@ fn members(app: &mut App, ui: &mut egui::Ui, group: &Shown) {
                         ui,
                         &subtitle,
                         theme::regular(theme::TEXT_CAPTION),
-                        palette.dim,
+                        subtitle_color,
                         width,
                         1,
                     );
-                    detail.paint(ui, pos2(left, rect.center().y + 2.0), palette.dim);
+                    detail.paint(ui, pos2(left, rect.center().y + 2.0), subtitle_color);
                 }
             }
             // The menu opens from its button or a right-click on the row.
@@ -1536,13 +1585,17 @@ fn members(app: &mut App, ui: &mut egui::Ui, group: &Shown) {
                         });
                 }
             }
-            let response = if mine {
-                response
-            } else {
+            let response = if clickable {
                 response.on_hover_cursor(egui::CursorIcon::PointingHand)
+            } else {
+                response
             };
             if response.clicked() {
-                open = Some(member.clone());
+                if edit_own_tag {
+                    edit_tag = true;
+                } else if !mine {
+                    open = Some(member.clone());
+                }
             }
         }
     });
@@ -1594,8 +1647,12 @@ fn members(app: &mut App, ui: &mut egui::Ui, group: &Shown) {
             },
         });
     }
+    if edit_tag {
+        app.actions
+            .push(Action::ShowDialog(Dialog::MemberTag(id.to_owned())));
+    }
     if let Some(member) = open
-        && Some(member.as_str()) != app.me.as_deref()
+        && !ours.contains(&member.as_str())
     {
         app.actions.push(Action::OpenInfo(member));
     }
@@ -3047,6 +3104,83 @@ pub fn domain(url: &str) -> String {
     }
 }
 
+/// The "Add member tag" / "Edit member tag" row at the top of the Members
+/// section, showing the current tag when one is set.
+fn member_tag_row(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    current: Option<&str>,
+    stop: u8,
+) -> egui::Response {
+    let palette = app.palette;
+    let subtitle = current
+        .map(crate::group_admin::sanitize_member_tag_display)
+        .filter(|tag| !tag.is_empty());
+    let label = if subtitle.is_some() {
+        crate::i18n::gettext(app.locale, "Edit member tag")
+    } else {
+        crate::i18n::gettext(app.locale, "Add member tag")
+    };
+    let height = if subtitle.is_some() { 48.0 } else { 40.0 };
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let response = response.tab_stop(Stop::InfoControl(stop));
+    theme::reveal_focus(&response);
+    theme::focus_outline(ui, response.id, rect, 6.0);
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label.as_ref()));
+    if ui.is_rect_visible(rect) {
+        if response.hovered() {
+            ui.painter()
+                .rect_filled(rect.expand2(vec2(6.0, 0.0)), 6.0, palette.surface_hover);
+        }
+        let tile =
+            Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), Vec2::splat(32.0));
+        ui.painter()
+            .circle_filled(tile.center(), 16.0, palette.accent.gamma_multiply(0.16));
+        theme::paint_icon(ui, Icon::Tag, tile, 17.0, palette.accent);
+        let width = (rect.width() - 70.0).max(20.0);
+        let line = widgets::line(
+            ui,
+            label.as_ref(),
+            theme::medium(theme::TEXT_BODY),
+            palette.text,
+            width,
+            1,
+        );
+        if let Some(subtitle) = subtitle {
+            let detail = widgets::line(
+                ui,
+                &subtitle,
+                theme::regular(theme::TEXT_CAPTION),
+                palette.secondary,
+                width,
+                1,
+            );
+            let total_h = line.size().y + 1.0 + detail.size().y;
+            let top = rect.center().y - total_h / 2.0;
+            line.paint(ui, pos2(tile.right() + 10.0, top), palette.text);
+            detail.paint(
+                ui,
+                pos2(tile.right() + 10.0, top + line.size().y + 1.0),
+                palette.secondary,
+            );
+        } else {
+            line.paint(
+                ui,
+                pos2(tile.right() + 10.0, rect.center().y - line.size().y / 2.0),
+                palette.text,
+            );
+        }
+        let chevron = Rect::from_center_size(
+            pos2(rect.right() - 15.0, rect.center().y),
+            Vec2::splat(18.0),
+        );
+        theme::paint_icon(ui, Icon::ChevronRight, chevron, 18.0, palette.dim);
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// A row that leads somewhere: an icon in a round tile, a label, and a
 /// chevron, as the panel's "Group permissions" and "Add members".
 fn nav_row(app: &mut App, ui: &mut egui::Ui, icon: Icon, label: &str, stop: u8) -> egui::Response {
@@ -3413,6 +3547,18 @@ pub fn permissions_row_id() -> egui::Id {
 /// Where the "Add members" row was drawn, for interaction tests.
 pub fn add_members_row_id() -> egui::Id {
     egui::Id::new("group-add-members-row")
+}
+
+/// Where the "Add member tag" / "Edit member tag" row was drawn, for
+/// interaction tests.
+pub fn member_tag_row_id() -> egui::Id {
+    egui::Id::new("group-member-tag-row")
+}
+
+/// Where our own member row was drawn in the group's members list, for
+/// interaction tests.
+pub fn own_member_row_id() -> egui::Id {
+    egui::Id::new("group-own-member-row")
 }
 
 /// Where the invite link block was drawn, for interaction tests.

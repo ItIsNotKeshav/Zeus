@@ -387,9 +387,98 @@ impl Worker {
         });
     }
 
+    /// Sets, edits, or clears (`None`) our own group-specific member tag
+    /// through whatsapp-rust's `groups().update_member_label`.
+    pub(super) fn set_member_tag(&mut self, chat: ChatId, tag: Option<String>) {
+        let tag = match tag {
+            None => None,
+            Some(raw) => match crate::group_admin::validate_member_tag(&raw) {
+                Ok(valid) => valid,
+                Err(_) => {
+                    return self.group_managed(
+                        chat,
+                        GroupAnswer::MemberTag {
+                            tag: Some(raw),
+                            updated_at: 0,
+                            result: Err(Failure::Failed),
+                        },
+                    );
+                }
+            },
+        };
+        let ours: Vec<&str> = [self.me_pn.as_deref(), self.me_lid.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect();
+        let Some(row) = self
+            .managed_group(&chat)
+            .filter(|row| row.can_edit_member_tag(&ours))
+        else {
+            return self.group_managed(
+                chat,
+                GroupAnswer::MemberTag {
+                    tag,
+                    updated_at: 0,
+                    result: Err(Failure::Refused),
+                },
+            );
+        };
+        if row.own_member_tag(&ours) == tag.as_deref() {
+            return self.emit(Event::MemberTagSaved {
+                chat,
+                tag,
+                result: Ok(()),
+            });
+        }
+        let (client, jid) = match self.group_link(&chat) {
+            Ok(link) => link,
+            Err(failure) => {
+                return self.group_managed(
+                    chat,
+                    GroupAnswer::MemberTag {
+                        tag,
+                        updated_at: 0,
+                        result: Err(failure),
+                    },
+                );
+            }
+        };
+        log::info!(
+            "{} a group member tag",
+            if tag.is_some() {
+                "updating"
+            } else {
+                "clearing"
+            }
+        );
+        let label = tag.clone().unwrap_or_default();
+        let updated_at = crate::util::now();
+        let commands = self.commands.clone();
+        let waker = self.waker.clone();
+        tokio::spawn(async move {
+            let result = client
+                .groups()
+                .update_member_label(jid, label)
+                .await
+                .map_err(|error| failure_of(&error));
+            let _ = commands.send(Command::GroupManaged {
+                chat,
+                answer: GroupAnswer::MemberTag {
+                    tag,
+                    updated_at,
+                    result,
+                },
+            });
+            waker.wake();
+        });
+    }
+
     /// Files what WhatsApp accepted and tells the window.
     pub(super) fn group_managed(&mut self, chat: ChatId, answer: GroupAnswer) {
-        if !matches!(answer, GroupAnswer::Link { .. }) {
+        if !matches!(
+            answer,
+            GroupAnswer::Link { .. } | GroupAnswer::MemberTag { .. }
+        ) {
             self.emit(Event::GroupSaving {
                 chat: chat.clone(),
                 saving: false,
@@ -400,11 +489,12 @@ impl Worker {
             GroupAnswer::Added { result, .. } => result.as_ref().err().copied(),
             GroupAnswer::Permission { result, .. } => result.as_ref().err().copied(),
             GroupAnswer::Member { result, .. } => result.as_ref().err().copied(),
+            GroupAnswer::MemberTag { result, .. } => result.as_ref().err().copied(),
             GroupAnswer::HistoryShared { .. } => None,
         };
         if let Some(failure) = refused {
             log::warn!("a group change did not happen ({})", failure.kind());
-            if failure == Failure::Refused {
+            if failure == Failure::Refused && ChatKind::from_id(&chat) == ChatKind::Group {
                 // Our rights changed without our knowing: learn them, so the
                 // panel stops offering what WhatsApp refuses.
                 self.request_group_info(&chat, true);
@@ -495,6 +585,15 @@ impl Worker {
                     change,
                     result,
                 });
+            }
+            GroupAnswer::MemberTag {
+                tag,
+                updated_at,
+                result,
+            } => {
+                let result =
+                    result.and_then(|()| self.member_tag_saved(&chat, tag.as_deref(), updated_at));
+                self.emit(Event::MemberTagSaved { chat, tag, result });
             }
         }
     }
@@ -610,6 +709,49 @@ impl Worker {
     fn bump_settings(&mut self, chat: &str) {
         *self.settings_generation.entry(chat.to_owned()).or_default() += 1;
     }
+
+    /// Files our own member tag once WhatsApp accepts it. If the local archive
+    /// write fails, refreshes group metadata to repair and surfaces the error
+    /// instead of reporting success against stale local state.
+    fn member_tag_saved(
+        &mut self,
+        chat: &str,
+        tag: Option<&str>,
+        updated_at: i64,
+    ) -> Result<(), Failure> {
+        let me = self.me();
+        let at = if updated_at > 0 {
+            updated_at
+        } else {
+            crate::util::now()
+        };
+        match self.archive.apply_member_tag_live(chat, &me, tag, at) {
+            Ok(changed) => {
+                if changed {
+                    self.emit_chat(chat);
+                }
+                Ok(())
+            }
+            Err(error) => {
+                log::warn!("could not save accepted group member tag locally: {error}");
+                if ChatKind::from_id(chat) == ChatKind::Group {
+                    self.request_group_info(chat, true);
+                }
+                Err(Failure::Failed)
+            }
+        }
+    }
+}
+
+fn participant_canonical_id(
+    participant: &whatsapp_rust::GroupParticipant,
+    lids: &HashMap<String, String>,
+) -> String {
+    participant
+        .phone_number
+        .as_ref()
+        .map(|jid| new_group::canonical_jid(jid, lids))
+        .unwrap_or_else(|| new_group::canonical_jid(&participant.jid, lids))
 }
 
 /// A group's permissions and admins from its metadata, members under
@@ -626,6 +768,7 @@ pub(super) fn settings_of(
         members_share_link: metadata.member_link_mode == Some(MemberLinkMode::AllMemberLink),
         members_share_history: metadata.member_share_history_mode
             == Some(MemberShareHistoryMode::AllMemberShare),
+        member_tags_enabled: metadata.participant_label_enabled,
         ..GroupSettings::default()
     };
     let since = crate::util::now() - crate::group_admin::NEWCOMER_SECS;
@@ -637,16 +780,21 @@ pub(super) fn settings_of(
             .filter(|details| details.group_history_sent != Some(true))
             .and_then(|details| i64::try_from(details.join_time?).ok())
             .filter(|joined| *joined >= since);
-        if joined.is_none() && !participant.is_admin() {
+        let label = participant
+            .details
+            .as_ref()
+            .and_then(|details| details.participant_label.as_deref())
+            .map(str::trim)
+            .filter(|text| !text.is_empty());
+        if joined.is_none() && label.is_none() && !participant.is_admin() {
             continue;
         }
-        let id = participant
-            .phone_number
-            .as_ref()
-            .map(|jid| new_group::canonical_jid(jid, lids))
-            .unwrap_or_else(|| new_group::canonical_jid(&participant.jid, lids));
+        let id = participant_canonical_id(participant, lids);
         if let Some(joined) = joined {
             settings.newcomers.push((id.clone(), joined));
+        }
+        if let Some(label) = label {
+            settings.member_tags.insert(id.clone(), label.to_owned());
         }
         if !participant.is_admin() {
             continue;
@@ -657,6 +805,41 @@ pub(super) fn settings_of(
         settings.admins.push(id);
     }
     settings
+}
+
+/// Extracts timestamped participant label observations (sets and explicit
+/// clears) from `GroupMetadata`. Participants whose metadata carries neither
+/// `participant_label` nor `participant_label_mtime` are omitted so absent
+/// server attributes do not erase E2EE member tags.
+pub(super) fn member_tag_updates_of(
+    metadata: &GroupMetadata,
+    lids: &HashMap<String, String>,
+) -> Vec<crate::archive::MemberTagUpdate> {
+    let mut updates = Vec::new();
+    for participant in &metadata.participants {
+        let Some(details) = participant.details.as_ref() else {
+            continue;
+        };
+        let raw_label = details.participant_label.as_deref();
+        let mtime = details.participant_label_mtime;
+        if raw_label.is_none() && mtime.is_none() {
+            continue;
+        }
+        let tag = raw_label
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+        let updated_at = mtime
+            .and_then(|ts| i64::try_from(ts).ok())
+            .map(seconds)
+            .unwrap_or(0);
+        updates.push(crate::archive::MemberTagUpdate {
+            member: participant_canonical_id(participant, lids),
+            tag,
+            updated_at,
+        });
+    }
+    updates
 }
 
 /// WhatsApp's per-person answers, under canonical chat ids.
@@ -710,17 +893,61 @@ fn approval_mode(on: bool) -> MembershipApprovalMode {
 
 /// What a failed group request comes to, in the window's terms.
 fn failure_of(error: &GroupError) -> Failure {
+    match error {
+        GroupError::Iq(iq) => iq_failure(iq),
+        // `update_member_label` sends through `send_message_impl` and wraps its
+        // `SendError` in `GroupError::Internal`.
+        GroupError::Internal(source) => source
+            .downcast_ref::<whatsapp_rust::SendError>()
+            .map(send_failure)
+            .or_else(|| {
+                source
+                    .downcast_ref::<whatsapp_rust::ClientError>()
+                    .map(client_failure)
+            })
+            .or_else(|| {
+                source
+                    .downcast_ref::<whatsapp_rust::IqError>()
+                    .map(iq_failure)
+            })
+            .unwrap_or(Failure::Failed),
+        _ => Failure::Failed,
+    }
+}
+
+fn iq_failure(error: &whatsapp_rust::IqError) -> Failure {
     use whatsapp_rust::IqError;
     match error {
-        GroupError::Iq(IqError::Timeout) => Failure::Timeout,
-        GroupError::Iq(
-            IqError::NotConnected
-            | IqError::Disconnected(_)
-            | IqError::Socket(_)
-            | IqError::ClientState(_)
-            | IqError::InternalChannelClosed,
-        ) => Failure::Offline,
-        GroupError::Iq(IqError::ServerError { code, .. }) => Failure::from_code(*code),
+        IqError::Timeout => Failure::Timeout,
+        IqError::NotConnected
+        | IqError::Disconnected(_)
+        | IqError::Socket(_)
+        | IqError::ClientState(_)
+        | IqError::InternalChannelClosed => Failure::Offline,
+        IqError::ServerError { code, .. } => Failure::from_code(*code),
+        _ => Failure::Failed,
+    }
+}
+
+fn client_failure(error: &whatsapp_rust::ClientError) -> Failure {
+    use whatsapp_rust::ClientError;
+    match error {
+        ClientError::NotConnected
+        | ClientError::NotLoggedIn
+        | ClientError::Socket(_)
+        | ClientError::EncryptSend(_)
+        | ClientError::StaleConnectionGeneration => Failure::Offline,
+        ClientError::Iq(iq) => iq_failure(iq),
+        _ => Failure::Failed,
+    }
+}
+
+fn send_failure(error: &whatsapp_rust::SendError) -> Failure {
+    use whatsapp_rust::SendError;
+    match error {
+        SendError::NotLoggedIn => Failure::Offline,
+        SendError::Iq(iq) => iq_failure(iq),
+        SendError::Client(client) => client_failure(client),
         _ => Failure::Failed,
     }
 }
@@ -899,6 +1126,10 @@ mod tests {
         metadata.member_link_mode = Some(MemberLinkMode::AdminLink);
         let mut creator = GroupParticipant::new("900@lid".parse().unwrap());
         creator.participant_type = ParticipantType::SuperAdmin;
+        let mut creator_details = whatsapp_rust::GroupParticipantDetails::default();
+        creator_details.participant_label = Some("  Organizer  ".into());
+        creator_details.participant_label_mtime = Some(1_700_000_010);
+        creator.details = Some(Box::new(creator_details));
         let mut admin = GroupParticipant::new("200@lid".parse().unwrap());
         admin.phone_number = Some(ADA.parse().unwrap());
         admin.participant_type = ParticipantType::Admin;
@@ -912,12 +1143,20 @@ mod tests {
             member.details = Some(Box::new(details));
             member
         };
-        let member = since(GRACE, joined, false);
+        let mut member = since(GRACE, joined, false);
+        let member_details = member.details.as_deref_mut().unwrap();
+        member_details.participant_label = Some("Coach".into());
+        member_details.participant_label_mtime = Some(1_700_000_020);
         let old = since("15550000004@s.whatsapp.net", 1_600_000_000, false);
-        let told = since("15550000005@s.whatsapp.net", joined, true);
+        let mut told = since("15550000005@s.whatsapp.net", joined, true);
+        told.details.as_deref_mut().unwrap().participant_label_mtime = Some(1_700_000_030);
         metadata.member_share_history_mode = Some(MemberShareHistoryMode::AllMemberShare);
+        metadata.participant_label_enabled = true;
         metadata.participants = vec![creator, admin, member, old, told];
         let settings = settings_of(&metadata, &lids);
+        let mut expected_tags = std::collections::BTreeMap::new();
+        expected_tags.insert("15550000003@s.whatsapp.net".into(), "Organizer".into());
+        expected_tags.insert(GRACE.into(), "Coach".into());
         assert_eq!(
             settings,
             GroupSettings {
@@ -929,11 +1168,33 @@ mod tests {
                 super_admins: vec!["15550000003@s.whatsapp.net".into()],
                 members_share_history: true,
                 newcomers: vec![(GRACE.into(), joined)],
+                member_tags_enabled: true,
+                member_tags: expected_tags,
             }
+        );
+        assert_eq!(
+            member_tag_updates_of(&metadata, &lids),
+            vec![
+                crate::archive::MemberTagUpdate {
+                    member: "15550000003@s.whatsapp.net".into(),
+                    tag: Some("Organizer".into()),
+                    updated_at: 1_700_000_010,
+                },
+                crate::archive::MemberTagUpdate {
+                    member: GRACE.into(),
+                    tag: Some("Coach".into()),
+                    updated_at: 1_700_000_020,
+                },
+                crate::archive::MemberTagUpdate {
+                    member: "15550000005@s.whatsapp.net".into(),
+                    tag: None,
+                    updated_at: 1_700_000_030,
+                },
+            ]
         );
         // Unsaid modes are WhatsApp's default: admins only.
         let bare = settings_of(&GroupMetadata::new(GROUP.parse().unwrap()), &lids);
-        assert!(!bare.members_add && !bare.members_share_link);
+        assert!(!bare.members_add && !bare.members_share_link && !bare.member_tags_enabled);
     }
 
     #[test]
@@ -954,6 +1215,24 @@ mod tests {
         assert_eq!(
             failure_of(&GroupError::InvalidRequest("x".into())),
             Failure::Failed
+        );
+        assert_eq!(
+            failure_of(&GroupError::Internal(Box::new(
+                whatsapp_rust::SendError::NotLoggedIn
+            ))),
+            Failure::Offline
+        );
+        assert_eq!(
+            failure_of(&GroupError::Internal(Box::new(
+                whatsapp_rust::SendError::Iq(IqError::Timeout)
+            ))),
+            Failure::Timeout
+        );
+        assert_eq!(
+            failure_of(&GroupError::Internal(Box::new(
+                whatsapp_rust::SendError::Client(whatsapp_rust::ClientError::NotConnected)
+            ))),
+            Failure::Offline
         );
         let lids = HashMap::from([("200".to_owned(), "15550000001".to_owned())]);
         let lid: Jid = "200@lid".parse().unwrap();
@@ -1195,6 +1474,7 @@ mod tests {
                 subject_generation: 0,
                 settings: GroupSettings::default(),
                 settings_generation: before,
+                member_tag_updates: Vec::new(),
             })
             .await;
         let filed = row(&worker);
@@ -1283,5 +1563,263 @@ mod tests {
             event,
             Event::GroupInviteLink { reset: true, result: Ok(got), .. } if got == link
         ));
+    }
+
+    #[tokio::test]
+    async fn member_tag_requests_gate_validate_and_persist_against_stale_metadata() {
+        let (mut worker, events) = group_worker(false);
+
+        // Disabled by default until metadata sets participant_label_enabled.
+        worker
+            .handle_command(Command::SetMemberTag {
+                chat: GROUP.into(),
+                tag: Some("Coach".into()),
+            })
+            .await;
+        assert!(events.try_iter().any(|event| matches!(
+            event,
+            Event::MemberTagSaved {
+                chat,
+                tag: Some(tag),
+                result: Err(Failure::Refused),
+            } if chat == GROUP && tag == "Coach"
+        )));
+        assert!(
+            worker.group_info_queue.contains(&GROUP.to_owned()),
+            "refusal in a group refreshes metadata"
+        );
+        worker.group_info_queue.clear();
+        worker.group_info_requested.clear();
+
+        // Direct chats are refused without queueing a group metadata fetch.
+        worker
+            .handle_command(Command::SetMemberTag {
+                chat: ADA.into(),
+                tag: Some("Coach".into()),
+            })
+            .await;
+        assert!(events.try_iter().any(|event| matches!(
+            event,
+            Event::MemberTagSaved {
+                chat,
+                result: Err(Failure::Refused),
+                ..
+            } if chat == ADA
+        )));
+        assert!(worker.group_info_queue.is_empty());
+
+        // Enable member tags for this group.
+        worker
+            .archive
+            .set_group_metadata_settings(
+                GROUP,
+                &GroupSettings {
+                    member_tags_enabled: true,
+                    ..GroupSettings::default()
+                },
+                &[],
+                true,
+            )
+            .unwrap();
+
+        // Invalid tag text fails locally without touching WhatsApp or metadata.
+        for bad in [
+            "x".repeat(crate::model::MEMBER_TAG_LIMIT + 1),
+            "https://example.com".into(),
+            "Verified ✓".into(),
+            "Line 1\nLine 2".into(),
+        ] {
+            worker
+                .handle_command(Command::SetMemberTag {
+                    chat: GROUP.into(),
+                    tag: Some(bad),
+                })
+                .await;
+            assert!(events.try_iter().any(|event| matches!(
+                event,
+                Event::MemberTagSaved {
+                    chat,
+                    result: Err(Failure::Failed),
+                    ..
+                } if chat == GROUP
+            )));
+        }
+
+        // Clearing when already unset (including whitespace-only input) is a no-op Ok(()).
+        worker
+            .handle_command(Command::SetMemberTag {
+                chat: GROUP.into(),
+                tag: Some("   ".into()),
+            })
+            .await;
+        assert!(events.try_iter().any(|event| matches!(
+            event,
+            Event::MemberTagSaved {
+                chat,
+                tag: None,
+                result: Ok(()),
+            } if chat == GROUP
+        )));
+
+        // Setting a new tag while disconnected reports Offline.
+        worker
+            .handle_command(Command::SetMemberTag {
+                chat: GROUP.into(),
+                tag: Some("  Coach  ".into()),
+            })
+            .await;
+        assert!(events.try_iter().any(|event| matches!(
+            event,
+            Event::MemberTagSaved {
+                chat,
+                tag: Some(tag),
+                result: Err(Failure::Offline),
+            } if chat == GROUP && tag == "Coach"
+        )));
+
+        // Accepted set files our tag, emits ChatUpdated before MemberTagSaved,
+        // and does not toggle GroupSaving.
+        worker
+            .handle_command(Command::GroupManaged {
+                chat: GROUP.into(),
+                answer: GroupAnswer::MemberTag {
+                    tag: Some("Coach".into()),
+                    updated_at: 200,
+                    result: Ok(()),
+                },
+            })
+            .await;
+        assert_eq!(row(&worker).member_tag(ME), Some("Coach"));
+        let emitted: Vec<_> = events.try_iter().collect();
+        assert!(
+            !emitted
+                .iter()
+                .any(|e| matches!(e, Event::GroupSaving { .. }))
+        );
+        let updated_at_idx = emitted.iter().position(|e| {
+            matches!(
+                e,
+                Event::ChatUpdated(c) if c.id == GROUP && c.member_tag(ME) == Some("Coach")
+            )
+        });
+        let saved_at_idx = emitted.iter().position(|e| {
+            matches!(
+                e,
+                Event::MemberTagSaved {
+                    chat,
+                    tag: Some(tag),
+                    result: Ok(()),
+                } if chat == GROUP && tag == "Coach"
+            )
+        });
+        assert!(updated_at_idx.is_some() && updated_at_idx < saved_at_idx);
+
+        // Stale metadata with an older label cannot overwrite our accepted tag.
+        worker
+            .handle_command(Command::GroupInfo {
+                chat: GROUP.into(),
+                request_generation: worker
+                    .group_info_generation
+                    .get(GROUP)
+                    .copied()
+                    .unwrap_or(0),
+                name: Some("Club".into()),
+                description: String::new(),
+                description_generation: 0,
+                participants: vec![ME.into(), ADA.into()],
+                read_only: false,
+                ephemeral_expiration: None,
+                ephemeral_setting_timestamp: None,
+                leave_generation: 0,
+                info_locked: true,
+                admin: false,
+                subject_generation: 0,
+                settings: GroupSettings {
+                    member_tags_enabled: true,
+                    ..GroupSettings::default()
+                },
+                settings_generation: worker.settings_generation.get(GROUP).copied().unwrap_or(0),
+                member_tag_updates: vec![crate::archive::MemberTagUpdate {
+                    member: ME.into(),
+                    tag: Some("Old".into()),
+                    updated_at: 150,
+                }],
+            })
+            .await;
+        assert_eq!(row(&worker).member_tag(ME), Some("Coach"));
+
+        // Accepted clear removes the tag and survives stale metadata carrying "Coach".
+        worker
+            .handle_command(Command::GroupManaged {
+                chat: GROUP.into(),
+                answer: GroupAnswer::MemberTag {
+                    tag: None,
+                    updated_at: 250,
+                    result: Ok(()),
+                },
+            })
+            .await;
+        assert_eq!(row(&worker).member_tag(ME), None);
+        worker
+            .handle_command(Command::GroupInfo {
+                chat: GROUP.into(),
+                request_generation: worker
+                    .group_info_generation
+                    .get(GROUP)
+                    .copied()
+                    .unwrap_or(0),
+                name: Some("Club".into()),
+                description: String::new(),
+                description_generation: 0,
+                participants: vec![ME.into(), ADA.into()],
+                read_only: false,
+                ephemeral_expiration: None,
+                ephemeral_setting_timestamp: None,
+                leave_generation: 0,
+                info_locked: true,
+                admin: false,
+                subject_generation: 0,
+                settings: GroupSettings {
+                    member_tags_enabled: true,
+                    ..GroupSettings::default()
+                },
+                settings_generation: worker.settings_generation.get(GROUP).copied().unwrap_or(0),
+                member_tag_updates: vec![crate::archive::MemberTagUpdate {
+                    member: ME.into(),
+                    tag: Some("Coach".into()),
+                    updated_at: 200,
+                }],
+            })
+            .await;
+        assert_eq!(row(&worker).member_tag(ME), None);
+
+        // If persisting an accepted mutation locally fails, surface the error
+        // and queue a metadata refresh instead of reporting Ok(()) with stale state.
+        worker.group_info_queue.clear();
+        worker.group_info_requested.clear();
+        worker.archive.fail_member_tag_writes().unwrap();
+        events.try_iter().for_each(drop);
+        worker
+            .handle_command(Command::GroupManaged {
+                chat: GROUP.into(),
+                answer: GroupAnswer::MemberTag {
+                    tag: Some("Captain".into()),
+                    updated_at: 300,
+                    result: Ok(()),
+                },
+            })
+            .await;
+        assert!(events.try_iter().any(|event| matches!(
+            event,
+            Event::MemberTagSaved {
+                chat,
+                tag: Some(tag),
+                result: Err(Failure::Failed),
+            } if chat == GROUP && tag == "Captain"
+        )));
+        assert!(
+            worker.group_info_queue.contains(&GROUP.to_owned()),
+            "local archive failure queues metadata refresh to repair"
+        );
     }
 }

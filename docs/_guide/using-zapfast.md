@@ -959,6 +959,18 @@ Members who are not admins see **Add members** and **Invite via link** only
 when the group lets every member add people or share its link. Zeus keeps
 the link only while the details are open, never on disk.
 
+**Group member tags** let you set a short role or label for yourself in a
+single group (for example, *Coach* or *Trip planner*) when WhatsApp enables
+member tags for that group. Your tag is visible to current and future members
+of the group: it appears under your name in the group's member list and under
+sender names in group message bubbles (your own outgoing bubbles do not show
+your tag on your screen, matching WhatsApp's official behavior). Open the
+group's details and choose **Add member tag** (or **Edit member tag**, or click
+your own row in the members list) to add, change, or remove your tag. Following
+[WhatsApp's member tag rules](https://faq.whatsapp.com/1342437846952487/), tags
+can be up to 30 characters long and cannot contain special characters,
+checkmarks, or links.
+
 **Media, links and docs** in the card lists the photos and videos, the
 documents, and the links shared in the chat, newest first, links with their
 preview's picture and summary: click a photo or a document to go to its

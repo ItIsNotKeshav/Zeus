@@ -25,6 +25,8 @@ pub use labels::{
     PhoneLabel, PhoneLabelChanges, SYNCED_LABEL_LIMIT, SYNCED_PREFIX, phone_color_hex,
     phone_color_index, synced_wire_id,
 };
+mod member_tags;
+pub use member_tags::MemberTagUpdate;
 mod pins;
 pub use pins::{Pinned, Pinner};
 mod polls;
@@ -254,6 +256,14 @@ CREATE INDEX IF NOT EXISTS edit_ids_by_message ON edit_ids (chat, id);
 CREATE TRIGGER IF NOT EXISTS delete_edit_ids AFTER DELETE ON messages BEGIN
     DELETE FROM edit_ids WHERE chat = OLD.chat AND id = OLD.id;
 END;
+CREATE TABLE IF NOT EXISTS group_member_tags (
+    chat TEXT NOT NULL,
+    member TEXT NOT NULL,
+    tag TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (chat, member)
+);
+CREATE INDEX IF NOT EXISTS group_member_tags_by_member ON group_member_tags (member);
 ";
 
 const CHAT_COLUMNS: &str =
@@ -316,6 +326,8 @@ const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("chats", "voice_speed", "REAL"),
     // A group's permissions and admins as JSON; NULL until its metadata says.
     ("chats", "group_settings", "TEXT"),
+    // Set once group metadata with member-tag eligibility has been fetched.
+    ("chats", "member_tags_known", "INTEGER NOT NULL DEFAULT 0"),
     // The newest reaction to one of our messages, as JSON, for the chat
     // list's preview; NULL when there is none to show.
     ("chats", "last_reaction", "TEXT"),
@@ -1499,6 +1511,7 @@ impl Archive {
         let lid_chat = format!("{lid}@lid");
         let phone_chat = format!("{pn}@s.whatsapp.net");
         Self::merge_group_recipient(&transaction, &lid_chat, &phone_chat)?;
+        let member_tags_merged = Self::merge_member_tags(&transaction, &lid_chat, &phone_chat)?;
         let favorite = Self::move_favorite(&transaction, &lid_chat, &phone_chat)?;
         self.connection.execute(
             "INSERT INTO lids (lid, pn) VALUES (?1, ?2) ON CONFLICT(lid) DO UPDATE SET pn = excluded.pn",
@@ -1701,7 +1714,7 @@ impl Archive {
         self.purge_chat_rows(&lid_chat)?;
         transaction.execute("DELETE FROM chats WHERE id = ?1", params![lid_chat])?;
         transaction.commit()?;
-        Ok(changed > 0 || favorite || removed > 0 || had_lid_chat)
+        Ok(changed > 0 || favorite || removed > 0 || had_lid_chat || member_tags_merged)
     }
 
     pub fn lids(&self) -> Result<Vec<(String, String)>> {
@@ -2461,6 +2474,7 @@ impl Archive {
             .execute("DELETE FROM chats WHERE id = ?1", params![chat])?
             > 0;
         self.purge_chat_rows(chat)?;
+        self.delete_member_tags(chat)?;
         Ok(Removed { existed, media })
     }
 

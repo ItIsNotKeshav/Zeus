@@ -164,6 +164,11 @@ pub struct Account {
     pub account_privacy: crate::privacy::Snapshot,
     pub interactive_sending: HashSet<(ChatId, String)>,
     pub group_saving: HashSet<ChatId>,
+    /// Draft text and error for the Member Tag dialog, scoped to one group of
+    /// this account.
+    pub member_tag_draft: Option<crate::app::MemberTagDraft>,
+    /// Groups whose member tag update is in flight for this account.
+    pub member_tag_saving: HashSet<ChatId>,
     /// Chats whose disappearing-message timer change is in flight.
     pub timer_saving: HashSet<ChatId>,
     pub(crate) reported_online: Option<bool>,
@@ -292,6 +297,8 @@ impl Account {
             account_privacy: crate::privacy::Snapshot::default(),
             interactive_sending: HashSet::new(),
             group_saving: HashSet::new(),
+            member_tag_draft: None,
+            member_tag_saving: HashSet::new(),
             timer_saving: HashSet::new(),
             reported_online: None,
             pin_limit: crate::backend::PINNED_CHATS,

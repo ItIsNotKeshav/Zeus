@@ -465,6 +465,12 @@ pub struct GroupSettings {
     /// Who joined lately and has not been sent the recent messages, as
     /// `(canonical chat id, when they joined in Unix seconds)`.
     pub newcomers: Vec<(String, i64)>,
+    /// Whether WhatsApp lets members set a per-group tag
+    /// (`GroupMetadata.participant_label_enabled`).
+    pub member_tags_enabled: bool,
+    /// Non-empty group member tags keyed by canonical member chat id.
+    /// Cleared tags are omitted.
+    pub member_tags: std::collections::BTreeMap<String, String>,
 }
 
 /// The newest reaction someone gave one of our messages in a chat, kept for
@@ -681,6 +687,33 @@ impl Chat {
         self.group_settings
             .as_ref()
             .is_some_and(|settings| settings.super_admins.iter().any(|id| id == member))
+    }
+
+    /// Whether we may set, edit or clear our own tag in this group.
+    pub fn can_edit_member_tag(&self, ours: &[&str]) -> bool {
+        self.is_group()
+            && !self.left
+            && self
+                .group_settings
+                .as_ref()
+                .is_some_and(|settings| settings.member_tags_enabled)
+            && (ours.is_empty() || self.participants.is_empty() || self.lists_any(ours))
+    }
+
+    /// The member's non-empty tag in this group, if any.
+    pub fn member_tag(&self, member: &str) -> Option<&str> {
+        self.group_settings
+            .as_ref()?
+            .member_tags
+            .get(member)
+            .map(String::as_str)
+            .filter(|tag| !tag.is_empty())
+    }
+
+    /// Our own non-empty tag in this group, checking every id we may be listed
+    /// under.
+    pub fn own_member_tag(&self, ours: &[&str]) -> Option<&str> {
+        ours.iter().find_map(|id| self.member_tag(id))
     }
 
     /// Whether we may mention everyone. A group of at most
@@ -1373,6 +1406,9 @@ pub const GROUP_NAME_LIMIT: usize = whatsapp_rust::wacore::iq::groups::GROUP_SUB
 /// The longest group description WhatsApp takes.
 pub const GROUP_DESCRIPTION_LIMIT: usize =
     whatsapp_rust::wacore::iq::groups::GROUP_DESCRIPTION_MAX_LENGTH;
+/// The longest group member tag WhatsApp accepts, in characters
+/// (<https://faq.whatsapp.com/1342437846952487/>).
+pub const MEMBER_TAG_LIMIT: usize = 30;
 
 /// WhatsApp's longest live location share, in seconds.
 pub const LIVE_LOCATION_LIMIT: i64 = 8 * 60 * 60;
@@ -3092,6 +3128,8 @@ pub enum Dialog {
         chat: ChatId,
         member: ChatId,
     },
+    /// Adds, edits or removes our own member tag in a group.
+    MemberTag(ChatId),
     /// Asks before joining a call link, whose text or button may say
     /// something else, since joining turns on the microphone (and the
     /// camera for a video link).
@@ -4047,6 +4085,11 @@ pub enum Action {
         chat: ChatId,
         member: ChatId,
         change: crate::group_admin::MemberChange,
+    },
+    /// Sets or clears (`None`) our own member tag in a group.
+    SetMemberTag {
+        chat: ChatId,
+        tag: Option<String>,
     },
     /// A chat opened from the main list, kept there under the Unread filter.
     KeepUnread(ChatId),

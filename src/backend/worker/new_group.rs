@@ -81,6 +81,8 @@ impl Worker {
                     };
                     let (participants, admin) = group_members(&metadata.participants, &me, &lids);
                     let mut settings = super::group_admin::settings_of(&metadata, &lids);
+                    let member_tag_updates =
+                        super::group_admin::member_tag_updates_of(&metadata, &lids);
                     if !confirmed {
                         // The creator is an admin whatever the answer says.
                         settings.admins.extend(me.iter().cloned());
@@ -103,6 +105,7 @@ impl Worker {
                         info_locked: metadata.is_locked,
                         read_only: metadata.is_announcement && !admin,
                         settings,
+                        member_tag_updates,
                         created_at: metadata
                             .creation_time
                             .and_then(|at| i64::try_from(at).ok())
@@ -158,7 +161,12 @@ impl Worker {
         let _ = self
             .archive
             .set_group_rights(&chat, group.info_locked, group.admin);
-        let _ = self.archive.set_group_settings(&chat, &group.settings);
+        let _ = self.archive.set_group_metadata_settings(
+            &chat,
+            &group.settings,
+            &group.member_tag_updates,
+            true,
+        );
         let _ = self.archive.set_group_description(&chat, "");
         let _ = self.archive.touch_activity(&chat, group.created_at);
         self.emit_chat(&chat);
@@ -333,6 +341,7 @@ mod tests {
                     info_locked: false,
                     read_only: false,
                     settings: Default::default(),
+                    member_tag_updates: Vec::new(),
                     created_at: 1_700_000_000,
                     unadded: vec![grace.into()],
                 }),

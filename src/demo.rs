@@ -1063,6 +1063,11 @@ pub fn populate(app: &mut App) {
                     approval: true,
                     admins: vec![ME.to_owned(), group_members[1].0.to_owned()],
                     super_admins: vec![ME.to_owned()],
+                    member_tags_enabled: true,
+                    member_tags: std::collections::BTreeMap::from([
+                        (ME.to_owned(), "Trip planner".to_owned()),
+                        (group_members[0].0.to_owned(), "Head chef".to_owned()),
+                    ]),
                     ..Default::default()
                 },
                 "Launch Squad" => crate::model::GroupSettings {
@@ -1070,6 +1075,14 @@ pub fn populate(app: &mut App) {
                     members_share_link: true,
                     admins: vec![group_members[0].0.to_owned()],
                     super_admins: vec![group_members[0].0.to_owned()],
+                    member_tags_enabled: true,
+                    member_tags: std::collections::BTreeMap::from([
+                        (group_members[0].0.to_owned(), "Launch lead".to_owned()),
+                        (
+                            group_members[2].0.to_owned(),
+                            "Snack coordinator".to_owned(),
+                        ),
+                    ]),
                     ..Default::default()
                 },
                 _ => crate::model::GroupSettings {
@@ -4038,6 +4051,28 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 if part == "group-info-saving" {
                     app.group_saving.insert(group.to_owned());
                 }
+            }
+            "group-member-tag-add" => {
+                let group = SAMPLES[1].id;
+                app.open_chat = Some(group.to_owned());
+                info_sample(app, group, InfoView::Overview);
+                app.member_tag_draft = Some(crate::app::MemberTagDraft {
+                    chat: group.to_owned(),
+                    text: String::new(),
+                    error: None,
+                });
+                app.dialog = Some(Dialog::MemberTag(group.to_owned()));
+            }
+            "group-member-tag-edit" => {
+                let group = FAMILY;
+                app.open_chat = Some(group.to_owned());
+                info_sample(app, group, InfoView::Overview);
+                app.member_tag_draft = Some(crate::app::MemberTagDraft {
+                    chat: group.to_owned(),
+                    text: "Trip planner".to_owned(),
+                    error: None,
+                });
+                app.dialog = Some(Dialog::MemberTag(group.to_owned()));
             }
             "forward" | "forward-selected" | "forward-review" | "forward-full" | "forward-once" => {
                 app.dialog = app.open_chat.clone().map(|chat| Dialog::Forward {
@@ -7957,6 +7992,8 @@ mod tests {
             "group-add-members",
             "group-reset-link",
             "group-remove-member",
+            "group-member-tag-add",
+            "group-member-tag-edit",
             "forward",
             "forward-selected",
             "forward-review",
@@ -9726,6 +9763,285 @@ mod tests {
         for label in ["Make group admin", "Remove from group", "Group admin"] {
             assert!(drawn.iter().any(|text| text == label), "{label}: {drawn:?}");
         }
+    }
+
+    /// Group Info offers member tag controls only when the group has member
+    /// tags enabled, both via the dedicated row and via our own member row.
+    #[test]
+    fn member_tag_entry_points_follow_group_capability() {
+        use crate::ui::dialogs::member_tag_remove_button_id;
+        use crate::ui::info::{member_tag_row_id, own_member_row_id};
+
+        for (page, offered) in [
+            ("group-info", true),
+            ("group-admin", true),
+            ("group-info-locked", false),
+        ] {
+            let mut app = app();
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            apply_flags(&mut app, Some(page));
+            render(&mut app, &ctx);
+            let drawn = ctx
+                .data(|data| data.get_temp::<egui::Rect>(member_tag_row_id()))
+                .is_some();
+            assert_eq!(drawn, offered, "{page}: member tag row");
+        }
+
+        // Clicking "Add member tag" on Launch Squad opens an empty add dialog without Remove.
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("group-info"));
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, 1300.0, Vec::new());
+        }
+        let pos = ctx
+            .data(|data| data.get_temp::<egui::Rect>(member_tag_row_id()))
+            .expect("member tag row drawn")
+            .center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_sized(
+            &mut app,
+            &ctx,
+            1300.0,
+            vec![egui::Event::PointerMoved(pos), press(true)],
+        );
+        frame_sized(&mut app, &ctx, 1300.0, vec![press(false)]);
+        frame_sized(&mut app, &ctx, 1300.0, Vec::new());
+        assert_eq!(
+            app.dialog,
+            Some(crate::model::Dialog::MemberTag(SAMPLES[1].id.to_owned()))
+        );
+        assert!(
+            ctx.data(|data| data.get_temp::<egui::Rect>(member_tag_remove_button_id()))
+                .is_none(),
+            "Remove is hidden when we do not have a tag yet"
+        );
+
+        // Clicking our own member row in Family opens the edit dialog prefilled with our tag and Remove.
+        let mut app = self::app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("group-admin"));
+        for _ in 0..3 {
+            frame_sized(&mut app, &ctx, 1300.0, Vec::new());
+        }
+        let pos = ctx
+            .data(|data| data.get_temp::<egui::Rect>(own_member_row_id()))
+            .expect("own member row drawn")
+            .center();
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_sized(
+            &mut app,
+            &ctx,
+            1300.0,
+            vec![egui::Event::PointerMoved(pos), press(true)],
+        );
+        frame_sized(&mut app, &ctx, 1300.0, vec![press(false)]);
+        frame_sized(&mut app, &ctx, 1300.0, Vec::new());
+        assert_eq!(
+            app.dialog,
+            Some(crate::model::Dialog::MemberTag(FAMILY.to_owned()))
+        );
+        assert_eq!(
+            app.member_tag_draft
+                .as_ref()
+                .map(|draft| draft.text.as_str()),
+            Some("Trip planner")
+        );
+        assert!(
+            ctx.data(|data| data.get_temp::<egui::Rect>(member_tag_remove_button_id()))
+                .is_some(),
+            "Remove is shown when editing an existing tag"
+        );
+    }
+
+    /// Saving and removing from the Member Tag dialog dispatch the exact
+    /// backend commands without mutating group settings locally.
+    #[test]
+    fn member_tag_dialog_saves_and_removes_through_backend_commands() {
+        use crate::backend::Command;
+        use crate::ui::dialogs::{member_tag_remove_button_id, member_tag_save_button_id};
+
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.backend.record_demo_commands();
+        apply_flags(&mut app, Some("group-member-tag-add"));
+        app.member_tag_draft.as_mut().unwrap().text = "Navigator".into();
+        render(&mut app, &ctx);
+        let save_pos = ctx
+            .data(|data| data.get_temp::<egui::Rect>(member_tag_save_button_id()))
+            .expect("save button drawn")
+            .center();
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(save_pos), press(save_pos, true)],
+        );
+        frame_with(&mut app, &ctx, vec![press(save_pos, false)]);
+        render(&mut app, &ctx);
+        let sent = app.backend.take_demo_commands();
+        assert!(
+            sent.iter().any(|cmd| matches!(
+                cmd,
+                Command::SetMemberTag { chat, tag: Some(tag) }
+                    if chat == SAMPLES[1].id && tag == "Navigator"
+            )),
+            "expected SetMemberTag Some: {sent:?}"
+        );
+        assert!(app.member_tag_saving.contains(SAMPLES[1].id));
+        assert_eq!(
+            app.chat(SAMPLES[1].id).unwrap().own_member_tag(&[ME]),
+            None,
+            "settings wait for WhatsApp confirmation"
+        );
+
+        let mut app = self::app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        app.backend.record_demo_commands();
+        apply_flags(&mut app, Some("group-member-tag-edit"));
+        render(&mut app, &ctx);
+        let remove_pos = ctx
+            .data(|data| data.get_temp::<egui::Rect>(member_tag_remove_button_id()))
+            .expect("remove button drawn")
+            .center();
+        frame_with(
+            &mut app,
+            &ctx,
+            vec![
+                egui::Event::PointerMoved(remove_pos),
+                press(remove_pos, true),
+            ],
+        );
+        frame_with(&mut app, &ctx, vec![press(remove_pos, false)]);
+        render(&mut app, &ctx);
+        let sent = app.backend.take_demo_commands();
+        assert!(
+            sent.iter().any(|cmd| matches!(
+                cmd,
+                Command::SetMemberTag { chat, tag: None } if chat == FAMILY
+            )),
+            "expected SetMemberTag None: {sent:?}"
+        );
+    }
+
+    /// Member tags show under member names in Group Info and under sender
+    /// names in incoming group message bubbles (WhatsApp and Messages styles),
+    /// while own outgoing bubbles do not display our own tag.
+    #[test]
+    fn member_tags_render_in_member_list_and_incoming_group_bubbles() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        let collect = |app: &mut App, ctx: &egui::Context| {
+            let shapes = (0..3)
+                .map(|_| frame_sized(app, ctx, 1100.0, Vec::new()))
+                .last()
+                .unwrap();
+            let mut drawn = Vec::new();
+            for clipped in &shapes {
+                texts(&clipped.shape, &mut drawn);
+            }
+            drawn
+        };
+
+        // Group Info shows both our tag and other members' tags in the member list.
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("group-admin"));
+        let drawn = collect(&mut app, &ctx);
+        assert!(drawn.iter().any(|text| text == "Trip planner"), "{drawn:?}");
+        assert!(drawn.iter().any(|text| text == "Head chef"), "{drawn:?}");
+
+        // Family transcript alone: Goran's incoming bubble shows "Head chef",
+        // while our outgoing bubble does NOT show our own tag "Trip planner".
+        for imessage in [false, true] {
+            let mut app = self::app();
+            if imessage {
+                apply_flags(&mut app, Some("imessage"));
+            }
+            app.open_chat = Some(FAMILY.to_owned());
+            app.info = None;
+            let ctx = egui::Context::default();
+            app.attach(&ctx);
+            let drawn = collect(&mut app, &ctx);
+            assert!(
+                drawn.iter().any(|text| text == "Head chef"),
+                "imessage={imessage}: incoming sender tag should show: {drawn:?}"
+            );
+            assert!(
+                !drawn.iter().any(|text| text == "Trip planner"),
+                "imessage={imessage}: own outgoing bubbles must not show own tag"
+            );
+        }
+    }
+
+    /// Searching members in a large group also matches member tags.
+    #[test]
+    fn member_search_matches_member_tags() {
+        fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| texts(shape, out)),
+                _ => {}
+            }
+        }
+        let mut app = app();
+        let ctx = egui::Context::default();
+        app.attach(&ctx);
+        apply_flags(&mut app, Some("group-info"));
+        let group = SAMPLES[1].id;
+        // Pad past SEARCH_FROM so the member search field is active.
+        if let Some(chat) = app.chat_mut(group) {
+            for index in 0..8 {
+                chat.participants
+                    .push(format!("15550100{index:03}@s.whatsapp.net"));
+            }
+        }
+        app.info_members = None;
+        ctx.data_mut(|data| {
+            data.insert_temp(
+                crate::ui::info::member_filter_id(),
+                (group.to_owned(), "Snack".to_owned()),
+            );
+        });
+        let shapes = (0..3)
+            .map(|_| frame_sized(&mut app, &ctx, 1100.0, Vec::new()))
+            .last()
+            .unwrap();
+        let mut drawn = Vec::new();
+        for clipped in &shapes {
+            texts(&clipped.shape, &mut drawn);
+        }
+        assert!(drawn.iter().any(|text| text == "Pablo"), "{drawn:?}");
+        assert!(
+            drawn.iter().any(|text| text == "Snack coordinator"),
+            "{drawn:?}"
+        );
     }
 
     /// The timer line says what WhatsApp says: a duration for a chat with one,
