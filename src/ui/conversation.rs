@@ -8669,6 +8669,7 @@ fn message_menu_labels(locale: crate::i18n::Locale) -> Vec<String> {
     // Delete's two choices are a submenu's, which is as wide as they are.
     [
         gettext(locale, "Reply privately"),
+        gettext(locale, "Reload earlier messages"),
         gettext(locale, "Star"),
         gettext(locale, "Unstar"),
         gettext(locale, "Pin message"),
@@ -9574,6 +9575,21 @@ fn context_menu(
         )
     {
         actions.push(Action::SaveSticker(path.clone()));
+    }
+    if origin == MenuOrigin::Chat
+        && message.content.is_waiting_for_phone()
+        && widgets::menu_item_enabled(
+            ui,
+            &palette,
+            Some(Icon::Download),
+            &crate::i18n::gettext(view.locale, "Reload earlier messages"),
+            view.connected,
+        )
+    {
+        actions.push(Action::ReloadHistory {
+            chat: chat.clone(),
+            message: message.id.clone(),
+        });
     }
     // A message with nothing above, such as a deleted one, keeps a single
     // line between its reactions and Delete.
@@ -17358,15 +17374,14 @@ mod reaction_tests {
         for label in &labels {
             assert!(measured.contains(label), "menu width leaves out {label}");
         }
-        // The fixtures reach every entry a list row's menu can show. A private
-        // reply starts from the group on screen, so only the chat offers it.
+        // Private replies and history reload are only available inside the chat.
         // Delete's choices are its submenu's, which sizes itself.
         let undrawn: Vec<&str> = measured
             .iter()
             .map(String::as_str)
             .filter(|label| !labels.iter().any(|drawn| drawn == label))
             .collect();
-        assert_eq!(undrawn, ["Reply privately"]);
+        assert_eq!(undrawn, ["Reply privately", "Reload earlier messages"]);
         // Hover texts are not in the accessibility tree.
         labels.extend(["React with any emoji".into(), "Remove your reaction".into()]);
         labels.sort();

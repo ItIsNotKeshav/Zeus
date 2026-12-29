@@ -2850,6 +2850,39 @@ impl Archive {
         }
     }
 
+    /// A newer server message to request history before, so the reply can
+    /// include the waiting message itself. Local notices have no wire body.
+    pub fn history_anchor_after(
+        &self,
+        chat: &str,
+        id: &str,
+    ) -> Result<Option<(String, bool, i64)>> {
+        let waiting = serde_json::to_string(&Content::Unsupported {
+            what: Content::WAITING_FOR_PHONE.into(),
+        })
+        .unwrap_or_default();
+        self.connection
+            .query_row(
+                "SELECT id, from_me, timestamp FROM messages
+                 WHERE chat = ?1 AND (length(raw) > 0 OR content = ?5)
+                   AND status NOT IN (?3, ?4)
+                   AND (timestamp, COALESCE(history_order, 9223372036854775807), rowid) >
+                       (SELECT timestamp, COALESCE(history_order, 9223372036854775807), rowid
+                        FROM messages WHERE chat = ?1 AND id = ?2)
+                 ORDER BY timestamp, COALESCE(history_order, 9223372036854775807), rowid
+                 LIMIT 1",
+                params![
+                    chat,
+                    id,
+                    status_rank(Delivery::Pending),
+                    status_rank(Delivery::Failed),
+                    waiting,
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+    }
+
     /// Returns a message's raw protobuf for attachment downloads.
     pub fn raw(&self, chat: &str, id: &str) -> Result<Option<Vec<u8>>> {
         self.connection

@@ -859,6 +859,11 @@ follows it there when it was already at or near the top. Scrolled further down,
 working through older chats, the list keeps your place.
 Under the **Favorites** chip, the list keeps the phone's order and stays in place.
 
+If an older message says **Waiting for this message**, open WhatsApp on your
+phone. In Zeus, right-click the waiting message and choose **Reload earlier
+messages** to ask the phone for that part of the conversation. The message
+fills in if the phone still has it and shares it with Zeus.
+
 While you scroll through a conversation, the day of the first message on screen
 stays at the top of the transcript, and fades away a moment after you stop.
 

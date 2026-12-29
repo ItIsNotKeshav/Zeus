@@ -1716,6 +1716,14 @@ impl Content {
         }
     }
 
+    // This text is stored in archives from earlier releases.
+    pub(crate) const WAITING_FOR_PHONE: &str =
+        "Waiting for this message. Open WhatsApp on your phone";
+
+    pub(crate) fn is_waiting_for_phone(&self) -> bool {
+        matches!(self, Self::Unsupported { what } if what == Self::WAITING_FOR_PHONE)
+    }
+
     /// Whether this stands in for a message this device could not open.
     pub fn is_placeholder(&self) -> bool {
         matches!(self, Self::Unsupported { .. } | Self::PhoneOnly { .. })

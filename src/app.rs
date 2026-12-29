@@ -4630,7 +4630,8 @@ impl App {
                             .collect::<Vec<_>>(),
                         _ => Vec::new(),
                     };
-                    let moved = existing.timestamp != message.timestamp;
+                    let moved = existing.timestamp != message.timestamp
+                        || existing.history_order != message.history_order;
                     *existing = message;
                     for (index, state) in carousel_states.into_iter().enumerate() {
                         if let (Some(state), Some(media)) =
@@ -4658,7 +4659,7 @@ impl App {
                         motion.state = state;
                     }
                     if moved {
-                        // Our own message, restamped with the server's time.
+                        // A server acknowledgement or history replay can reorder a row.
                         restamped = Some(existing.chat.clone());
                         conversation.sort();
                     }

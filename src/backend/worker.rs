@@ -6339,14 +6339,14 @@ impl Worker {
         }
         let from_me = info.source.is_from_me;
         let chat = self.canonical(&info.source.chat);
-        if self
-            .archive
-            .message(&chat, &info.id)
-            .ok()
-            .flatten()
-            .is_some()
-        {
-            return;
+        // A failed read is no reason to risk replacing an archived body.
+        match self.archive.message_bare(&chat, &info.id) {
+            Ok(Some(_)) => return,
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!("could not check for an existing message: {error}");
+                return;
+            }
         }
         let push_name = (!info.push_name.is_empty()).then(|| info.push_name.clone());
         let sender = if from_me {
@@ -6392,7 +6392,7 @@ impl Worker {
                     }
                 }
                 _ => Content::Unsupported {
-                    what: "Waiting for this message. Open WhatsApp on your phone".to_owned(),
+                    what: Content::WAITING_FOR_PHONE.to_owned(),
                 },
             },
             status: if from_me {
@@ -7264,8 +7264,16 @@ impl Worker {
             // archive already holds; keep the files it already downloaded.
             let mut keep_raw = false;
             let mut existed = false;
+            let mut content_recovered = false;
             let mut live_location_changed = false;
-            let existing = self.archive.message(&id, &row.id).ok().flatten();
+            let existing = match self.archive.message(&id, &row.id) {
+                Ok(existing) => existing,
+                Err(error) => {
+                    failed += 1;
+                    log::warn!("could not read an existing history message: {error}");
+                    continue;
+                }
+            };
             // What the info panel listed for this row before it lands,
             // so a change to its pictures, documents or links is told.
             let before = existing.as_ref().map(|existing| existing.content.clone());
@@ -7273,16 +7281,32 @@ impl Worker {
                 existed = true;
                 row.content.keep_local_paths(&existing.content);
                 keep_live_location_notice(&mut row.content, &existing);
-                // A repeated original must not undo a later edit or revoke.
-                if (existing.edited && !row.edited) || matches!(existing.content, Content::Revoked)
+                // A replay can carry a masked or unsupported copy of a body
+                // already saved here. Keep the saved body and its raw data.
+                let incomplete = matches!(
+                    row.content,
+                    Content::Unsupported { .. }
+                        | Content::PhoneOnly {
+                            view_once: false,
+                            live_location: false,
+                            once: None,
+                        }
+                ) && !existing.content.is_placeholder();
+                if incomplete
+                    || (existing.edited && !row.edited)
+                    || matches!(existing.content, Content::Revoked)
                 {
                     row.content = existing.content.clone();
                     row.edited = existing.edited;
                     row.quoted = existing.quoted;
                     row.mentions = existing.mentions;
                     row.thumbnail = existing.thumbnail.clone();
+                    row.forwarded = existing.forwarded;
                     keep_raw = true;
                 }
+                content_recovered = existing.content.is_placeholder()
+                    && !row.content.is_placeholder()
+                    && !matches!(row.content, Content::Poll { .. });
                 live_location_changed = matches!(
                     (&existing.content, &row.content),
                     (Content::LiveLocation { .. }, Content::LiveLocation { .. })
@@ -7295,7 +7319,7 @@ impl Worker {
                 failed += 1;
                 log::warn!("could not store a history message: {error}");
             } else {
-                if live_location_changed {
+                if content_recovered || live_location_changed {
                     self.emit_message(&id, &row.id);
                 }
                 self.retire_local_call_twins(&row);
@@ -7690,15 +7714,32 @@ impl Worker {
         };
         // This repairs gaps inside existing history, even when the phone has
         // already told us there is nothing before the start of the chat.
+        let (id, from_me, timestamp) = if anchor.content.is_waiting_for_phone() {
+            match self.archive.history_anchor_after(&chat, &anchor.id) {
+                Ok(Some(newer)) => newer,
+                Ok(None) => (
+                    String::new(),
+                    false,
+                    crate::util::now().max(anchor.timestamp.saturating_add(1)),
+                ),
+                Err(error) => {
+                    log::warn!("could not find the next history anchor: {error}");
+                    self.emit(Event::OlderFetched {
+                        chat,
+                        more: true,
+                        silent: false,
+                    });
+                    self.emit(Event::Error(
+                        "Could not read the local message archive".into(),
+                    ));
+                    return;
+                }
+            }
+        } else {
+            (anchor.id, anchor.from_me, anchor.timestamp)
+        };
         self.older_warned.remove(&chat);
-        self.request_history(
-            chat,
-            anchor.id,
-            anchor.from_me,
-            anchor.timestamp,
-            true,
-            false,
-        );
+        self.request_history(chat, id, from_me, timestamp, true, false);
     }
 
     fn request_history(
@@ -23131,6 +23172,52 @@ mod receipt_tests {
                 .map(|message| message.id.as_str())
                 .collect::<Vec<_>>(),
             ["first", "second", "third"],
+        );
+    }
+
+    #[test]
+    fn history_recovers_waiting_messages_and_keeps_their_bodies_on_masked_replay() {
+        let (mut worker, events, _inbox, _wa) = worker();
+        worker.privacy_ready = true;
+        let waiting = Content::Unsupported {
+            what: Content::WAITING_FOR_PHONE.into(),
+        };
+        worker.archive.ensure_chat(PEER, "Fixture").unwrap();
+        for (id, order) in [("waiting", 1), ("newer", 2)] {
+            let mut row = crate::archive::tests::message(PEER, id, 100, true);
+            row.content = waiting.clone();
+            row.history_order = Some(order);
+            worker.archive.insert_message(&row, None).unwrap();
+        }
+        assert_eq!(
+            worker
+                .archive
+                .history_anchor_after(PEER, "waiting")
+                .unwrap(),
+            Some(("newer".into(), true, 100)),
+        );
+        assert_eq!(
+            worker.archive.history_anchor_after(PEER, "newer").unwrap(),
+            None
+        );
+
+        let body = wa::Message::text("Recovered fixture");
+        let entry = |message| history_entry(PEER, "waiting", true, None, message, Vec::new(), None);
+        file_history_entries(&mut worker, vec![entry(body.clone())]);
+        let recovered = Content::text("Recovered fixture");
+        assert!(events.try_iter().any(|event| matches!(
+            event,
+            Event::MessageUpdated(row) if row.id == "waiting" && row.content == recovered
+        )));
+
+        let mut masked = wa::Message::default();
+        masked.placeholder_message = MessageField::some(wa::message::PlaceholderMessage::default());
+        file_history_entries(&mut worker, vec![entry(masked)]);
+        let row = worker.archive.message(PEER, "waiting").unwrap().unwrap();
+        assert_eq!(row.content, recovered);
+        assert_eq!(
+            worker.archive.raw(PEER, "waiting").unwrap(),
+            Some(body.encode_to_vec())
         );
     }
 
