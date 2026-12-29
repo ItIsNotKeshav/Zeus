@@ -246,6 +246,16 @@ struct AtlasWatch {
     rebuilt_away: bool,
 }
 
+/// Draft state for the Group Member Tag dialog, scoped to one group of the
+/// active account.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MemberTagDraft {
+    pub chat: ChatId,
+    pub text: String,
+    /// Server or validation error from the last save attempt for this group.
+    pub error: Option<String>,
+}
+
 /// Loaded chat history and paging state.
 #[derive(Default)]
 pub struct Conversation {
@@ -3134,6 +3144,7 @@ impl App {
                     | Dialog::SendLocation(chat)
                     | Dialog::ConfirmDeleteChat(chat)
                     | Dialog::ConfirmClearChat(chat)
+                    | Dialog::MemberTag(chat)
             ) if chat == id
         ) || matches!(
             &self.dialog,
@@ -3143,6 +3154,14 @@ impl App {
             self.dialog = None;
             self.poll_creating = false;
         }
+        if self
+            .member_tag_draft
+            .as_ref()
+            .is_some_and(|draft| draft.chat == id)
+        {
+            self.member_tag_draft = None;
+        }
+        self.member_tag_saving.remove(id);
         if self.open_chat.as_deref() == Some(id) {
             self.stop_composing(id);
             self.set_open_chat(None);
@@ -4280,6 +4299,7 @@ impl App {
                 if live {
                     self.info_members = None;
                     self.drop_locked_panel();
+                    self.drop_stale_member_tag_dialog();
                     // A chat the phone unlocked can be listed now.
                     self.request_info_media_if_unloaded();
                 }
@@ -4337,6 +4357,7 @@ impl App {
                 self.handle_chat_updated(*chat, live);
                 if live {
                     self.info_members = None;
+                    self.drop_stale_member_tag_dialog();
                     // A chat unlocked alone opens the way for its waiting panel.
                     self.request_info_media_if_unloaded();
                 }
@@ -5173,6 +5194,46 @@ impl App {
                     }
                 }
             }
+            Event::MemberTagSaved { chat, tag, result } => {
+                self.member_tag_saving.remove(&chat);
+                match result {
+                    Ok(()) => {
+                        if self
+                            .member_tag_draft
+                            .as_ref()
+                            .is_some_and(|draft| draft.chat == chat)
+                        {
+                            self.member_tag_draft = None;
+                        }
+                        if live {
+                            if self.dialog == Some(Dialog::MemberTag(chat)) {
+                                self.dialog = None;
+                            }
+                            let said = if tag.is_some() {
+                                crate::i18n::gettext(self.locale, "Member tag saved")
+                            } else {
+                                crate::i18n::gettext(self.locale, "Member tag removed")
+                            };
+                            self.toast(said.into_owned());
+                        }
+                    }
+                    Err(failure) => {
+                        let said = failure.member_tag_message(self.locale);
+                        if live {
+                            if self.dialog == Some(Dialog::MemberTag(chat.clone()))
+                                && let Some(draft) = self
+                                    .member_tag_draft
+                                    .as_mut()
+                                    .filter(|draft| draft.chat == chat)
+                            {
+                                draft.error = Some(said);
+                            } else {
+                                self.toast_error(said);
+                            }
+                        }
+                    }
+                }
+            }
             Event::ContactFailed { request, error } => {
                 if self.new_contact_request == Some(request) {
                     self.new_contact_request = None;
@@ -5576,6 +5637,8 @@ impl App {
                 self.account_privacy = crate::privacy::Snapshot::default();
                 self.blocklist = Default::default();
                 self.timer_saving.clear();
+                self.member_tag_saving.clear();
+                self.member_tag_draft = None;
                 self.account_receipts_off = false;
                 self.open_chat = None;
                 // Every recorded place named a chat of the account that just
@@ -5584,6 +5647,9 @@ impl App {
                     self.nav_history.clear();
                     // So did the info panel's chat and its listing.
                     self.close_info();
+                    if matches!(self.dialog, Some(Dialog::MemberTag(_))) {
+                        self.dialog = None;
+                    }
                 }
                 // Unsent text belongs to the account that was unlinked.
                 self.drafts.clear();
@@ -5714,6 +5780,7 @@ impl App {
         // A live call in a locked chat goes back behind the bar.
         self.hide_private_call();
         self.drop_locked_panel();
+        self.drop_stale_member_tag_dialog();
     }
 
     /// Takes a locked chat's info panel away once it may no longer be shown:
@@ -5723,6 +5790,30 @@ impl App {
     fn drop_locked_panel(&mut self) {
         if self.info.is_some() && !self.info_media_allowed() {
             self.close_info();
+        }
+    }
+
+    /// Closes the Member Tag dialog if its group is no longer eligible (left,
+    /// removed, locked outside the locked folder, or member tags disabled).
+    fn drop_stale_member_tag_dialog(&mut self) {
+        let Some(Dialog::MemberTag(chat)) = self.dialog.clone() else {
+            return;
+        };
+        let eligible = {
+            let ours = self.our_ids();
+            self.chat(&chat).is_some_and(|row| {
+                (!row.locked || self.locked_folder_open()) && row.can_edit_member_tag(&ours)
+            })
+        };
+        if !eligible {
+            self.dialog = None;
+            if self
+                .member_tag_draft
+                .as_ref()
+                .is_some_and(|draft| draft.chat == chat)
+            {
+                self.member_tag_draft = None;
+            }
         }
     }
 
@@ -10288,6 +10379,29 @@ impl App {
                     self.new_chat_search.clear();
                     self.new_group = Some(crate::new_group::Draft::adding(chat.clone(), existing));
                 }
+                if let Dialog::MemberTag(chat) = &dialog {
+                    let existing = {
+                        let ours = self.our_ids();
+                        let Some(row) =
+                            self.chat(chat).filter(|row| row.can_edit_member_tag(&ours))
+                        else {
+                            return;
+                        };
+                        row.own_member_tag(&ours).map(str::to_owned)
+                    };
+                    let keep = self
+                        .member_tag_draft
+                        .as_ref()
+                        .is_some_and(|draft| draft.chat == *chat)
+                        && self.member_tag_saving.contains(chat);
+                    if !keep {
+                        self.member_tag_draft = Some(MemberTagDraft {
+                            chat: chat.clone(),
+                            text: existing.unwrap_or_default(),
+                            error: None,
+                        });
+                    }
+                }
                 self.emoji_start = None;
                 self.mention_start = None;
                 if matches!(&dialog, Dialog::CreatePoll(_)) && !self.poll_creating {
@@ -10346,6 +10460,7 @@ impl App {
                 self.group_description_edit = None;
                 // A group on its way still opens once WhatsApp makes it.
                 self.new_group = None;
+                self.member_tag_draft = None;
                 self.refocus_composer(ctx);
             }
             Action::EditContact { id, name } => {
@@ -11114,6 +11229,47 @@ impl App {
                         change,
                     });
                 }
+            }
+            Action::SetMemberTag { chat, tag } => {
+                let eligible = {
+                    let ours = self.our_ids();
+                    self.chat(&chat)
+                        .is_some_and(|row| row.can_edit_member_tag(&ours))
+                };
+                if !eligible || self.member_tag_saving.contains(&chat) {
+                    return;
+                }
+                let normalized = match tag {
+                    None => None,
+                    Some(raw) => match crate::group_admin::validate_member_tag(&raw) {
+                        Ok(valid) => valid,
+                        Err(error) => {
+                            let message = error.message(self.locale);
+                            if let Some(draft) = self
+                                .member_tag_draft
+                                .as_mut()
+                                .filter(|draft| draft.chat == chat)
+                            {
+                                draft.error = Some(message);
+                            } else {
+                                self.toast_error(message);
+                            }
+                            return;
+                        }
+                    },
+                };
+                if let Some(draft) = self
+                    .member_tag_draft
+                    .as_mut()
+                    .filter(|draft| draft.chat == chat)
+                {
+                    draft.error = None;
+                }
+                self.member_tag_saving.insert(chat.clone());
+                self.backend.send(Command::SetMemberTag {
+                    chat,
+                    tag: normalized,
+                });
             }
             Action::PickGroupPicture(chat) => self.backend.send(Command::PickGroupPicture(chat)),
             Action::RemoveGroupPicture(chat) => {
@@ -15222,5 +15378,234 @@ mod app_lock_tests {
         assert!(!actions.contains(&Action::FocusComposer));
         let mut app = app_with(settings(None));
         assert!(!press(&mut app).contains(&Action::LockApp));
+    }
+}
+
+#[cfg(test)]
+mod member_tag_tests {
+    use super::*;
+    use crate::account::Account;
+    use crate::backend::{Command, Event, LinkStatus};
+    use crate::group_admin::Failure;
+    use crate::model::{AccountId, Action, Chat, Dialog, GroupSettings};
+
+    const ME: &str = "15550001111@s.whatsapp.net";
+    const GROUP_A: &str = "120363000000000001@g.us";
+    const GROUP_B: &str = "120363000000000002@g.us";
+
+    fn group(id: &str, name: &str, enabled: bool, own_tag: Option<&str>) -> Chat {
+        let mut chat = Chat::new(id.into(), name.into());
+        chat.participants = vec![ME.into(), "15550002222@s.whatsapp.net".into()];
+        let mut tags = std::collections::BTreeMap::new();
+        if let Some(tag) = own_tag {
+            tags.insert(ME.into(), tag.into());
+        }
+        chat.group_settings = Some(GroupSettings {
+            member_tags_enabled: enabled,
+            member_tags: tags,
+            ..GroupSettings::default()
+        });
+        chat
+    }
+
+    fn test_app() -> (tempfile::TempDir, App, std::sync::mpsc::Sender<Event>) {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, events) = App::headless(
+            crate::paths::AppDirs::under(dir.path()),
+            crate::settings::Settings::default(),
+        );
+        app.backend.record_demo_commands();
+        app.me = Some(ME.into());
+        app.chats = vec![
+            group(GROUP_A, "Club", true, Some("Coach")),
+            group(GROUP_B, "Team", true, None),
+        ];
+        (dir, app, events)
+    }
+
+    #[test]
+    fn member_tag_dialog_is_scoped_to_account_and_group() {
+        let (_dir, mut app, events_1) = test_app();
+        let ctx = egui::Context::default();
+
+        // Add a second account with the same group id to verify cross-account isolation.
+        let (mut second, _events_2) = Account::detached(
+            &app.dirs,
+            AccountId::from("2"),
+            crate::settings::AccountSettings::default(),
+        )
+        .unwrap();
+        second.backend.record_demo_commands();
+        second.me = Some(ME.into());
+        second.chats = vec![group(GROUP_A, "Club (Work)", true, Some("Lead"))];
+        app.accounts.push(second);
+
+        // Opening for Group A prefills Group A's tag; opening for Group B replaces it cleanly.
+        app.apply(Action::ShowDialog(Dialog::MemberTag(GROUP_A.into())), &ctx);
+        assert_eq!(app.dialog, Some(Dialog::MemberTag(GROUP_A.into())));
+        assert_eq!(
+            app.member_tag_draft.as_ref().map(|d| (&d.chat, &d.text)),
+            Some((&GROUP_A.to_owned(), &"Coach".to_owned()))
+        );
+        app.apply(Action::ShowDialog(Dialog::MemberTag(GROUP_B.into())), &ctx);
+        assert_eq!(app.dialog, Some(Dialog::MemberTag(GROUP_B.into())));
+        assert_eq!(
+            app.member_tag_draft.as_ref().map(|d| (&d.chat, &d.text)),
+            Some((&GROUP_B.to_owned(), &String::new()))
+        );
+
+        // Start a save on Account 1, then switch to Account 2.
+        app.apply(
+            Action::SetMemberTag {
+                chat: GROUP_B.into(),
+                tag: Some("Keeper".into()),
+            },
+            &ctx,
+        );
+        assert!(app.accounts[0].member_tag_saving.contains(GROUP_B));
+        app.apply(Action::SwitchAccount(AccountId::from("2")), &ctx);
+        assert_eq!(
+            app.dialog, None,
+            "switching accounts closes Account 1's dialog"
+        );
+        assert!(
+            !app.member_tag_saving.contains(GROUP_B),
+            "Account 2 has isolated pending state"
+        );
+
+        // Open Account 2's dialog on GROUP_A; a completion event from hidden Account 1
+        // must clear Account 1's pending set without touching Account 2's dialog or toasts.
+        app.apply(Action::ShowDialog(Dialog::MemberTag(GROUP_A.into())), &ctx);
+        assert_eq!(
+            app.member_tag_draft.as_ref().map(|d| d.text.as_str()),
+            Some("Lead")
+        );
+        let toasts_before = app.toasts.len();
+        events_1
+            .send(Event::MemberTagSaved {
+                chat: GROUP_B.into(),
+                tag: Some("Keeper".into()),
+                result: Ok(()),
+            })
+            .unwrap();
+        app.handle_events();
+        assert!(!app.accounts[0].member_tag_saving.contains(GROUP_B));
+        assert_eq!(app.dialog, Some(Dialog::MemberTag(GROUP_A.into())));
+        assert_eq!(app.toasts.len(), toasts_before);
+    }
+
+    #[test]
+    fn member_tag_save_success_and_error_lifecycle() {
+        let (_dir, mut app, events) = test_app();
+        let ctx = egui::Context::default();
+
+        app.apply(Action::ShowDialog(Dialog::MemberTag(GROUP_B.into())), &ctx);
+        app.member_tag_draft.as_mut().unwrap().text = "Goalkeeper".into();
+        app.apply(
+            Action::SetMemberTag {
+                chat: GROUP_B.into(),
+                tag: Some("Goalkeeper".into()),
+            },
+            &ctx,
+        );
+        assert!(app.member_tag_saving.contains(GROUP_B));
+        assert!(app.backend.take_demo_commands().iter().any(|cmd| matches!(
+            cmd,
+            Command::SetMemberTag { chat, tag: Some(tag) } if chat == GROUP_B && tag == "Goalkeeper"
+        )));
+
+        // Failure keeps the dialog open with inline error and preserves the draft.
+        events
+            .send(Event::MemberTagSaved {
+                chat: GROUP_B.into(),
+                tag: Some("Goalkeeper".into()),
+                result: Err(Failure::Offline),
+            })
+            .unwrap();
+        app.handle_events();
+        assert!(!app.member_tag_saving.contains(GROUP_B));
+        assert_eq!(app.dialog, Some(Dialog::MemberTag(GROUP_B.into())));
+        let draft = app.member_tag_draft.as_ref().unwrap();
+        assert_eq!(draft.text, "Goalkeeper");
+        assert!(
+            draft
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("Connect"))
+        );
+
+        // Retrying and succeeding closes the dialog, clears the draft, and toasts.
+        app.apply(
+            Action::SetMemberTag {
+                chat: GROUP_B.into(),
+                tag: Some("Goalkeeper".into()),
+            },
+            &ctx,
+        );
+        events
+            .send(Event::MemberTagSaved {
+                chat: GROUP_B.into(),
+                tag: Some("Goalkeeper".into()),
+                result: Ok(()),
+            })
+            .unwrap();
+        app.handle_events();
+        assert_eq!(app.dialog, None);
+        assert_eq!(app.member_tag_draft, None);
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.message == "Member tag saved")
+        );
+
+        // Invalid input is rejected before reaching the backend.
+        app.apply(Action::ShowDialog(Dialog::MemberTag(GROUP_A.into())), &ctx);
+        app.apply(
+            Action::SetMemberTag {
+                chat: GROUP_A.into(),
+                tag: Some("https://example.com".into()),
+            },
+            &ctx,
+        );
+        assert!(app.backend.take_demo_commands().is_empty());
+        assert!(!app.member_tag_saving.contains(GROUP_A));
+        assert!(app.member_tag_draft.as_ref().unwrap().error.is_some());
+    }
+
+    #[test]
+    fn member_tag_dialog_closes_when_group_becomes_ineligible() {
+        let (_dir, mut app, events) = test_app();
+        let ctx = egui::Context::default();
+
+        // Disabled group cannot open the dialog at all.
+        app.chats[1]
+            .group_settings
+            .as_mut()
+            .unwrap()
+            .member_tags_enabled = false;
+        app.apply(Action::ShowDialog(Dialog::MemberTag(GROUP_B.into())), &ctx);
+        assert_eq!(app.dialog, None);
+
+        // Open for GROUP_A, then receive an update disabling member tags -> closes dialog.
+        app.apply(Action::ShowDialog(Dialog::MemberTag(GROUP_A.into())), &ctx);
+        assert_eq!(app.dialog, Some(Dialog::MemberTag(GROUP_A.into())));
+        let disabled = group(GROUP_A, "Club", false, None);
+        events.send(Event::ChatUpdated(Box::new(disabled))).unwrap();
+        app.handle_events();
+        assert_eq!(app.dialog, None);
+        assert_eq!(app.member_tag_draft, None);
+
+        // Re-enable, open again, then log out -> closes dialog and clears pending state.
+        app.chats[0]
+            .group_settings
+            .as_mut()
+            .unwrap()
+            .member_tags_enabled = true;
+        app.apply(Action::ShowDialog(Dialog::MemberTag(GROUP_A.into())), &ctx);
+        app.member_tag_saving.insert(GROUP_A.into());
+        app.handle_link(LinkStatus::LoggedOut, true);
+        assert_eq!(app.dialog, None);
+        assert_eq!(app.member_tag_draft, None);
+        assert!(app.member_tag_saving.is_empty());
     }
 }

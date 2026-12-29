@@ -2060,6 +2060,18 @@ struct ParsedChat {
     pins: Vec<HistoryPin>,
     /// Messages still sealed until their scheduled time.
     sealed: Vec<sealed::HistorySealed>,
+    /// Group member tag observations from `Conversation.participant` and
+    /// `GROUP_MEMBER_LABEL_CHANGE` protocol messages in history.
+    member_tags: Vec<HistoryMemberTag>,
+}
+
+/// One group member tag (or explicit clear) parsed from history sync, before
+/// canonicalizing its sender id.
+struct HistoryMemberTag {
+    sender: Option<String>,
+    from_me: bool,
+    tag: Option<String>,
+    updated_at: i64,
 }
 
 /// A motion photo's clip, or the HD copy of a photo or video, from history,
@@ -4423,6 +4435,8 @@ impl Worker {
                     && (chat.group_description.is_some() || chat.left)
                     // Nor its permissions and admins, before group management.
                     && (chat.group_settings.is_some() || chat.left)
+                    // Nor its member-tag eligibility, before member tags.
+                    && (self.archive.group_member_tags_known(id).unwrap_or(false) || chat.left)
             });
             if known {
                 return;
@@ -4493,6 +4507,32 @@ impl Worker {
         }
     }
 
+    /// Re-queues group metadata requests that backed off or exhausted
+    /// transient retries while disconnected. Permanent failures (which clear
+    /// their retry count) stay suppressed.
+    fn retry_group_info(&mut self) {
+        for (_, id) in std::mem::take(&mut self.group_info_retry) {
+            self.group_info_tries.remove(&id);
+            if self.group_info_requested.insert(id.clone()) && !self.group_info_queue.contains(&id)
+            {
+                self.group_info_queue.push_back(id);
+            }
+        }
+        let exhausted: Vec<String> = self
+            .group_info_tries
+            .iter()
+            .filter(|(_, tries)| **tries > 7)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in exhausted {
+            self.group_info_tries.remove(&id);
+            self.group_info_requested.insert(id.clone());
+            if !self.group_info_queue.contains(&id) {
+                self.group_info_queue.push_back(id);
+            }
+        }
+    }
+
     /// Requests metadata for one group.
     fn query_group_info(&mut self, id: &str) {
         let (Some(client), Some(jid)) = (self.client.clone(), Self::jid_of(id)) else {
@@ -4529,6 +4569,7 @@ impl Worker {
                     let (participants, admin) =
                         new_group::group_members(&metadata.participants, &me, &lids);
                     let settings = group_admin::settings_of(&metadata, &lids);
+                    let member_tag_updates = group_admin::member_tag_updates_of(&metadata, &lids);
                     let _ = commands.send(Command::GroupInfo {
                         leave_generation,
                         chat,
@@ -4556,6 +4597,7 @@ impl Worker {
                         subject_generation,
                         settings,
                         settings_generation,
+                        member_tag_updates,
                     });
                 }
                 Err(error) => {
@@ -4681,6 +4723,7 @@ impl Worker {
                 self.older_warned.clear();
                 self.refresh_legacy_preferences();
                 self.retry_avatars();
+                self.retry_group_info();
                 self.pump_read_sync();
                 self.favorite_chats.connected();
                 self.pump_favorite_chats();
@@ -5733,6 +5776,40 @@ impl Worker {
                         target: "zeus::disappearing",
                         "protocol timer update missing expiration"
                     );
+                }
+                return;
+            }
+            if protocol.r#type == Some(Type::GROUP_MEMBER_LABEL_CHANGE) {
+                if ChatKind::from_id(&chat) == ChatKind::Group
+                    && !sender.is_empty()
+                    && sender != chat
+                    && let Some(member_label) = protocol.member_label.as_option()
+                {
+                    let tag = member_label
+                        .label
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty());
+                    let timestamp = member_label
+                        .label_timestamp
+                        .map(seconds)
+                        .filter(|&at| at > 0)
+                        .unwrap_or_else(|| seconds(info.timestamp.as_secs()));
+                    let exists = self.archive.chat(&chat).ok().flatten().is_some();
+                    if exists || !self.predates_removal(&chat, timestamp) {
+                        self.ensure_chat(&chat, None);
+                        match self
+                            .archive
+                            .apply_member_tag_live(&chat, &sender, tag, timestamp)
+                        {
+                            Ok(true) => self.emit_chat(&chat),
+                            Ok(false) => {}
+                            Err(error) => {
+                                log::warn!("could not store group member tag update: {error}");
+                                self.request_group_info(&chat, true);
+                            }
+                        }
+                    }
                 }
                 return;
             }
@@ -7124,6 +7201,38 @@ impl Worker {
                 expiration,
                 chat.ephemeral_setting_timestamp.unwrap_or_default(),
             );
+        }
+        if ChatKind::from_id(&id) == ChatKind::Group && !chat.member_tags.is_empty() {
+            let updates: Vec<crate::archive::MemberTagUpdate> = chat
+                .member_tags
+                .into_iter()
+                .filter_map(|entry| {
+                    let member = if entry.from_me {
+                        self.me()
+                    } else {
+                        entry
+                            .sender
+                            .as_deref()
+                            .map(|sender| self.canonical_str(sender))
+                            .unwrap_or_default()
+                    };
+                    if member.is_empty() || member == id {
+                        return None;
+                    }
+                    Some(crate::archive::MemberTagUpdate {
+                        member,
+                        tag: entry.tag,
+                        updated_at: entry.updated_at,
+                    })
+                })
+                .collect();
+            if !updates.is_empty()
+                && let Err(error) = self
+                    .archive
+                    .apply_member_tags_snapshot(&id, &updates, false)
+            {
+                log::warn!("could not store history member tags: {error}");
+            }
         }
         // An archived group's members and settings are asked for when it is
         // opened, not for every archived group the phone sends.
@@ -8621,6 +8730,7 @@ impl Worker {
                 member,
                 change,
             } => self.change_group_member(chat, member, change),
+            Command::SetMemberTag { chat, tag } => self.set_member_tag(chat, tag),
             Command::GroupManaged { chat, answer } => self.group_managed(chat, answer),
             Command::PickGroupPicture(chat) => {
                 if self.may_edit_group(&chat) {
@@ -9888,6 +9998,7 @@ impl Worker {
                 subject_generation,
                 settings,
                 settings_generation,
+                member_tag_updates,
             } => {
                 if request_generation != self.group_info_generation.get(&chat).copied().unwrap_or(0)
                 {
@@ -9923,8 +10034,13 @@ impl Worker {
                         .set_group_info(&chat, name.as_deref(), &participants, read_only);
                 if current {
                     let _ = self.archive.set_group_rights(&chat, info_locked, admin);
-                    let _ = self.archive.set_group_settings(&chat, &settings);
                 }
+                let _ = self.archive.set_group_metadata_settings(
+                    &chat,
+                    &settings,
+                    &member_tag_updates,
+                    current,
+                );
                 if description_generation
                     >= self.description_generation.get(&chat).copied().unwrap_or(0)
                 {
@@ -15944,7 +16060,30 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
     let mut hd_copies = Vec::new();
     let mut pins = Vec::new();
     let mut sealed = Vec::new();
+    let mut member_tags = Vec::new();
     let mut newest = 0;
+    if ChatKind::from_id(&conversation.id) == ChatKind::Group {
+        for participant in &conversation.participant {
+            if let Some(member_label) = participant.member_label.as_option()
+                && !participant.user_jid.is_empty()
+                && (member_label.label.is_some() || member_label.label_timestamp.is_some())
+            {
+                let tag = member_label
+                    .label
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_owned);
+                let updated_at = member_label.label_timestamp.map(seconds).unwrap_or(0);
+                member_tags.push(HistoryMemberTag {
+                    sender: Some(participant.user_jid.clone()),
+                    from_me: false,
+                    tag,
+                    updated_at,
+                });
+            }
+        }
+    }
     for entry in &conversation.messages {
         let Some(info) = entry.message.as_option() else {
             diagnostics.missing_envelope += 1;
@@ -16017,7 +16156,10 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
         let from_me = key.from_me.unwrap_or(false);
         let timestamp = info.message_timestamp.unwrap_or(0) as i64;
         let base = original.base_message();
-        if group_notices::from_history_notice(base).is_none() {
+        let is_member_tag_change = base.protocol_message.as_option().is_some_and(|protocol| {
+            protocol.r#type == Some(wa::message::protocol_message::Type::GROUP_MEMBER_LABEL_CHANGE)
+        });
+        if group_notices::from_history_notice(base).is_none() && !is_member_tag_change {
             newest = newest.max(timestamp);
         }
         if let Some(protocol) = base.protocol_message.as_option()
@@ -16068,6 +16210,38 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
         diagnostics.edit_snapshots += usize::from(snapshot.is_some());
         let base = message.base_message();
         if let Some(protocol) = base.protocol_message.as_option() {
+            if protocol.r#type
+                == Some(wa::message::protocol_message::Type::GROUP_MEMBER_LABEL_CHANGE)
+            {
+                if ChatKind::from_id(&conversation.id) == ChatKind::Group
+                    && let Some(member_label) = protocol.member_label.as_option()
+                {
+                    let sender = info
+                        .participant
+                        .clone()
+                        .or_else(|| key.participant.clone())
+                        .filter(|sender| !sender.is_empty())
+                        .or_else(|| key.remote_jid.clone());
+                    let tag = member_label
+                        .label
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_owned);
+                    let updated_at = member_label
+                        .label_timestamp
+                        .map(seconds)
+                        .filter(|&at| at > 0)
+                        .unwrap_or_else(|| seconds(timestamp));
+                    member_tags.push(HistoryMemberTag {
+                        sender,
+                        from_me,
+                        tag,
+                        updated_at,
+                    });
+                }
+                continue;
+            }
             if protocol.r#type == Some(wa::message::protocol_message::Type::MESSAGE_EDIT) {
                 diagnostics.invalid_edits += 1;
             } else {
@@ -16361,6 +16535,7 @@ fn parse_conversation(conversation: wa::Conversation) -> ParsedChat {
         reactions,
         pins,
         sealed,
+        member_tags,
     }
 }
 
@@ -20767,6 +20942,7 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                member_tag_updates: Vec::new(),
             })
             .await;
         assert_eq!(
@@ -20796,6 +20972,7 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                member_tag_updates: Vec::new(),
             })
             .await;
         assert_eq!(
@@ -20832,6 +21009,7 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                member_tag_updates: Vec::new(),
             })
             .await;
         assert!(
@@ -20857,6 +21035,7 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                member_tag_updates: Vec::new(),
             })
             .await;
         assert!(
@@ -20918,6 +21097,7 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                member_tag_updates: Vec::new(),
             })
             .await;
         let row = worker.archive.chat(chat).unwrap().unwrap();
@@ -21122,6 +21302,7 @@ mod receipt_tests {
                     subject_generation: 0,
                     settings: Default::default(),
                     settings_generation: 0,
+                    member_tag_updates: Vec::new(),
                 })
                 .await;
             assert!(events.try_iter().any(|event| matches!(event,
@@ -21221,6 +21402,7 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                member_tag_updates: Vec::new(),
             })
             .await;
         assert_eq!(
@@ -21290,6 +21472,7 @@ mod receipt_tests {
                 subject_generation: 0,
                 settings: Default::default(),
                 settings_generation: 0,
+                member_tag_updates: Vec::new(),
             };
             worker.request_group_info(group, true);
             let older = snapshot(
@@ -21484,6 +21667,7 @@ mod receipt_tests {
             subject_generation,
             settings: Default::default(),
             settings_generation: 0,
+            member_tag_updates: Vec::new(),
         };
         worker
             .handle_command(Command::GroupEdited {
@@ -27085,6 +27269,7 @@ mod chat_removal_tests {
                 reactions: Vec::new(),
                 pins: Vec::new(),
                 sealed: Vec::new(),
+                member_tags: Vec::new(),
             }],
             push_names: Vec::new(),
             lids: Vec::new(),
@@ -28477,5 +28662,376 @@ mod extended_poll_tests {
         let mut message = wa::Message::default();
         message.poll_creation_message_v5 = MessageField::some(poll());
         assert!(matches!(classify(&message), Some(Content::Poll { .. })));
+    }
+}
+
+#[cfg(test)]
+mod member_tag_tests {
+    use super::*;
+
+    const GROUP: &str = "120363000000000001@g.us";
+    const ME: &str = "15550000000@s.whatsapp.net";
+    const PEER: &str = "15550000001@s.whatsapp.net";
+
+    fn label_protocol(label: &str, timestamp: Option<i64>) -> wa::Message {
+        let mut proto = wa::Message::default();
+        proto.protocol_message = MessageField::some({
+            let mut pm = wa::message::ProtocolMessage::default();
+            pm.r#type = Some(wa::message::protocol_message::Type::GROUP_MEMBER_LABEL_CHANGE);
+            pm.member_label = MessageField::some({
+                let mut ml = wa::MemberLabel::default();
+                ml.label = Some(label.to_owned());
+                ml.label_timestamp = timestamp;
+                ml
+            });
+            pm
+        });
+        proto
+    }
+
+    fn group_info(sender: &str, from_me: bool, envelope_secs: i64) -> MessageInfo {
+        MessageInfo {
+            source: MessageSource {
+                chat: GROUP.parse().unwrap(),
+                sender: sender.parse().unwrap(),
+                is_from_me: from_me,
+                ..Default::default()
+            },
+            timestamp: whatsapp_rust::wacore::time::from_secs(envelope_secs).unwrap(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn live_member_label_change_updates_group_without_creating_a_message() {
+        let (mut worker, events, _inbox, _wa) = receipt_tests::worker();
+        worker.me_pn = Some(ME.into());
+        worker.archive.ensure_chat(GROUP, "Club").unwrap();
+        worker
+            .archive
+            .set_group_metadata_settings(
+                GROUP,
+                &crate::model::GroupSettings {
+                    member_tags_enabled: true,
+                    ..Default::default()
+                },
+                &[],
+                true,
+            )
+            .unwrap();
+        let before = worker.archive.chat(GROUP).unwrap().unwrap();
+
+        // Peer sets a tag.
+        worker.ingest(
+            &Arc::new(label_protocol("  Coach  ", Some(200))),
+            &group_info(PEER, false, 200),
+        );
+        let after = worker.archive.chat(GROUP).unwrap().unwrap();
+        assert_eq!(after.member_tag(PEER), Some("Coach"));
+        assert_eq!(after.unread, 0);
+        assert_eq!(after.last_activity, before.last_activity);
+        assert!(worker.archive.messages(GROUP, None, 10).unwrap().is_empty());
+        assert!(events.try_iter().any(|event| matches!(
+            event,
+            Event::ChatUpdated(chat) if chat.id == GROUP && chat.member_tag(PEER) == Some("Coach")
+        )));
+
+        // Companion device self-send wrapped in device_sent_message updates our tag.
+        let mut wrapped = wa::Message::default();
+        wrapped.device_sent_message = MessageField::some({
+            let mut dsm = wa::message::DeviceSentMessage::default();
+            dsm.destination_jid = Some(GROUP.to_owned());
+            dsm.message = MessageField::some(label_protocol("Captain", Some(210)));
+            dsm
+        });
+        worker.ingest(&Arc::new(wrapped), &group_info(ME, true, 210));
+        assert_eq!(
+            worker
+                .archive
+                .chat(GROUP)
+                .unwrap()
+                .unwrap()
+                .own_member_tag(&[ME]),
+            Some("Captain")
+        );
+
+        // Older delayed protocol message is ignored.
+        worker.ingest(
+            &Arc::new(label_protocol("Stale", Some(190))),
+            &group_info(PEER, false, 215),
+        );
+        assert_eq!(
+            worker
+                .archive
+                .chat(GROUP)
+                .unwrap()
+                .unwrap()
+                .member_tag(PEER),
+            Some("Coach")
+        );
+
+        // Empty label clears the peer's tag.
+        worker.ingest(
+            &Arc::new(label_protocol("", Some(220))),
+            &group_info(PEER, false, 220),
+        );
+        assert_eq!(
+            worker
+                .archive
+                .chat(GROUP)
+                .unwrap()
+                .unwrap()
+                .member_tag(PEER),
+            None
+        );
+
+        // A delayed label change predating a group's deletion does not resurrect it.
+        worker.remove_chat(GROUP, 300, false);
+        worker.ingest(
+            &Arc::new(label_protocol("Ghost", Some(250))),
+            &group_info(PEER, false, 250),
+        );
+        assert!(worker.archive.chat(GROUP).unwrap().is_none());
+    }
+
+    #[test]
+    fn history_member_tags_merge_without_bumping_activity_or_undoing_newer_state() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        worker.me_pn = Some(ME.into());
+        worker.archive.ensure_chat(GROUP, "Club").unwrap();
+        worker
+            .archive
+            .set_group_metadata_settings(
+                GROUP,
+                &crate::model::GroupSettings {
+                    member_tags_enabled: true,
+                    ..Default::default()
+                },
+                &[],
+                true,
+            )
+            .unwrap();
+        // Record a newer live clear for our own tag before history arrives.
+        worker
+            .archive
+            .apply_member_tag_live(GROUP, ME, None, 350)
+            .unwrap();
+
+        let mut conversation = wa::Conversation::default();
+        conversation.id = GROUP.to_owned();
+        conversation.name = Some("Club".into());
+        conversation.participant = vec![{
+            let mut participant = wa::GroupParticipant::default();
+            participant.user_jid = PEER.to_owned();
+            participant.member_label = MessageField::some({
+                let mut ml = wa::MemberLabel::default();
+                ml.label = Some("Organizer".into());
+                ml.label_timestamp = Some(100);
+                ml
+            });
+            participant
+        }];
+        let mut text_entry = wa::HistorySyncMsg::default();
+        text_entry.message = MessageField::some({
+            let mut info = wa::WebMessageInfo::default();
+            info.key = MessageField::some({
+                let mut key = wa::MessageKey::default();
+                key.id = Some("m1".into());
+                key.remote_jid = Some(GROUP.into());
+                key.participant = Some(PEER.into());
+                key
+            });
+            info.message_timestamp = Some(150);
+            info.message = MessageField::some({
+                let mut msg = wa::Message::default();
+                msg.conversation = Some("hello".into());
+                msg
+            });
+            info
+        });
+        let mut tag_entry = wa::HistorySyncMsg::default();
+        tag_entry.message = MessageField::some({
+            let mut info = wa::WebMessageInfo::default();
+            info.key = MessageField::some({
+                let mut key = wa::MessageKey::default();
+                key.id = Some("tag1".into());
+                key.remote_jid = Some(GROUP.into());
+                key.from_me = Some(true);
+                key
+            });
+            info.message_timestamp = Some(300);
+            info.message = MessageField::some(label_protocol("Old Lead", Some(300)));
+            info
+        });
+        conversation.messages = vec![text_entry, tag_entry];
+
+        let parsed = parse_conversation(conversation);
+        assert_eq!(
+            parsed.last_activity, 150,
+            "member tag protocol message must not bump last_activity"
+        );
+        assert_eq!(parsed.messages.len(), 1);
+        assert_eq!(parsed.member_tags.len(), 2);
+
+        worker.apply_history(
+            ParsedHistory {
+                chats: vec![parsed],
+                push_names: Vec::new(),
+                lids: Vec::new(),
+                stickers: Vec::new(),
+            },
+            true,
+        );
+        let chat = worker.archive.chat(GROUP).unwrap().unwrap();
+        assert_eq!(chat.member_tag(PEER), Some("Organizer"));
+        assert_eq!(
+            chat.own_member_tag(&[ME]),
+            None,
+            "newer live clear at 350 survives older history tag at 300"
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_group_refreshes_member_tag_eligibility_and_retries_on_reconnect() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        let legacy = "legacy@g.us";
+        let perm = "gone@g.us";
+        let exhausted = "flaky@g.us";
+
+        // Simulate a group archived by Zeus v0.48.0: complete old metadata,
+        // but member_tags_known is still false.
+        worker.archive.ensure_chat(legacy, "Old Club").unwrap();
+        worker
+            .archive
+            .set_group_info(legacy, Some("Old Club"), &[PEER.into()], false)
+            .unwrap();
+        worker
+            .archive
+            .set_group_rights(legacy, false, false)
+            .unwrap();
+        worker
+            .archive
+            .set_group_description(legacy, "About")
+            .unwrap();
+        worker
+            .archive
+            .set_group_settings(legacy, &crate::model::GroupSettings::default())
+            .unwrap();
+        assert!(!worker.archive.group_member_tags_known(legacy).unwrap());
+
+        // Opening the legacy group queues one metadata refresh.
+        worker.request_group_info(legacy, false);
+        assert_eq!(
+            worker.group_info_queue.front().map(String::as_str),
+            Some(legacy)
+        );
+
+        // While offline (`client` is None), pumping moves it into backoff retry.
+        worker.pump_group_info();
+        assert!(worker.group_info_queue.is_empty());
+        assert_eq!(worker.group_info_retry.len(), 1);
+
+        // Also seed a permanent failure and an exhausted transient failure.
+        worker.handle_failed_group(perm.to_owned(), true);
+        for _ in 0..8 {
+            worker.handle_failed_group(exhausted.to_owned(), false);
+        }
+        assert!(worker.group_info_requested.contains(perm));
+        assert!(worker.group_info_requested.contains(exhausted));
+
+        // Reconnecting re-queues offline and exhausted groups, never permanent failures.
+        worker
+            .handle_wa_event(Arc::new(wa_events::Event::Connected(
+                wa_events::Connected::builder().build(),
+            )))
+            .await;
+        assert!(worker.group_info_retry.is_empty());
+        assert!(worker.group_info_queue.contains(&legacy.to_owned()));
+        assert!(worker.group_info_queue.contains(&exhausted.to_owned()));
+        assert!(!worker.group_info_queue.contains(&perm.to_owned()));
+
+        // Once metadata lands, eligibility is known and further opens do not re-query.
+        worker
+            .handle_command(Command::GroupInfo {
+                chat: legacy.into(),
+                request_generation: worker
+                    .group_info_generation
+                    .get(legacy)
+                    .copied()
+                    .unwrap_or(0),
+                name: Some("Old Club".into()),
+                description: "About".into(),
+                description_generation: 0,
+                participants: vec![PEER.into()],
+                read_only: false,
+                ephemeral_expiration: None,
+                ephemeral_setting_timestamp: None,
+                leave_generation: 0,
+                info_locked: false,
+                admin: false,
+                subject_generation: 0,
+                settings: crate::model::GroupSettings {
+                    member_tags_enabled: true,
+                    ..Default::default()
+                },
+                settings_generation: 0,
+                member_tag_updates: Vec::new(),
+            })
+            .await;
+        assert!(worker.archive.group_member_tags_known(legacy).unwrap());
+        assert!(
+            worker
+                .archive
+                .chat(legacy)
+                .unwrap()
+                .unwrap()
+                .group_settings
+                .unwrap()
+                .member_tags_enabled
+        );
+        worker.group_info_queue.clear();
+        worker.group_info_requested.clear();
+        worker.request_group_info(legacy, false);
+        assert!(
+            worker.group_info_queue.is_empty(),
+            "known eligibility must not trigger unbounded metadata queries"
+        );
+    }
+
+    #[test]
+    fn learning_a_lid_mapping_moves_group_member_tag_to_canonical_id() {
+        let (mut worker, _events, _inbox, _wa) = receipt_tests::worker();
+        worker.archive.ensure_chat(GROUP, "Club").unwrap();
+        worker
+            .archive
+            .set_group_metadata_settings(
+                GROUP,
+                &crate::model::GroupSettings {
+                    member_tags_enabled: true,
+                    ..Default::default()
+                },
+                &[],
+                true,
+            )
+            .unwrap();
+        worker.ingest(
+            &Arc::new(label_protocol("Coach", Some(200))),
+            &group_info("900@lid", false, 200),
+        );
+        assert_eq!(
+            worker
+                .archive
+                .chat(GROUP)
+                .unwrap()
+                .unwrap()
+                .member_tag("900@lid"),
+            Some("Coach")
+        );
+        worker.chats_dirty = false;
+        worker.learn_lid("900", "15550000001");
+        assert!(worker.chats_dirty);
+        let chat = worker.archive.chat(GROUP).unwrap().unwrap();
+        assert_eq!(chat.member_tag("900@lid"), None);
+        assert_eq!(chat.member_tag(PEER), Some("Coach"));
     }
 }

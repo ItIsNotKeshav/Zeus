@@ -801,6 +801,12 @@ pub enum Command {
         member: ChatId,
         change: crate::group_admin::MemberChange,
     },
+    /// Sets, edits, or clears (`None`) our own group-specific member tag,
+    /// answered by `Event::MemberTagSaved`.
+    SetMemberTag {
+        chat: ChatId,
+        tag: Option<String>,
+    },
     /// Internal: WhatsApp answered one of the group management commands.
     GroupManaged {
         chat: ChatId,
@@ -1240,6 +1246,8 @@ pub enum Command {
         /// for. A snapshot older than a permission or member change made here
         /// cannot undo it.
         settings_generation: u64,
+        /// Timestamped participant label observations from this metadata reply.
+        member_tag_updates: Vec<crate::archive::MemberTagUpdate>,
     },
     /// Internal pairing-code result.
     PairCode {
@@ -1698,6 +1706,13 @@ pub enum Event {
         change: crate::group_admin::MemberChange,
         result: Result<(), crate::group_admin::Failure>,
     },
+    /// `Command::SetMemberTag` finished; on success the chat's updated
+    /// `GroupSettings` is already emitted.
+    MemberTagSaved {
+        chat: ChatId,
+        tag: Option<String>,
+        result: Result<(), crate::group_admin::Failure>,
+    },
     /// `Command::CreateGroup` finished: the group is filed and can open.
     GroupCreated {
         request: u64,
@@ -1806,6 +1821,11 @@ pub enum GroupAnswer {
         change: crate::group_admin::MemberChange,
         result: Result<Vec<MemberAnswer>, crate::group_admin::Failure>,
     },
+    MemberTag {
+        tag: Option<String>,
+        updated_at: i64,
+        result: Result<(), crate::group_admin::Failure>,
+    },
 }
 
 /// What WhatsApp said about one person in a member change.
@@ -1832,6 +1852,8 @@ pub struct CreatedGroup {
     pub read_only: bool,
     /// Its permissions and admins.
     pub settings: crate::model::GroupSettings,
+    /// Timestamped participant label observations from the creation metadata.
+    pub member_tag_updates: Vec<crate::archive::MemberTagUpdate>,
     /// When WhatsApp made it, in Unix seconds.
     pub created_at: i64,
     /// The people picked whom WhatsApp did not add. Empty when the members

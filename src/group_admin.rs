@@ -261,6 +261,112 @@ impl Failure {
         }
         .into_owned()
     }
+
+    /// What the dialog or toast says when a member tag change did not happen.
+    pub fn member_tag_message(self, locale: Locale) -> String {
+        match self {
+            Self::Offline => gettext(locale, "Connect to WhatsApp to change your member tag."),
+            Self::Timeout => gettext(locale, "WhatsApp did not answer in time. Try again."),
+            Self::Refused => gettext(locale, "Member tags are not available in this group."),
+            Self::RateLimited => gettext(locale, "Too many changes at once. Try again later."),
+            Self::Failed => gettext(locale, "Could not update your member tag. Try again."),
+        }
+        .into_owned()
+    }
+}
+
+/// Why a member tag draft cannot be saved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemberTagError {
+    TooLong,
+    HasLink,
+    HasCheckmark,
+    HasControlChars,
+}
+
+impl MemberTagError {
+    /// Localized validation message shown under the Member Tag input field.
+    pub fn message(self, locale: Locale) -> String {
+        match self {
+            Self::TooLong => gettext(locale, "Member tags can be at most {count} characters.")
+                .replace("{count}", &crate::model::MEMBER_TAG_LIMIT.to_string()),
+            Self::HasLink => gettext(locale, "Member tags cannot contain links.").into_owned(),
+            Self::HasCheckmark => {
+                gettext(locale, "Member tags cannot contain checkmarks.").into_owned()
+            }
+            Self::HasControlChars => gettext(
+                locale,
+                "Member tags must be a single line without control characters.",
+            )
+            .into_owned(),
+        }
+    }
+}
+
+/// Validates and trims a member tag draft against WhatsApp's documented rules:
+/// at most 30 characters, single line without control characters, and no links
+/// or checkmarks. Any additional character restrictions are left to WhatsApp.
+/// Returns `Ok(None)` for empty or whitespace-only input.
+pub fn validate_member_tag(raw: &str) -> Result<Option<String>, MemberTagError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > crate::model::MEMBER_TAG_LIMIT {
+        return Err(MemberTagError::TooLong);
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(MemberTagError::HasControlChars);
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !crate::markup::links(trimmed).is_empty()
+        || lower.contains("://")
+        || lower.starts_with("www.")
+        || lower.contains(" www.")
+    {
+        return Err(MemberTagError::HasLink);
+    }
+    if trimmed.chars().any(is_checkmark) {
+        return Err(MemberTagError::HasCheckmark);
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Flattens line breaks and control characters in a received member tag so it
+/// always paints cleanly on a single line.
+pub fn sanitize_member_tag_display(tag: &str) -> String {
+    let mut out = String::with_capacity(tag.len());
+    let mut prev_space = false;
+    for c in tag.trim().chars() {
+        if matches!(c, '\r' | '\n' | '\t' | '\u{2028}' | '\u{2029}') {
+            if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        } else if !c.is_control() {
+            out.push(c);
+            prev_space = c == ' ';
+        }
+    }
+    out.trim().to_owned()
+}
+
+fn is_checkmark(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2713}'
+            | '\u{2714}'
+            | '\u{2611}'
+            | '\u{2705}'
+            | '\u{1F5F8}'
+            | '\u{1F5F9}'
+            | '\u{2717}'
+            | '\u{2718}'
+            | '\u{2612}'
+    )
 }
 
 /// Why WhatsApp would not add one person, from its per-person error code.
@@ -586,5 +692,101 @@ mod tests {
         assert_eq!(Failure::from_code(403), Failure::Refused);
         assert_eq!(Failure::from_code(429), Failure::RateLimited);
         assert_eq!(Failure::from_code(500), Failure::Failed);
+    }
+
+    #[test]
+    fn member_tag_validation_allows_unicode_and_rejects_disallowed_inputs() {
+        assert_eq!(validate_member_tag("   "), Ok(None));
+        assert_eq!(
+            validate_member_tag("  Anna's Dad  "),
+            Ok(Some("Anna's Dad".into()))
+        );
+        assert_eq!(
+            validate_member_tag("Co-captain (U12)"),
+            Ok(Some("Co-captain (U12)".into()))
+        );
+        assert_eq!(
+            validate_member_tag("Dr. José García"),
+            Ok(Some("Dr. José García".into()))
+        );
+        for intl in ["कोच", "المدرب", "教练", "コーチ", "코치", "Иван"] {
+            assert_eq!(validate_member_tag(intl), Ok(Some(intl.into())), "{intl}");
+        }
+        let max = "é".repeat(crate::model::MEMBER_TAG_LIMIT);
+        assert_eq!(validate_member_tag(&max), Ok(Some(max)));
+        let over = "é".repeat(crate::model::MEMBER_TAG_LIMIT + 1);
+        assert_eq!(validate_member_tag(&over), Err(MemberTagError::TooLong));
+
+        for linked in ["https://example.com", "www.example.com", "team example.com"] {
+            assert_eq!(
+                validate_member_tag(linked),
+                Err(MemberTagError::HasLink),
+                "{linked}"
+            );
+        }
+        for checked in ["Verified ✓", "Admin ✔", "Lead ✅", "Done ☑"] {
+            assert_eq!(
+                validate_member_tag(checked),
+                Err(MemberTagError::HasCheckmark),
+                "{checked}"
+            );
+        }
+        for control in ["Line 1\nLine 2", "Tab\there", "Line\u{2028}sep"] {
+            assert_eq!(
+                validate_member_tag(control),
+                Err(MemberTagError::HasControlChars),
+                "{control}"
+            );
+        }
+    }
+
+    #[test]
+    fn member_tag_permissions_and_lookup_follow_group_settings() {
+        let mut chat = group(false);
+        let ours = ["1@s.whatsapp.net", "100@lid"];
+        assert!(
+            !chat.can_edit_member_tag(&ours),
+            "not offered before metadata says member_tags_enabled"
+        );
+        assert_eq!(chat.member_tag("1@s.whatsapp.net"), None);
+        assert_eq!(chat.own_member_tag(&ours), None);
+
+        let mut tags = std::collections::BTreeMap::new();
+        tags.insert("2@s.whatsapp.net".into(), "Coach".into());
+        tags.insert("100@lid".into(), "Captain".into());
+        tags.insert("3@s.whatsapp.net".into(), String::new());
+        chat.group_settings = Some(GroupSettings {
+            member_tags_enabled: true,
+            member_tags: tags,
+            ..GroupSettings::default()
+        });
+        assert!(chat.can_edit_member_tag(&ours));
+        assert_eq!(chat.member_tag("2@s.whatsapp.net"), Some("Coach"));
+        assert_eq!(chat.member_tag("3@s.whatsapp.net"), None);
+        assert_eq!(chat.own_member_tag(&ours), Some("Captain"));
+
+        assert!(
+            !chat.can_edit_member_tag(&["999@s.whatsapp.net"]),
+            "non-members cannot edit tags"
+        );
+        chat.left = true;
+        assert!(
+            !chat.can_edit_member_tag(&ours),
+            "left groups cannot edit tags"
+        );
+
+        let direct = Chat::new("1@s.whatsapp.net".into(), "Ada".into());
+        assert!(!direct.can_edit_member_tag(&ours));
+
+        assert!(
+            !Failure::Refused
+                .member_tag_message(Locale::English)
+                .contains("admin")
+        );
+    }
+
+    #[test]
+    fn display_sanitization_flattens_newlines() {
+        assert_eq!(sanitize_member_tag_display("  Team\nLead\t "), "Team Lead");
     }
 }

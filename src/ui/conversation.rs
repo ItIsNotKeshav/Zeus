@@ -3535,6 +3535,7 @@ fn estimated_height(
     new_day: bool,
     time_line: bool,
     notices: usize,
+    has_member_tag: bool,
 ) -> f32 {
     // Bubbles take at most 72% of the transcript, and 560 points.
     let bubble = ((width * 0.72).min(560.0) - 20.0).max(40.0);
@@ -3576,6 +3577,7 @@ fn estimated_height(
     // chip above the first message of a day, the time line after a pause,
     // and any pin notice this row carries.
     40.0 + body
+        + if has_member_tag { 16.0 } else { 0.0 }
         + if new_day { 44.0 } else { 0.0 }
         + if time_line && !new_day {
             TIME_LINE_HEIGHT
@@ -4368,8 +4370,20 @@ fn messages(app: &mut App, ui: &mut egui::Ui, chat: &Chat, under: f32, over: f32
                         }
                         let here = notices_above(&notices[placed..], message.timestamp);
                         let known = rows.get(&message.id).copied();
+                        let has_member_tag = chat.is_group()
+                            && !message.from_me
+                            && chat.member_tag(&message.sender).is_some();
                         let height = known.map_or_else(
-                            || estimated_height(message, layout_width, new_day, time_line, here),
+                            || {
+                                estimated_height(
+                                    message,
+                                    layout_width,
+                                    new_day,
+                                    time_line,
+                                    here,
+                                    has_member_tag,
+                                )
+                            },
                             |row| row.height,
                         );
                         // A pass redone after the offset followed rows that
@@ -6690,6 +6704,11 @@ fn bubble_frame(
             ui.spacing_mut().item_spacing.y = 4.0;
             if show_sender && view.chat.is_group() && !balloon {
                 let name = (view.names_or)(&message.sender, message.sender_name.as_deref());
+                let tag = view
+                    .chat
+                    .member_tag(&message.sender)
+                    .map(crate::group_admin::sanitize_member_tag_display)
+                    .filter(|tag| !tag.is_empty());
                 // Over a file card, lined up with the card's contents.
                 let room = attachment_text_margin(&palette, message);
                 let response = Frame::new()
@@ -6699,12 +6718,24 @@ fn bubble_frame(
                         ..room
                     })
                     .show(ui, |ui| {
-                        widgets::rich_text(
-                            ui,
-                            &name,
-                            theme::semibold(theme::TEXT_CONTROL),
-                            palette.sender(crate::util::hue(&message.sender)),
-                        )
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.0;
+                            widgets::rich_text(
+                                ui,
+                                &name,
+                                theme::semibold(theme::TEXT_CONTROL),
+                                palette.sender(crate::util::hue(&message.sender)),
+                            );
+                            if let Some(tag) = &tag {
+                                widgets::rich_text(
+                                    ui,
+                                    tag,
+                                    theme::regular(theme::TEXT_CAPTION),
+                                    palette.secondary,
+                                );
+                            }
+                        })
+                        .response
                     })
                     .inner;
                 let response = ui

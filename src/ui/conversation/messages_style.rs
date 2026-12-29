@@ -171,15 +171,32 @@ pub(super) fn above_balloon(
             balloon.name = Some(ui.cursor().top());
         }
         let name = (view.names_or)(&message.sender, message.sender_name.as_deref());
+        let tag = view
+            .chat
+            .member_tag(&message.sender)
+            .map(crate::group_admin::sanitize_member_tag_display)
+            .filter(|tag| !tag.is_empty());
         let response = ui
             .horizontal(|ui| {
                 ui.add_space(NAME_INSET);
-                widgets::rich_text(
-                    ui,
-                    &name,
-                    theme::regular(theme::TEXT_MICRO),
-                    view.chat_palette.secondary,
-                )
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    widgets::rich_text(
+                        ui,
+                        &name,
+                        theme::regular(theme::TEXT_MICRO),
+                        view.chat_palette.secondary,
+                    );
+                    if let Some(tag) = &tag {
+                        widgets::rich_text(
+                            ui,
+                            tag,
+                            theme::regular(theme::TEXT_MICRO),
+                            view.chat_palette.dim,
+                        );
+                    }
+                })
+                .response
             })
             .inner;
         let response = ui
