@@ -1026,6 +1026,7 @@ mod tests {
             muted: false,
             peer_muted: false,
             camera_on: false,
+            screen_share: crate::calls::ScreenShare::Off,
             remote_video: false,
             video_requested: false,
             outcome: None,

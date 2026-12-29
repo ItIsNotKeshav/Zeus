@@ -3357,6 +3357,11 @@ pub enum Action {
     SetCallMuted(bool),
     /// Turns the current call's camera on or off.
     SetCallCamera(bool),
+    /// Open the system picker or stop the current share.
+    SetCallScreenShare {
+        generation: u64,
+        on: bool,
+    },
     /// Rebinds the current call's microphone; `None` is the system default.
     SetCallMicrophone(Option<String>),
     /// Rebinds the current call's speaker; `None` is the system default.

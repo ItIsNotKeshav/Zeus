@@ -1097,6 +1097,8 @@ pub struct App {
     pub call_devices: crate::calls::DeviceList,
     /// Whether the call screen shows its device pickers.
     pub call_devices_open: bool,
+    #[cfg(target_os = "windows")]
+    call_share_parent: Option<isize>,
     /// The microphones Settings offers.
     pub microphones: crate::voice_input::DeviceScan,
     /// The microphone Settings is listening to, while its check runs.
@@ -1994,6 +1996,8 @@ impl App {
             call_surface_until: None,
             call_devices: crate::calls::DeviceList::default(),
             call_devices_open: false,
+            #[cfg(target_os = "windows")]
+            call_share_parent: None,
             microphones: crate::voice_input::DeviceScan::default(),
             mic_check: None,
             cameras: crate::voice_input::DeviceScan::default(),
@@ -8406,6 +8410,7 @@ impl App {
             | Action::StartVideoCall(_)
             | Action::SetCallMuted(_)
             | Action::SetCallCamera(_)
+            | Action::SetCallScreenShare { .. }
             | Action::SetCallMicrophone(_)
             | Action::SetCallSpeaker(_)
             | Action::SetCallCameraDevice(_)
@@ -12172,6 +12177,14 @@ impl App {
             return;
         }
         self.app_lock.lock();
+        if let Some(call) = &self.call
+            && call.can_share_screen()
+        {
+            self.send_call_command(Command::SetCallScreenShare {
+                generation: call.generation,
+                parent: None,
+            });
+        }
         // Nothing private stays readable in the tree behind the lock screen.
         self.announcer.forget_private();
         self.window_focused = false;
@@ -12816,6 +12829,15 @@ impl App {
         // was said, so the log keeps them for bug reports (#382).
         log::warn!("recording failed: {error}");
         self.toast_error(format!("Could not record: {error}"));
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn set_call_share_parent(&mut self, frame: &eframe::Frame) {
+        use raw_window_handle::{HasWindowHandle as _, RawWindowHandle};
+        self.call_share_parent = match frame.window_handle().map(|handle| handle.as_raw()) {
+            Ok(RawWindowHandle::Win32(handle)) => Some(handle.hwnd.get()),
+            _ => None,
+        };
     }
 
     pub fn frame_ui(&mut self, ui: &mut egui::Ui) {
