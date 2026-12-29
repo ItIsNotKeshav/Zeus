@@ -470,11 +470,13 @@ updater keeps a backup and restores it if the new version cannot start.
 Release builds also carry GitHub provenance attestations
 (`gh attestation verify FILE -R crmne/zapfast`).
 
-The in-app updater handles portable downloads (keep `zapfast-portable.txt`
-beside the executable), the Windows installer, and the macOS app in
-Applications. AUR, DEB, RPM, Flatpak, Nix, Cargo, and Homebrew installations
-update through their package manager; an AppImage is replaced by downloading
-the new one.
+The in-app updater handles Zeus tarballs and installs made with
+`packaging/install-user.sh` (keep `zeus-portable.txt` beside the executable),
+AppImages in writable folders you own, the Windows installer, and the macOS
+app in Applications. If your current AppImage offers a download link, install
+the latest AppImage once to get in-app updates for future releases. AUR, DEB,
+RPM, Flatpak, Nix, Cargo, and Homebrew installations update through their
+package manager.
 
 ## Performance benchmark
 

@@ -7813,8 +7813,14 @@ impl App {
     /// reader asked for also opens the update window.
     fn offer_update(&mut self, release: crate::updates::Release, asked: bool) {
         self.update = Some(release);
+        // An AppImage can become installable when a newer release signs it.
+        if cfg!(target_os = "linux") && matches!(self.update_support, Some(Err(_))) {
+            self.update_support = None;
+        }
         if asked {
             self.show_update = true;
+        }
+        if self.show_update {
             self.inspect_update();
         }
     }

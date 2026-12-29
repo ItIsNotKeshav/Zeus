@@ -38,6 +38,7 @@ check_prefix() {
   bash "$script_dir/install-user.sh" "$fake" "$prefix" >/dev/null
   local entry="$prefix/share/applications/zapfast.desktop"
   test -s "$entry"
+  cmp "$script_dir/zeus-portable.txt" "$prefix/bin/zeus-portable.txt"
   test -s "$prefix/share/icons/hicolor/scalable/apps/zapfast.svg"
 
   # `%U` stays after the quoted path: it is what passes a `whatsapp://` link

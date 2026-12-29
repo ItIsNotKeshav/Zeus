@@ -46,8 +46,8 @@ and icon:
 
 Or take the AppImage: one file to make executable and run, with no
 installation. It uses the same libraries as the tarball and needs FUSE (or
-run it with `--appimage-extract-and-run`). It does not update itself; download
-the new file when {{ app }} says a release is out.
+run it with `--appimage-extract-and-run`). Keep the AppImage in a writable
+folder you own to install signed updates from inside Zeus.
 
 - [{{ name }}-{{ v }}-x86_64.AppImage]({{ base }}/{{ name }}-{{ v }}-x86_64.AppImage)
 - [{{ name }}-{{ v }}-aarch64.AppImage]({{ base }}/{{ name }}-{{ v }}-aarch64.AppImage)

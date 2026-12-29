@@ -43,6 +43,7 @@ fi
 
 installed="$bin_dir/zeus"
 install -Dm755 "$binary" "$installed"
+install -Dm644 "$here/zeus-portable.txt" "$bin_dir/zeus-portable.txt"
 install -Dm644 "$here/icons/zapfast.svg" "$icons_dir/zapfast.svg"
 mkdir -p "$apps_dir"
 # The lines that change: `Exec=zeus`, and the actions' `Exec=zeus <verb>`,

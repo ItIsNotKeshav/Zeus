@@ -392,7 +392,8 @@ jobs:
             || { echo "::error::ZEUS_UPDATE_SIGNING_KEY is not the key Zeus trusts"; exit 1; }
           cd dist
           # What installed copies update from.
-          sha256sum *-setup.exe *.tar.gz *.dmg > checksums.txt
+          sha256sum *-setup.exe *.tar.gz *.dmg \
+            "zeus-${VERSION}-x86_64.AppImage" "zeus-${VERSION}-aarch64.AppImage" > checksums.txt
           openssl pkeyutl -sign -inkey "$key" -rawin -in checksums.txt -out checksums.txt.sig
           rm -f "$key"
           sha256sum *.deb *.rpm *.AppImage > packaging-checksums.txt

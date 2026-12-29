@@ -28,7 +28,8 @@ packaging/install-user.sh
 ```
 
 This installs the binary, the icon, and a desktop file under `~/.local` (or
-`$PREFIX`) and writes that desktop file's `Exec=` as the quoted full path to the
+`$PREFIX`). It installs `zeus-portable.txt` beside the binary so Zeus can offer
+signed release updates. It writes the desktop file's `Exec=` as the quoted full path to the
 binary it just installed, so the entry works even when `~/.local/bin` is not on
 the session's `PATH`. `install-user.sh` is Linux-only; on macOS and Windows a
 source build has no launcher integration.
