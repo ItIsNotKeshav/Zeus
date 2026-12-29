@@ -50,6 +50,7 @@ pub mod skeleton;
 pub(crate) mod snow;
 pub mod spelling;
 pub mod split;
+pub mod statuses;
 pub(crate) mod swipe;
 pub mod tabbar;
 pub mod update;
@@ -192,6 +193,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
 /// buttons, its rows and the tab bar at its foot lead on to the rest.
 fn list_pane_only(app: &App) -> bool {
     match app.page {
+        Page::Chats if app.show_statuses && app.settings.status_updates => {
+            app.status_viewer.is_none() && app.status_compose.is_none()
+        }
         Page::Chats => app.current_chat().is_none(),
         Page::Calls => app.current_chat().is_none() || !app.call_picked(),
         Page::Settings | Page::Wallpaper => false,
@@ -400,6 +404,7 @@ pub(crate) fn card_front(
 fn central_page(app: &mut App, ui: &mut egui::Ui) {
     match app.page {
         Page::Settings => settings::show(app, ui),
+        Page::Chats if app.show_statuses && app.settings.status_updates => statuses::viewer(app, ui),
         Page::Chats => conversation::show(app, ui),
         // The open chat stays beside the call history.
         Page::Calls if app.current_chat().is_some() => conversation::show(app, ui),
@@ -518,8 +523,8 @@ pub(crate) fn narrow(ctx: &egui::Context) -> bool {
 
 fn central_background(app: &App) -> egui::Color32 {
     // The Calls tab shows the open chat beside its history, or its own pane.
-    let conversation =
-        app.page == Page::Chats || (app.page == Page::Calls && app.current_chat().is_some());
+    let conversation = (app.page == Page::Chats && !app.show_statuses)
+        || (app.page == Page::Calls && app.current_chat().is_some());
     if conversation && app.palette.vibrant() {
         // The conversation paints its own translucent background.
         egui::Color32::TRANSPARENT

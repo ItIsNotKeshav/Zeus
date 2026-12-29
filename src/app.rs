@@ -4176,6 +4176,52 @@ impl App {
                 self.call_log = entries;
                 self.call_log_loaded = true;
             }
+            Event::Statuses(list) => {
+                self.statuses = list;
+                self.status_loaded = true;
+                let now = crate::util::now();
+                let open_valid = self.status_viewer.as_ref().is_some_and(|viewer| {
+                    self.statuses
+                        .iter()
+                        .any(|post| !post.is_expired(now) && post.author == viewer.author)
+                });
+                if !open_valid {
+                    self.status_viewer = None;
+                }
+            }
+            Event::StatusPrivacy(summary) => {
+                self.status_privacy = summary;
+            }
+            Event::StatusPosted(result) => match result {
+                Ok(_id) => {
+                    self.status_compose = None;
+                    if live {
+                        self.toast("Status posted");
+                    }
+                }
+                Err(error) => {
+                    if let Some(draft) = self.status_compose.as_mut() {
+                        draft.sending = false;
+                        draft.error = Some(error.clone());
+                    } else if live {
+                        self.toast_error(error);
+                    }
+                }
+            },
+            Event::StatusVideoFailed { id, error } => {
+                self.status_video_errors.insert(id, error);
+            }
+            Event::StatusImagePicked(path) => {
+                self.page = Page::Chats;
+                self.show_statuses = true;
+                self.show_starred = false;
+                self.show_archived = false;
+                if self.locked_folder {
+                    self.close_locked_folder();
+                }
+                self.status_viewer = None;
+                self.status_compose = Some(crate::status::StatusComposeDraft::new_image(path));
+            }
             Event::Labels(labels) => {
                 self.labels = labels;
                 self.prune_labels();
@@ -10516,6 +10562,9 @@ impl App {
                     self.search_hits.clear();
                 }
                 self.show_archived = show;
+                self.show_statuses = false;
+                self.status_viewer = None;
+                self.status_compose = None;
                 self.unread_kept.clear();
             }
             Action::ToggleStarred => {
@@ -10525,6 +10574,9 @@ impl App {
                 self.show_starred = !self.show_starred;
                 if self.show_starred {
                     self.show_archived = false;
+                    self.show_statuses = false;
+                    self.status_viewer = None;
+                    self.status_compose = None;
                     // The starred list takes the panel the folder held, and
                     // the folder is a locked one: leave it on the way in.
                     if self.locked_folder {
@@ -10534,6 +10586,93 @@ impl App {
                     }
                     self.backend.send(Command::LoadStarred);
                 }
+            }
+            Action::ShowStatuses(show) => {
+                let show = show && self.settings.status_updates;
+                self.show_statuses = show;
+                if show {
+                    self.page = Page::Chats;
+                    self.sidebar_visible = true;
+                    self.show_starred = false;
+                    self.show_archived = false;
+                    if self.locked_folder {
+                        self.close_locked_folder();
+                        self.search.clear();
+                        self.search_hits.clear();
+                    }
+                    self.backend.send(Command::LoadStatuses);
+                } else {
+                    self.status_viewer = None;
+                    self.status_compose = None;
+                }
+            }
+            Action::OpenStatus(author) => {
+                self.show_statuses = true;
+                self.status_compose = None;
+                let now = crate::util::now();
+                let groups = crate::status::group_statuses(&self.statuses, now);
+                if let Some(group) = groups.iter().find(|g| g.author == author) {
+                    let index = group
+                        .posts
+                        .iter()
+                        .position(|post| post.is_unseen())
+                        .unwrap_or(0);
+                    self.status_viewer = Some(crate::status::StatusViewerState::open(author, index));
+                }
+            }
+            Action::CloseStatusViewer => {
+                self.status_viewer = None;
+            }
+            Action::OpenTextStatusComposer => {
+                self.show_statuses = true;
+                self.status_viewer = None;
+                self.status_compose = Some(crate::status::StatusComposeDraft::new_text());
+            }
+            Action::PickStatusImage => {
+                self.backend.send(Command::PickStatusImage);
+            }
+            Action::CloseStatusComposer => {
+                self.status_compose = None;
+            }
+            Action::SubmitStatus => {
+                if let Some(draft) = self.status_compose.as_mut()
+                    && draft.can_submit()
+                {
+                    draft.sending = true;
+                    draft.error = None;
+                    match draft.mode {
+                        crate::status::StatusComposeMode::Text => {
+                            let text = draft.text.clone();
+                            let background_argb = draft.background_argb();
+                            let font = draft.font;
+                            self.backend.send(Command::PostTextStatus {
+                                text,
+                                background_argb,
+                                font,
+                            });
+                        }
+                        crate::status::StatusComposeMode::Image => {
+                            if let Some(path) = draft.image_path.clone() {
+                                let caption = Some(draft.caption.clone())
+                                    .filter(|c| !c.trim().is_empty());
+                                self.backend
+                                    .send(Command::PostImageStatus { path, caption });
+                            }
+                        }
+                    }
+                }
+            }
+            Action::RevokeStatus(id) => {
+                self.backend.send(Command::RevokeStatus { id });
+            }
+            Action::FetchStatusVideo(id) => {
+                if self.status_videos_asked.insert(id.clone()) {
+                    self.status_video_errors.remove(&id);
+                    self.backend.send(Command::FetchStatusVideo { id });
+                }
+            }
+            Action::MarkStatusViewed(id) => {
+                self.backend.send(Command::MarkStatusViewed { id });
             }
             Action::SelectLabel(label) => self.select_label(label),
             Action::SetChatLabels { chat, labels } => {

@@ -1135,6 +1135,9 @@ pub struct Settings {
     /// composer, with a reminder, at a time picked (`crate::scheduled`).
     /// Nothing is sent without the person pressing Send.
     pub scheduled_messages: bool,
+    /// Experimental: show WhatsApp Status (24-hour stories) in the top Chats
+    /// dropdown to view and post status updates.
+    pub status_updates: bool,
     /// Experimental: our own messages on the left in group chats, with
     /// everyone else's, instead of on the right.
     pub own_messages_left_in_groups: bool,
@@ -1292,6 +1295,7 @@ impl Default for Settings {
             split_view: false,
             chat_bubbles: false,
             scheduled_messages: false,
+            status_updates: false,
             own_messages_left_in_groups: false,
             frameless_window: FramelessWindow::Off,
             auto_bubble_chats: Vec::new(),

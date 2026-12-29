@@ -254,6 +254,11 @@ impl AppDirs {
         self.cache.join("stickers")
     }
 
+    /// Cached 24-hour status images and videos.
+    pub fn status_cache_dir(&self) -> PathBuf {
+        self.cache.join("statuses")
+    }
+
     /// Saved stickers keyed by content hash. These are user data, not cache.
     pub fn saved_sticker_dir(&self) -> PathBuf {
         self.state.join("stickers")
@@ -339,6 +344,10 @@ impl AccountDirs {
 
     pub fn sticker_cache_dir(&self) -> PathBuf {
         self.cache.join("stickers")
+    }
+
+    pub fn status_cache_dir(&self) -> PathBuf {
+        self.cache.join("statuses")
     }
 
     pub fn saved_sticker_dir(&self) -> PathBuf {

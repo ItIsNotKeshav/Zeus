@@ -1517,8 +1517,95 @@ pub fn populate(app: &mut App) {
         other: 4,
         other_bytes: 524_288,
     });
+    populate_statuses(app, now);
     app.scroll_to_bottom = true;
     app.focus_composer = false;
+}
+
+/// Populates synthetic 24-hour Status updates for the Status list, viewer,
+/// composer, and the unseen badge in the title menu.
+fn populate_statuses(app: &mut App, now: i64) {
+    use crate::status::{
+        STATUS_TTL_SECS, StatusAudienceSummary, StatusFont, StatusKind, StatusPost,
+        TEXT_BACKGROUNDS,
+    };
+
+    let text_post = |id: &str,
+                     author: &str,
+                     author_name: Option<&str>,
+                     from_me: bool,
+                     minutes_ago: i64,
+                     text: &str,
+                     bg_index: usize,
+                     font: StatusFont,
+                     viewed: bool| {
+        let timestamp = now - minutes_ago * 60;
+        StatusPost {
+            id: id.to_owned(),
+            author: author.to_owned(),
+            author_name: author_name.map(str::to_owned),
+            from_me,
+            timestamp,
+            expires_at: timestamp + STATUS_TTL_SECS,
+            kind: StatusKind::Text {
+                text: text.to_owned(),
+                background_argb: TEXT_BACKGROUNDS[bg_index % TEXT_BACKGROUNDS.len()],
+                font,
+            },
+            media_path: None,
+            thumbnail: None,
+            viewed,
+        }
+    };
+
+    app.statuses = vec![
+        text_post(
+            "demo-status-me-1",
+            ME,
+            None,
+            true,
+            35,
+            "Test launch cleared for sunset tonight.",
+            0,
+            StatusFont::Bold,
+            true,
+        ),
+        text_post(
+            "demo-status-luna-1",
+            SAMPLES[0].id,
+            Some(SAMPLES[0].name),
+            false,
+            12,
+            "Blue sky over the launch pad. Ready when you are!",
+            1,
+            StatusFont::Calistoga,
+            false,
+        ),
+        text_post(
+            "demo-status-rafi-1",
+            SAMPLES[2].id,
+            Some(SAMPLES[2].name),
+            false,
+            50,
+            "The cat finally moved off the router. Full gigabit again.",
+            3,
+            StatusFont::Script,
+            false,
+        ),
+        text_post(
+            "demo-status-bianca-1",
+            SAMPLES[3].id,
+            Some(SAMPLES[3].name),
+            false,
+            180,
+            "Morning run done before the heat hit. Coffee next.",
+            6,
+            StatusFont::CourierPrime,
+            true,
+        ),
+    ];
+    app.status_privacy = StatusAudienceSummary::Contacts;
+    app.status_loaded = true;
 }
 
 /// Downloads the open chat's and the group's sample photos, so screenshots
@@ -3061,6 +3148,46 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             "chat-header-menu" => app.open_header_menu = app.open_chat.clone(),
             // The chat list's title menu (Chats, Starred, Archived) open.
             "title-menu" => app.demo_popup = Some("title-menu"),
+            // WhatsApp Status (stories) pages: title menu with Status badge,
+            // Status list view, active text story viewer, and text composer.
+            "status-menu" => {
+                app.settings.status_updates = true;
+                app.page = Page::Chats;
+                app.show_statuses = false;
+                app.status_viewer = None;
+                app.status_compose = None;
+                app.demo_popup = Some("title-menu");
+            }
+            "status" => {
+                app.settings.status_updates = true;
+                app.page = Page::Chats;
+                app.show_statuses = true;
+                app.status_viewer = None;
+                app.status_compose = None;
+            }
+            "status-viewer" => {
+                app.settings.status_updates = true;
+                app.page = Page::Chats;
+                app.show_statuses = true;
+                app.status_compose = None;
+                app.status_viewer = Some(crate::status::StatusViewerState {
+                    author: SAMPLES[0].id.to_owned(),
+                    index: 0,
+                    paused: true,
+                    elapsed: 1.5,
+                });
+            }
+            "status-compose" => {
+                app.settings.status_updates = true;
+                app.page = Page::Chats;
+                app.show_statuses = true;
+                app.status_viewer = None;
+                let mut draft = crate::status::StatusComposeDraft::new_text();
+                draft.text = "Meet at the roof at 19:00 for the launch!".to_owned();
+                draft.background_index = 4;
+                draft.font = crate::status::StatusFont::Bold;
+                app.status_compose = Some(draft);
+            }
             // Appearance's accent colour picker open over Settings.
             "accent-picker" => app.demo_popup = Some("accent-picker"),
             "interactive-actions" => interactive_actions_sample(app),
@@ -24022,5 +24149,60 @@ mod festive_tests {
             }
         }
         panic!("no switch near the top of Settings");
+    }
+
+    #[test]
+    fn status_demo_pages_render_without_panicking() {
+        let mut menu_app = app();
+        apply_flags(&mut menu_app, Some("status-menu"));
+        assert!(menu_app.status_loaded);
+        assert_eq!(
+            menu_app.status_privacy,
+            crate::status::StatusAudienceSummary::Contacts
+        );
+        assert_eq!(
+            crate::status::unseen_author_count(&menu_app.statuses, crate::util::now()),
+            2
+        );
+        let menu_ctx = egui::Context::default();
+        menu_app.attach(&menu_ctx);
+        render(&mut menu_app, &menu_ctx);
+        let popup_id = egui::Popup::default_response_id(
+            &menu_ctx
+                .read_response(crate::ui::chats::title_menu_id())
+                .expect("title menu button is drawn"),
+        );
+        assert!(egui::Popup::is_id_open(&menu_ctx, popup_id));
+
+        let mut list_app = app();
+        apply_flags(&mut list_app, Some("status"));
+        assert!(list_app.show_statuses);
+        assert!(list_app.status_viewer.is_none());
+        assert!(list_app.status_compose.is_none());
+        let list_ctx = egui::Context::default();
+        list_app.attach(&list_ctx);
+        render(&mut list_app, &list_ctx);
+
+        let mut viewer_app = app();
+        apply_flags(&mut viewer_app, Some("status-viewer"));
+        assert!(viewer_app.show_statuses);
+        assert!(viewer_app.status_viewer.is_some());
+        let viewer_ctx = egui::Context::default();
+        viewer_app.attach(&viewer_ctx);
+        render(&mut viewer_app, &viewer_ctx);
+        assert!(viewer_app.status_viewer.is_some());
+
+        let mut compose_app = app();
+        apply_flags(&mut compose_app, Some("status-compose"));
+        assert!(compose_app.show_statuses);
+        assert!(
+            compose_app
+                .status_compose
+                .as_ref()
+                .is_some_and(|draft| draft.can_submit())
+        );
+        let compose_ctx = egui::Context::default();
+        compose_app.attach(&compose_ctx);
+        render(&mut compose_app, &compose_ctx);
     }
 }

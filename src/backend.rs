@@ -634,6 +634,52 @@ pub enum Command {
     SetCallTalking(bool),
     /// Reads the account's call entries for the Calls page.
     LoadCallLog,
+    /// Reads active (non-expired) status updates and synced privacy mode.
+    LoadStatuses,
+    /// Posts a text status update to the synced audience.
+    PostTextStatus {
+        text: String,
+        background_argb: u32,
+        font: crate::status::StatusFont,
+    },
+    /// Uploads and posts an image status update to the synced audience.
+    PostImageStatus {
+        path: PathBuf,
+        caption: Option<String>,
+    },
+    /// Deletes (revokes) one of our own status updates.
+    RevokeStatus {
+        id: String,
+    },
+    /// Marks a status update as viewed and sends a read receipt if allowed.
+    MarkStatusViewed {
+        id: String,
+    },
+    /// Lazily downloads a status video when the viewer reaches it.
+    FetchStatusVideo {
+        id: String,
+    },
+    /// Opens the file picker to choose a photo for a new status update.
+    PickStatusImage,
+    /// Internal: a background status image download finished.
+    StatusMediaReady {
+        id: String,
+        path: PathBuf,
+    },
+    /// Internal: a user-requested status video download finished.
+    StatusVideoReady {
+        id: String,
+        result: Result<PathBuf, String>,
+    },
+    /// Internal: posting a status update completed.
+    StatusPosted {
+        result: Result<(crate::status::StatusPost, Vec<String>), String>,
+    },
+    /// Internal: revoking a status update completed.
+    StatusRevoked {
+        id: String,
+        result: Result<(), String>,
+    },
     /// Sends a played receipt for a voice message.
     MarkPlayed {
         chat: ChatId,
@@ -1724,6 +1770,16 @@ pub enum Event {
     CallDevices(Box<crate::calls::DeviceList>),
     /// The account's call entries, newest first, for the Calls page.
     CallLog(Vec<Message>),
+    /// Active (non-expired) 24-hour status updates.
+    Statuses(Vec<crate::status::StatusPost>),
+    /// Summary of the phone's synced status privacy setting.
+    StatusPrivacy(crate::status::StatusAudienceSummary),
+    /// Result of posting a new status update (`Ok(id)` or user-facing error).
+    StatusPosted(Result<String, String>),
+    /// A requested status video could not be downloaded.
+    StatusVideoFailed { id: String, error: String },
+    /// A photo was chosen in the status image picker.
+    StatusImagePicked(PathBuf),
     /// One video frame for the call screen: our own preview, the peer's picture, or both.
     CallVideo {
         local: Option<Arc<egui::ColorImage>>,

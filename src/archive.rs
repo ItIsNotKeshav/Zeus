@@ -37,6 +37,7 @@ mod sealed;
 pub use sealed::Sealed;
 mod search_index;
 mod stars;
+mod statuses;
 mod stickers;
 pub use polls::PollVote;
 pub use stars::Starred;
@@ -642,6 +643,7 @@ impl Archive {
         connection.execute_batch(stickers::SCHEMA)?;
         connection.execute_batch(favorites::SCHEMA)?;
         connection.execute_batch(stars::SCHEMA)?;
+        connection.execute_batch(statuses::SCHEMA)?;
         connection.execute_batch(pins::SCHEMA)?;
         connection.execute_batch(&search_index::schema())?;
         for (table, column, definition) in MIGRATIONS {

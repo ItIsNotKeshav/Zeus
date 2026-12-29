@@ -403,6 +403,8 @@ fn body(app: &mut App, ui: &mut egui::Ui) {
     });
     if app.page == Page::Calls {
         super::calls::list(app, ui);
+    } else if app.show_statuses {
+        super::statuses::list(app, ui);
     } else {
         list(app, ui);
     }
@@ -664,17 +666,22 @@ fn shown_list(app: &App) -> Destination {
     }
 }
 
-/// A row of the title's menu: one of the lists the rail led to, or the
-/// followed channels, which are the chat list under its Channels filter.
+/// A row of the title's menu: one of the lists the rail led to, the followed
+/// channels (the chat list under its Channels filter), or WhatsApp Status
+/// (24-hour stories).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TitleEntry {
     List(Destination),
     Channels,
+    Status,
 }
 
-/// What the title names: the list on screen, or Channels while the chat
-/// list shows only them.
+/// What the title names: Status while stories are open, the list on screen, or
+/// Channels while the chat list shows only them.
 fn shown_entry(app: &App) -> TitleEntry {
+    if app.show_statuses && app.settings.status_updates {
+        return TitleEntry::Status;
+    }
     let shown = shown_list(app);
     if shown == Destination::Chats
         && app.chat_filter == ChatFilter::Channels
@@ -701,13 +708,17 @@ fn title_menu_entries(app: &App) -> Vec<Destination> {
     entries
 }
 
-/// The title menu's rows: the lists, with Channels after Chats.
+/// The title menu's rows: the lists, with Channels (and Status when turned on
+/// in Settings) after Chats.
 fn title_menu_rows(app: &App) -> Vec<TitleEntry> {
     let mut rows: Vec<_> = title_menu_entries(app)
         .into_iter()
         .map(TitleEntry::List)
         .collect();
     rows.insert(1, TitleEntry::Channels);
+    if app.settings.status_updates {
+        rows.insert(2, TitleEntry::Status);
+    }
     rows
 }
 
@@ -726,6 +737,7 @@ fn entry_title(entry: TitleEntry) -> &'static str {
     match entry {
         TitleEntry::List(list) => list_title(list),
         TitleEntry::Channels => "Channels",
+        TitleEntry::Status => "Status",
     }
 }
 
@@ -744,6 +756,7 @@ fn entry_icon(entry: TitleEntry) -> Icon {
     match entry {
         TitleEntry::List(list) => list_icon(list),
         TitleEntry::Channels => Icon::Megaphone,
+        TitleEntry::Status => Icon::Status,
     }
 }
 
@@ -780,6 +793,13 @@ fn title_entry_actions(app: &App, entry: TitleEntry) -> Vec<Action> {
             }
             actions
         }
+        TitleEntry::Status => {
+            if app.show_statuses {
+                Vec::new()
+            } else {
+                vec![Action::ShowStatuses(true)]
+            }
+        }
     }
 }
 
@@ -812,7 +832,7 @@ fn title_menu(app: &mut App, ui: &mut egui::Ui, buttons: f32, _macos: bool) {
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response));
     let label = format!(
         "{title}, {}",
-        crate::i18n::gettext(app.locale, "switch to Channels, Starred or Archived")
+        crate::i18n::gettext(app.locale, "switch to Channels, Status, Starred or Archived")
     );
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, ui.is_enabled(), &label)
@@ -889,6 +909,7 @@ fn title_menu(app: &mut App, ui: &mut egui::Ui, buttons: f32, _macos: bool) {
     let menu_width = (widgets::menu_width(ui, &names, true) + TITLE_MENU_TRAIL).max(180.0);
     let archived_unread = u32::try_from(app.archived_unread()).unwrap_or(u32::MAX);
     let channels_unread = u32::try_from(app.unread_chats(ChatFilter::Channels)).unwrap_or(u32::MAX);
+    let status_unseen = u32::try_from(app.unseen_status_authors()).unwrap_or(u32::MAX);
     let mut picked = None;
     egui::Popup::menu(&response)
         .width(menu_width)
@@ -897,6 +918,7 @@ fn title_menu(app: &mut App, ui: &mut egui::Ui, buttons: f32, _macos: bool) {
                 let badge = match entry {
                     TitleEntry::List(Destination::Archived) => archived_unread,
                     TitleEntry::Channels => channels_unread,
+                    TitleEntry::Status => status_unseen,
                     TitleEntry::List(_) => 0,
                 };
                 if title_menu_row(
@@ -1045,6 +1067,10 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
         }
         return;
     }
+    if app.show_statuses {
+        super::statuses::search_field(app, ui);
+        return;
+    }
     let mut text = app.search.clone();
     let response = widgets::search_field(
         ui,
@@ -1071,6 +1097,7 @@ fn search_and_filters(app: &mut App, ui: &mut egui::Ui) {
 enum HeaderButton {
     NewChat,
     NewCall,
+    NewStatus,
     /// Locks Zeus at once; there only while the app lock is on.
     Lock,
     /// A release is waiting: the accent arrow the rail carried.
@@ -1107,6 +1134,8 @@ fn list_header_buttons(app: &App) -> Vec<HeaderButton> {
     let calls = app.page == Page::Calls;
     let mut buttons = if (calls && app.new_call) || (!calls && app.show_starred) {
         Vec::new()
+    } else if !calls && app.show_statuses {
+        vec![HeaderButton::NewStatus]
     } else {
         header_buttons(calls)
     };
@@ -1153,6 +1182,21 @@ fn header_button_row(app: &mut App, ui: &mut egui::Ui, buttons: &[HeaderButton],
                 .clicked()
                 {
                     app.actions.push(Action::ShowNewCall(true));
+                }
+            }
+            HeaderButton::NewStatus => {
+                if theme::icon_button(
+                    ui,
+                    Icon::Plus,
+                    HEADER_ICON,
+                    palette.secondary,
+                    palette.text,
+                    crate::i18n::gettext(app.locale, "Add status").as_ref(),
+                )
+                .tab_stop(Stop::NewChat)
+                .clicked()
+                {
+                    app.actions.push(Action::OpenTextStatusComposer);
                 }
             }
             HeaderButton::Lock => lock_button(app, ui, macos),
@@ -4226,13 +4270,35 @@ mod tests {
                 TitleEntry::List(Archived),
             ]
         );
+        app.settings.status_updates = true;
+        assert_eq!(
+            title_menu_rows(&app),
+            [
+                TitleEntry::List(Chats),
+                TitleEntry::Channels,
+                TitleEntry::Status,
+                TitleEntry::List(Starred),
+                TitleEntry::List(Archived),
+            ]
+        );
         assert!(!ChatFilter::CHIPS.contains(&ChatFilter::Channels));
         assert!(
             title_entry_actions(&app, TitleEntry::Channels)
                 .contains(&Action::SetChatFilter(ChatFilter::Channels))
         );
+        assert_eq!(
+            title_entry_actions(&app, TitleEntry::Status),
+            vec![Action::ShowStatuses(true)]
+        );
         app.chat_filter = ChatFilter::Channels;
         assert_eq!(shown_entry(&app), TitleEntry::Channels);
+        app.show_statuses = true;
+        assert_eq!(shown_entry(&app), TitleEntry::Status);
+        assert!(
+            title_entry_actions(&app, TitleEntry::List(Chats))
+                .contains(&Action::ShowStatuses(false))
+        );
+        app.show_statuses = false;
         assert!(
             title_entry_actions(&app, TitleEntry::List(Chats))
                 .contains(&Action::SetChatFilter(ChatFilter::All))

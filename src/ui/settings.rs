@@ -1493,6 +1493,14 @@ fn sections(app: &App) -> Vec<Section> {
         |settings| &mut settings.scheduled_messages,
     );
     experimental.toggle(
+        translated(locale, "Status updates (stories)"),
+        translated(
+            locale,
+            "Show Status in the top Chats menu to view and post 24-hour status updates.",
+        ),
+        |settings| &mut settings.status_updates,
+    );
+    experimental.toggle(
         translated(locale, "Your messages on the left in groups"),
         translated(
             locale,
