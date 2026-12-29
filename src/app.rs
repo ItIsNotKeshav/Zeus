@@ -15542,6 +15542,10 @@ mod member_tag_tests {
             },
             &ctx,
         );
+        assert!(app.backend.take_demo_commands().iter().any(|cmd| matches!(
+            cmd,
+            Command::SetMemberTag { chat, tag: Some(tag) } if chat == GROUP_B && tag == "Goalkeeper"
+        )));
         events
             .send(Event::MemberTagSaved {
                 chat: GROUP_B.into(),
@@ -15567,7 +15571,12 @@ mod member_tag_tests {
             },
             &ctx,
         );
-        assert!(app.backend.take_demo_commands().is_empty());
+        assert!(
+            !app.backend
+                .take_demo_commands()
+                .iter()
+                .any(|cmd| matches!(cmd, Command::SetMemberTag { .. }))
+        );
         assert!(!app.member_tag_saving.contains(GROUP_A));
         assert!(app.member_tag_draft.as_ref().unwrap().error.is_some());
     }
