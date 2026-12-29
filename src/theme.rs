@@ -2645,7 +2645,7 @@ pub fn focus_outline_corners(
         .data_mut(|data| data.insert_temp(id.with("focus-outline"), outline));
 }
 
-fn focus_outline_on_fill(
+pub(crate) fn focus_outline_on_fill(
     ui: &egui::Ui,
     id: egui::Id,
     rect: egui::Rect,

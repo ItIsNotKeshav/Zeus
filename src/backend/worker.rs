@@ -1065,6 +1065,7 @@ pub async fn run(
         presence_subscribed: HashSet::new(),
         download_folder: None,
         cleaned_download_folders: HashSet::new(),
+        last_save_dir: Arc::new(std::sync::Mutex::new(None)),
         keep_chats_archived: true,
         scheduled_enabled: false,
         scheduled_next: None,
@@ -1788,6 +1789,8 @@ struct Worker {
     download_folder: Option<PathBuf>,
     /// Download folders already swept for staging files this run.
     cleaned_download_folders: HashSet<PathBuf>,
+    /// Last folder the user saved an attachment to in this session.
+    last_save_dir: Arc<std::sync::Mutex<Option<PathBuf>>>,
     /// Settings' "Keep chats archived", for an account whose phone has not
     /// sent its own. Off, a new message unarchives its chat here, as the
     /// phone does; WhatsApp sends no mutation for it.
@@ -8718,19 +8721,26 @@ impl Worker {
             Command::SaveAttachmentAs { source, name } => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
+                let last_save_dir = self.last_save_dir.clone();
                 tokio::task::spawn_blocking(move || {
                     let mut dialog = rfd::FileDialog::new()
                         .set_title("Save attachment")
                         .set_file_name(&name);
-                    if let Some(downloads) = directories::UserDirs::new()
-                        .and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
-                    {
-                        dialog = dialog.set_directory(downloads);
+                    if let Some((label, ext)) = save_attachment_filter(&name) {
+                        dialog = dialog
+                            .add_filter(&label, &[ext.as_str()])
+                            .add_filter("All Files", &["*"]);
+                    }
+                    if let Some(dir) = save_dialog_directory(&last_save_dir) {
+                        dialog = dialog.set_directory(dir);
                     }
                     // Cancelling the dialog saves nothing and says nothing.
                     let Some(target) = dialog.save_file() else {
                         return;
                     };
+                    if let Some(parent) = target.parent() {
+                        remember_save_directory(&last_save_dir, parent.to_path_buf());
+                    }
                     let event = match std::fs::copy(&source, &target) {
                         Ok(_) => Event::Info(format!(
                             "Saved {}",
@@ -8760,16 +8770,16 @@ impl Worker {
             Command::SaveAttachments { files } => {
                 let events = self.events.clone();
                 let waker = self.waker.clone();
+                let last_save_dir = self.last_save_dir.clone();
                 tokio::task::spawn_blocking(move || {
                     let mut dialog = rfd::FileDialog::new().set_title("Save attachments");
-                    if let Some(downloads) = directories::UserDirs::new()
-                        .and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
-                    {
-                        dialog = dialog.set_directory(downloads);
+                    if let Some(dir) = save_dialog_directory(&last_save_dir) {
+                        dialog = dialog.set_directory(dir);
                     }
                     let Some(folder) = dialog.pick_folder() else {
                         return;
                     };
+                    remember_save_directory(&last_save_dir, folder.clone());
                     let mut saved = 0usize;
                     let mut failed = Vec::new();
                     for (source, name) in files {
@@ -16470,6 +16480,60 @@ fn clear_boundary(read: crate::archive::Result<Vec<Message>>) -> Option<i64> {
     })
 }
 
+/// Returns a human-readable filter label and lowercase extension for `name`,
+/// so Windows `IFileSaveDialog` selects the matching type and sets its default
+/// extension automatically.
+fn save_attachment_filter(name: &str) -> Option<(String, String)> {
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::trim)
+        .filter(|ext| !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric()))?;
+    let lower = ext.to_ascii_lowercase();
+    let label = match lower.as_str() {
+        "pdf" => "PDF Document".to_owned(),
+        "doc" | "docx" => "Word Document".to_owned(),
+        "xls" | "xlsx" => "Excel Spreadsheet".to_owned(),
+        "ppt" | "pptx" => "PowerPoint Presentation".to_owned(),
+        "txt" => "Text File".to_owned(),
+        "csv" => "CSV File".to_owned(),
+        "md" => "Markdown File".to_owned(),
+        "json" => "JSON File".to_owned(),
+        "zip" => "ZIP Archive".to_owned(),
+        "jpg" | "jpeg" => "JPEG Image".to_owned(),
+        "png" => "PNG Image".to_owned(),
+        "gif" => "GIF Image".to_owned(),
+        "webp" => "WebP Image".to_owned(),
+        "mp4" => "MP4 Video".to_owned(),
+        "mov" => "MOV Video".to_owned(),
+        "mp3" => "MP3 Audio".to_owned(),
+        "ogg" | "oga" => "Ogg Audio".to_owned(),
+        "opus" => "Opus Audio".to_owned(),
+        "wav" => "WAV Audio".to_owned(),
+        "m4a" => "M4A Audio".to_owned(),
+        _ => format!("{} File", lower.to_ascii_uppercase()),
+    };
+    Some((label, lower))
+}
+
+fn save_dialog_directory(last_save_dir: &std::sync::Mutex<Option<PathBuf>>) -> Option<PathBuf> {
+    let remembered = last_save_dir
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    remembered.filter(|dir| dir.is_dir()).or_else(|| {
+        directories::UserDirs::new().and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
+    })
+}
+
+fn remember_save_directory(last_save_dir: &std::sync::Mutex<Option<PathBuf>>, dir: PathBuf) {
+    if dir.is_dir() {
+        *last_save_dir
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(dir);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -17535,6 +17599,37 @@ mod tests {
         );
         assert_eq!(extension_for("audio/ogg; codecs=opus", None), "ogg");
         assert_eq!(extension_for("application/x-unknown", None), "x-unknown");
+    }
+
+    #[test]
+    fn save_attachment_filter_uses_known_labels_and_fallback() {
+        assert_eq!(
+            save_attachment_filter("report.PDF"),
+            Some(("PDF Document".to_owned(), "pdf".to_owned()))
+        );
+        assert_eq!(
+            save_attachment_filter("notes.md"),
+            Some(("Markdown File".to_owned(), "md".to_owned()))
+        );
+        assert_eq!(
+            save_attachment_filter("archive.tar.xz"),
+            Some(("XZ File".to_owned(), "xz".to_owned()))
+        );
+        assert_eq!(save_attachment_filter("README"), None);
+    }
+
+    #[test]
+    fn save_dialog_remembers_last_existing_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let last = std::sync::Mutex::new(None);
+        remember_save_directory(&last, dir.path().to_path_buf());
+        assert_eq!(save_dialog_directory(&last), Some(dir.path().to_path_buf()));
+        let missing = dir.path().join("removed");
+        *last.lock().unwrap() = Some(missing);
+        assert_ne!(
+            save_dialog_directory(&last),
+            Some(dir.path().join("removed"))
+        );
     }
 
     #[test]
@@ -22150,6 +22245,7 @@ mod receipt_tests {
             presence_subscribed: HashSet::new(),
             download_folder: None,
             cleaned_download_folders: HashSet::new(),
+            last_save_dir: Arc::new(std::sync::Mutex::new(None)),
             keep_chats_archived: true,
             scheduled_enabled: false,
             scheduled_next: None,

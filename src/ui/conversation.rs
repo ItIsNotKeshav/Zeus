@@ -13782,41 +13782,115 @@ fn select_box(ui: &egui::Ui, palette: &Palette, rect: Rect, tick: f32, scale: f3
     }
 }
 
+/// A pill-shaped button for the selection bar: filled accent for primary,
+/// frosted glass (or solid surface when Blur is off) for secondary actions so
+/// they stay legible over messages scrolling underneath.
+fn frosted_pill_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    primary: bool,
+) -> Response {
+    if primary {
+        return theme::pill_button(ui, palette, label, true);
+    }
+    let font = theme::semibold(13.0);
+    let color = palette.text;
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, color);
+    let padding = Vec2::new(18.0, 8.0);
+    let size = galley.size() + padding * 2.0;
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    theme::reveal_focus(&response);
+    let enabled = ui.is_enabled();
+    let (base_fill, base_edge) = composer_surface(palette);
+    theme::focus_outline_on_fill(ui, response.id, rect, rect.height() / 2.0, base_fill);
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label)
+    });
+    if ui.is_rect_visible(rect) {
+        let hovered = enabled && response.hovered();
+        let radius = rect.height() / 2.0;
+        if palette.vibrant() {
+            ui.painter()
+                .add(super::glass::sheet_rounded(rect, radius));
+        }
+        let fill = if hovered && !palette.vibrant() {
+            palette.surface_hover
+        } else {
+            base_fill
+        };
+        let stroke = if hovered {
+            Stroke::new(theme::OUTLINE_STROKE, palette.text.gamma_multiply(0.35))
+        } else {
+            base_edge
+        };
+        ui.painter()
+            .rect(rect, radius, fill, stroke, egui::StrokeKind::Inside);
+        let pos = rect.center() - galley.size() / 2.0;
+        ui.painter().galley(pos, galley, color);
+    }
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
+}
+
 /// Replaces the composer while messages are selected.
 fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[String]) {
     let palette = app.palette;
     let locale = app.locale;
     ui.horizontal(|ui| {
-        if theme::icon_button(
-            ui,
-            Icon::X,
-            18.0,
-            palette.secondary,
-            palette.text,
-            &crate::i18n::gettext(locale, "Cancel selection"),
-        )
-        .clicked()
-            || ui.input(|input| input.key_pressed(Key::Escape))
-        {
-            app.actions.push(Action::CancelSelection);
+        let (fill, edge) = composer_surface(&palette);
+        let glass = ui.painter().add(egui::Shape::Noop);
+        let status_pill = Frame::new()
+            .fill(fill)
+            .stroke(edge)
+            .corner_radius(CornerRadius::same(COMPOSER_RADIUS))
+            .inner_margin(Margin::symmetric(12, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if theme::icon_button(
+                        ui,
+                        Icon::X,
+                        18.0,
+                        palette.secondary,
+                        palette.text,
+                        &crate::i18n::gettext(locale, "Cancel selection"),
+                    )
+                    .clicked()
+                        || ui.input(|input| input.key_pressed(Key::Escape))
+                    {
+                        app.actions.push(Action::CancelSelection);
+                    }
+                    let count = crate::i18n::ngettext(
+                        locale,
+                        "{count} selected",
+                        "{count} selected",
+                        selected.len() as u32,
+                    )
+                    .replace("{count}", &selected.len().to_string());
+                    theme::text(ui, &count, theme::medium(theme::TEXT_BODY), palette.text);
+                });
+            });
+        if palette.vibrant() {
+            ui.painter().set(
+                glass,
+                super::glass::sheet_rounded(
+                    status_pill.response.rect,
+                    status_pill.response.rect.height() / 2.0,
+                ),
+            );
         }
-        let count = crate::i18n::ngettext(
-            locale,
-            "{count} selected",
-            "{count} selected",
-            selected.len() as u32,
-        )
-        .replace("{count}", &selected.len().to_string());
-        theme::text(ui, &count, theme::medium(theme::TEXT_BODY), palette.text);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // The selection stays open with nothing in it, as its check
             // boxes do; there is nothing to forward until one is ticked.
             let forward = ui
                 .add_enabled_ui(!selected.is_empty(), |ui| {
-                    theme::pill_button(
+                    frosted_pill_button(
                         ui,
                         &palette,
-                        &crate::i18n::gettext(locale, "Forward…"),
+                        &crate::i18n::gettext(locale, "Forward"),
                         true,
                     )
                 })
@@ -13829,10 +13903,10 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
             }
             let delete = ui
                 .add_enabled_ui(!selected.is_empty(), |ui| {
-                    theme::pill_button(
+                    frosted_pill_button(
                         ui,
                         &palette,
-                        &crate::i18n::gettext(locale, "Delete…"),
+                        &crate::i18n::gettext(locale, "Delete"),
                         false,
                     )
                 })
@@ -13877,11 +13951,11 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
             let save_label = if !missing.is_empty() {
                 crate::i18n::gettext(locale, "Download")
             } else {
-                crate::i18n::gettext(locale, "Save…")
+                crate::i18n::gettext(locale, "Save")
             };
             let save = ui
                 .add_enabled_ui(has_media && ready, |ui| {
-                    theme::pill_button(ui, &palette, &save_label, false)
+                    frosted_pill_button(ui, &palette, &save_label, false)
                 })
                 .inner;
             let (documents, waiting) = app
@@ -13894,7 +13968,7 @@ fn selection_bar(app: &mut App, ui: &mut egui::Ui, chat: &str, selected: &[Strin
             if documents.len() + waiting > 1 && ui.available_width() > OPEN_TOGETHER_ROOM {
                 let open = ui
                     .add_enabled_ui(waiting == 0, |ui| {
-                        theme::pill_button(
+                        frosted_pill_button(
                             ui,
                             &palette,
                             &crate::i18n::gettext(locale, "Open together"),

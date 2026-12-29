@@ -12382,7 +12382,7 @@ mod tests {
                     .find(|(text, _, _)| text == label)
                     .map(|(_, _, pos)| pos)
             };
-            let delete = find(&mut app, "Delete…").expect("the selection bar offers Delete");
+            let delete = find(&mut app, "Delete").expect("the selection bar offers Delete");
             click(&mut app, delete);
             render(&mut app, &ctx);
             let everyone = find(&mut app, "Delete for everyone").expect("menu item");
