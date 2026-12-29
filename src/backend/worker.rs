@@ -23186,6 +23186,7 @@ mod receipt_tests {
         for (id, order) in [("waiting", 1), ("newer", 2)] {
             let mut row = crate::archive::tests::message(PEER, id, 100, true);
             row.content = waiting.clone();
+            row.status = Delivery::Sent;
             row.history_order = Some(order);
             worker.archive.insert_message(&row, None).unwrap();
         }
