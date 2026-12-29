@@ -586,6 +586,25 @@ impl Worker {
         }
     }
 
+    pub(super) async fn set_call_screen_share(&mut self, generation: u64, parent: Option<isize>) {
+        let Some(runtime) = self
+            .call
+            .as_mut()
+            .filter(|runtime| runtime.call.generation() == generation)
+        else {
+            return;
+        };
+        let result = match parent {
+            Some(parent) => runtime.call.pick_screen(parent),
+            None => runtime.call.stop_screen_share().await,
+        };
+        let update = runtime.call.update();
+        self.emit_call(update);
+        if let Err(error) = result {
+            self.emit(Event::Error(error.to_string()));
+        }
+    }
+
     /// The microphone Settings picked, checked against `devices`: one the machine no longer has
     /// falls back to the system default, and the call screen says so.
     fn preferred_microphone(&self, devices: &calls::DeviceList) -> calls::ResolvedDevices {
@@ -721,8 +740,45 @@ impl Worker {
     }
 
     /// One video frame from the current call, straight to the UI.
-    pub(super) fn call_frame(&mut self, tick: VideoTick) {
+    pub(super) async fn call_frame(&mut self, tick: VideoTick) {
         match tick {
+            VideoTick::ScreenReady(id) => {
+                let Some(runtime) = self
+                    .call
+                    .as_mut()
+                    .filter(|runtime| runtime.call.owns_screen_capture(id))
+                else {
+                    return;
+                };
+                let error = if let Err(error) = runtime.call.start_screen_share().await {
+                    let _ = runtime.call.stop_screen_share().await;
+                    Some(error.to_string())
+                } else {
+                    None
+                };
+                let update = runtime.call.update();
+                self.emit_call(update);
+                if let Some(error) = error {
+                    self.emit(Event::Error(error));
+                }
+            }
+            VideoTick::ScreenClosed { id, error } => {
+                let Some(runtime) = self
+                    .call
+                    .as_mut()
+                    .filter(|runtime| runtime.call.owns_screen_capture(id))
+                else {
+                    return;
+                };
+                let stopped = runtime.call.stop_screen_share().await;
+                let update = runtime.call.update();
+                self.emit_call(update);
+                if let Err(error) = stopped {
+                    self.emit(Event::Error(error.to_string()));
+                } else if let Some(error) = error {
+                    self.emit(Event::Error(error.to_owned()));
+                }
+            }
             VideoTick::Lost => {
                 if let Some(handle) = self.call.as_ref().and_then(|runtime| runtime.call.handle()) {
                     handle.request_peer_keyframe(KeyframeUrgency::Coalesced);
@@ -1454,8 +1510,8 @@ mod tests {
 
     /// A group call reaches the window under the app's own ids, without our own roster entry, and
     /// is filed in its group, under the member who rang, once it is over.
-    #[test]
-    fn a_group_call_is_drawn_and_filed_under_its_group() {
+    #[tokio::test]
+    async fn a_group_call_is_drawn_and_filed_under_its_group() {
         use crate::calls::test_offers::{GROUP, group_offer, member};
         let (mut worker, events, _, _) = super::super::receipt_tests::worker();
         worker.archive.ensure_chat(GROUP, "Book club").unwrap();
@@ -1492,10 +1548,12 @@ mod tests {
 
         // A member's picture reaches the window under their chat id, and turns their tile.
         let image = std::sync::Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::BLACK));
-        worker.call_frame(VideoTick::RemoteFrom {
-            sender: "200000000000001:5@lid".parse().unwrap(),
-            image,
-        });
+        worker
+            .call_frame(VideoTick::RemoteFrom {
+                sender: "200000000000001:5@lid".parse().unwrap(),
+                image,
+            })
+            .await;
         let events: Vec<Event> = events.try_iter().collect();
         assert!(events.iter().any(|event| matches!(
             event,

@@ -44,10 +44,11 @@ pub struct CallPerson {
     pub picture: Option<std::path::PathBuf>,
     /// Whether the call service counts them as in the call, not only asked.
     pub joined: bool,
-    /// Whether their camera's picture is arriving.
+    /// Whether their video is arriving.
     pub video: bool,
     /// Whether their microphone is muted.
     pub muted: bool,
+    pub sharing_screen: bool,
 }
 
 /// The live call floating in a small always-on-top window of its own
@@ -212,6 +213,7 @@ impl App {
                 joined: true,
                 video: false,
                 muted,
+                sharing_screen: false,
             })
         })
     }
@@ -236,6 +238,7 @@ impl App {
                     joined: person.joined,
                     video: person.video,
                     muted: person.muted,
+                    sharing_screen: person.sharing_screen,
                     id: person.id,
                 })
                 .collect()
@@ -847,6 +850,27 @@ impl App {
             Action::StartCall(chat) => self.place_call(chat, false),
             Action::StartVideoCall(chat) => self.place_call(chat, true),
             Action::SetCallCamera(on) => self.send_call_command(Command::SetCallCamera(on)),
+            Action::SetCallScreenShare { generation, on } => {
+                #[cfg(target_os = "windows")]
+                let picker_parent = self.call_share_parent;
+                #[cfg(not(target_os = "windows"))]
+                let picker_parent = Some(0);
+                if on && picker_parent.is_none() {
+                    self.toast_error(crate::i18n::gettext(
+                        self.locale,
+                        "Could not open the screen sharing picker",
+                    ));
+                } else if self
+                    .call
+                    .as_ref()
+                    .is_some_and(|call| call.generation == generation)
+                {
+                    self.send_call_command(Command::SetCallScreenShare {
+                        generation,
+                        parent: if on { picker_parent } else { None },
+                    });
+                }
+            }
             Action::SetCallCameraDevice(device) => {
                 self.send_call_command(Command::SetCallCameraDevice(device));
             }
@@ -992,6 +1016,7 @@ mod tests {
             muted: false,
             peer_muted: false,
             camera_on: false,
+            screen_share: crate::calls::ScreenShare::Off,
             remote_video: false,
             video_requested: false,
             outcome: None,
@@ -1234,6 +1259,7 @@ mod tests {
                 link: false,
                 caller: None,
                 participants: vec![Participant {
+                    sharing_screen: false,
                     id: ADA.to_owned(),
                     joined: true,
                     video,

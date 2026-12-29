@@ -1234,7 +1234,7 @@ async fn serve(
                     Some(frames) => frames.recv().await.ok(),
                     None => std::future::pending().await,
                 }
-            } => worker.call_frame(tick),
+            } => worker.call_frame(tick).await,
             _ = async {
                 match deadline {
                     Some(deadline) => tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await,
@@ -8006,6 +8006,9 @@ impl Worker {
             Command::HangupCall => self.hangup_call().await,
             Command::SetCallMuted(muted) => self.set_call_muted(muted).await,
             Command::SetCallCamera(on) => self.set_call_camera(on).await,
+            Command::SetCallScreenShare { generation, parent } => {
+                self.set_call_screen_share(generation, parent).await;
+            }
             Command::SetCallMicrophone(device) => self.set_call_microphone(device),
             Command::SetCallSpeaker(device) => self.set_call_speaker(device),
             Command::SetCallCameraDevice(device) => self.set_call_camera_device(device).await,

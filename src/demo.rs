@@ -3669,6 +3669,13 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
             // A group's video call: three members' cameras on, Pablo's off, and
             // ours in the corner.
             "call-group-video" => group_call_sample(app, false, true),
+            "call-group-screen-share" => {
+                group_call_sample(app, false, true);
+                if let Some(call) = app.call.as_mut() {
+                    call.camera_on = false;
+                    call.screen_share = crate::calls::ScreenShare::Sharing;
+                }
+            }
             // A call we started in the group: nobody has joined yet, so
             // everyone on it reads Invited while it rings.
             "call-group-calling" => {
@@ -5589,6 +5596,7 @@ pub fn call_sample(app: &mut App, incoming: bool, video: bool) {
         muted: false,
         peer_muted: false,
         camera_on: video,
+        screen_share: crate::calls::ScreenShare::Off,
         remote_video: video && !incoming,
         video_requested: false,
         outcome: None,
@@ -5633,6 +5641,7 @@ pub fn group_call_sample(app: &mut App, incoming: bool, video: bool) {
             participants: roster
                 .iter()
                 .map(|(id, joined)| crate::calls::Participant {
+                    sharing_screen: false,
                     id: (*id).to_owned(),
                     joined: *joined,
                     video: sending(id),
@@ -8098,6 +8107,7 @@ mod tests {
             "call-group",
             "call-group-active",
             "call-group-video",
+            "call-group-screen-share",
             "call-group-muted",
             "call-group-calling",
             "call-group-on-phone",

@@ -12,7 +12,7 @@ use std::time::Instant;
 use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, TextureOptions, Vec2, vec2};
 
 use crate::app::{App, CallPerson};
-use crate::calls::{CallOutcome, CallPhase, CallUpdate, PeerAudio, SilenceReason};
+use crate::calls::{CallOutcome, CallPhase, CallUpdate, PeerAudio, ScreenShare, SilenceReason};
 use crate::i18n::{Locale, gettext};
 use crate::model::Action;
 use crate::theme::{self, Icon, Palette};
@@ -454,6 +454,12 @@ pub(crate) fn status(locale: Locale, call: &CallUpdate) -> String {
         // Answered, and the media is still coming up.
         CallPhase::Connecting | CallPhase::Accepted => gettext(locale, "Connecting…").into_owned(),
         // The length runs from when the media came up, not from the button.
+        CallPhase::Active if call.screen_share == ScreenShare::Sharing => {
+            gettext(locale, "You are sharing your screen").into_owned()
+        }
+        CallPhase::Active if call.screen_share == ScreenShare::Picking => {
+            gettext(locale, "Choose a screen or window to share").into_owned()
+        }
         CallPhase::Active => call
             .started
             .map(elapsed)
@@ -582,7 +588,8 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
     // library refuses to turn a group's voice call into one, so no button
     // offers it.
     let camera = call.group.is_none() || call.video;
-    let buttons = if camera { 4.0 } else { 3.0 };
+    let share = call.can_share_screen();
+    let buttons = 3.0 + f32::from(u8::from(camera) + u8::from(share));
     {
         ui.spacing_mut().item_spacing.x = CONTROL_GAP;
         let width = buttons * CONTROL + (buttons - 1.0) * CONTROL_GAP;
@@ -632,8 +639,24 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
                 palette.window,
             )
         };
-        if camera && control(ui, icon, fill, tint, &tip, call.phase.is_connected()).clicked() {
+        let camera_enabled = call.phase.is_connected() && call.screen_share != ScreenShare::Sharing;
+        if camera && control(ui, icon, fill, tint, &tip, camera_enabled).clicked() {
             app.actions.push(Action::SetCallCamera(!call.camera_on));
+        }
+
+        if share {
+            let (tip, on) = screen_share_control(locale, call.screen_share);
+            let (fill, tint) = if on {
+                (palette.surface_active, palette.text)
+            } else {
+                (palette.text, palette.window)
+            };
+            if control(ui, Icon::Monitor, fill, tint, &tip, true).clicked() {
+                app.actions.push(Action::SetCallScreenShare {
+                    generation: call.generation,
+                    on,
+                });
+            }
         }
 
         let open = app.call_devices_open;
@@ -662,6 +685,17 @@ fn controls(ui: &mut egui::Ui, app: &mut App, call: &CallUpdate, palette: &Palet
             app.actions.push(Action::HangupCall);
         }
         devices_button.rect
+    }
+}
+
+pub(crate) fn screen_share_control(
+    locale: Locale,
+    screen: ScreenShare,
+) -> (std::borrow::Cow<'static, str>, bool) {
+    match screen {
+        ScreenShare::Off => (gettext(locale, "Share screen"), true),
+        ScreenShare::Picking => (gettext(locale, "Cancel screen sharing"), false),
+        ScreenShare::Sharing => (gettext(locale, "Stop sharing"), false),
     }
 }
 
@@ -1258,7 +1292,15 @@ fn group_live(
                     if let Some(kept) = kept {
                         app.call_member_textures.insert(person.id.clone(), kept);
                     }
-                    video_tile(ui, &person.name, texture, image_size(&image), rect, false);
+                    video_tile(
+                        ui,
+                        &person.name,
+                        texture,
+                        image_size(&image),
+                        rect,
+                        false,
+                        person.sharing_screen,
+                    );
                 }
                 None => person_tile(ui, locale, palette, person, rect),
             },
@@ -1271,7 +1313,7 @@ fn group_live(
                     "zapfast-call-local",
                     &image,
                 );
-                video_tile(ui, &you, texture, image_size(&image), rect, true);
+                video_tile(ui, &you, texture, image_size(&image), rect, true, false);
                 if call.muted {
                     muted_badge(ui, palette, rect);
                 }
@@ -1358,13 +1400,17 @@ fn video_tile(
     size: Vec2,
     rect: Rect,
     mirrored: bool,
+    sharing: bool,
 ) {
-    let uv = cover_uv(size, rect.size());
-    let uv = if mirrored { mirror_uv(uv) } else { uv };
-    egui::Image::new((texture, rect.size()))
+    let (picture, uv) = tile_video_bounds(size, rect, mirrored, sharing);
+    let radius = CornerRadius::same(theme::RADIUS_CARD);
+    if sharing {
+        ui.painter().rect_filled(rect, radius, Color32::BLACK);
+    }
+    egui::Image::new((texture, picture.size()))
         .uv(uv)
-        .corner_radius(CornerRadius::same(theme::RADIUS_CARD))
-        .paint_at(ui, rect);
+        .corner_radius(radius)
+        .paint_at(ui, picture);
     let label = ui.painter().layout_no_wrap(
         name.to_owned(),
         theme::semibold(theme::TEXT_CONTROL),
@@ -1386,6 +1432,20 @@ fn video_tile(
         label,
         Color32::WHITE,
     );
+}
+
+pub(crate) fn tile_video_bounds(
+    size: Vec2,
+    rect: Rect,
+    mirrored: bool,
+    sharing: bool,
+) -> (Rect, Rect) {
+    if sharing {
+        let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+        return (fit_inside(rect, size), uv);
+    }
+    let uv = cover_uv(size, rect.size());
+    (rect, if mirrored { mirror_uv(uv) } else { uv })
 }
 
 /// Flips a texture rectangle horizontally so our own camera preview reads like

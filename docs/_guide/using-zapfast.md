@@ -735,6 +735,20 @@ and group calls do not yet. If WhatsApp has not turned on group calls from a
 computer for your account, starting one says so: ask someone in the group to
 call it, and answer here.
 
+#### Share your screen
+
+In an active group video call, select **Share screen** (the monitor button).
+Use the system picker to choose a whole display or a specific app window.
+On Linux the desktop's sharing portal decides which sources are available,
+and on macOS the picker requires macOS 14 or later. Windows uses the system
+capture picker.
+
+Your selection takes over the outgoing camera picture while you share, and
+your microphone continues to follow the call's mute and push-to-talk controls.
+Select **Stop sharing** in the call or its floating window to return to the
+previous camera state. Closing the source, hanging up, or locking Zeus also
+ends the share.
+
 One call at a time: a call to another of your numbers while one is up is
 declined there. With several numbers linked, a call to a number that is not on
 screen still rings, under that number's own names.

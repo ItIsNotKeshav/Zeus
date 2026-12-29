@@ -536,6 +536,7 @@ fn group_tiles(app: &mut App, ui: &egui::Ui, call: &CallUpdate, shown: &Shown, c
                         call::image_size(&image),
                         rect,
                         false,
+                        person.sharing_screen,
                     );
                 }
                 None => face_tile(ui, &palette, person, rect),
@@ -547,7 +548,15 @@ fn group_tiles(app: &mut App, ui: &egui::Ui, call: &CallUpdate, shown: &Shown, c
                     "zapfast-call-local",
                     &image,
                 );
-                picture_tile(ui, &you, texture, call::image_size(&image), rect, true);
+                picture_tile(
+                    ui,
+                    &you,
+                    texture,
+                    call::image_size(&image),
+                    rect,
+                    true,
+                    false,
+                );
             }
             Tile::MyPhoto(me) => face_tile(ui, &palette, me, rect),
             Tile::More(rest) => {
@@ -574,13 +583,17 @@ fn picture_tile(
     size: Vec2,
     rect: Rect,
     mirrored: bool,
+    sharing: bool,
 ) {
-    let uv = call::cover_uv(size, rect.size());
-    let uv = if mirrored { call::mirror_uv(uv) } else { uv };
-    egui::Image::new((texture, rect.size()))
+    let (picture, uv) = call::tile_video_bounds(size, rect, mirrored, sharing);
+    let radius = CornerRadius::same(INNER_RADIUS);
+    if sharing {
+        ui.painter().rect_filled(rect, radius, Color32::BLACK);
+    }
+    egui::Image::new((texture, picture.size()))
         .uv(uv)
-        .corner_radius(CornerRadius::same(INNER_RADIUS))
-        .paint_at(ui, rect);
+        .corner_radius(radius)
+        .paint_at(ui, picture);
     name_plate(ui, name, rect);
 }
 
@@ -785,7 +798,8 @@ fn controls(
     }
 
     // Along the bottom, in the middle: mute, the camera, hang up.
-    let count = if call.video { 3.0 } else { 2.0 };
+    let share = call.can_share_screen();
+    let count = 2.0 + f32::from(u8::from(call.video) + u8::from(share));
     let width = count * BUTTON + (count - 1.0) * BUTTON_GAP;
     let row = Rect::from_min_size(
         pos2(card.center().x - width / 2.0, card.bottom() - EDGE - BUTTON),
@@ -829,11 +843,22 @@ fn controls(
                     over_picture,
                     &palette,
                     &tip,
-                    connected,
+                    connected && call.screen_share != crate::calls::ScreenShare::Sharing,
                 )
                 .clicked()
                 {
                     app.actions.push(Action::SetCallCamera(!call.camera_on));
+                }
+            }
+            if share {
+                let (tip, on) = call::screen_share_control(locale, call.screen_share);
+                if round_button(ui, Icon::Monitor, !on, over_picture, &palette, &tip, true)
+                    .clicked()
+                {
+                    app.actions.push(Action::SetCallScreenShare {
+                        generation: call.generation,
+                        on,
+                    });
                 }
             }
             let tip = gettext(locale, "Hang up");

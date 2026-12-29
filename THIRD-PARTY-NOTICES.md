@@ -1,5 +1,12 @@
 # Third-party notices
 
+## Linux screen capture
+
+Linux builds link libdbus from the `libdbus-sys` package for the desktop
+sharing portal. The package includes the upstream D-Bus source and its
+`vendor/dbus/COPYING` file (Academic Free License 2.1 or GNU GPL 2.0 or later).
+[Source and license files](https://docs.rs/crate/libdbus-sys/0.2.7/source/vendor/dbus/).
+
 ## English spelling dictionaries
 
 `assets/spelling/en_US.aff`, `en_US.dic`, `en_GB.aff` and `en_GB.dic`, built
