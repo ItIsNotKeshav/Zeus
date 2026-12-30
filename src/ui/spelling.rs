@@ -5,9 +5,12 @@
 //! editors, so a half-typed word does not flash red at every keystroke.
 
 use std::hash::{Hash, Hasher};
+use std::time::Duration;
 
 use egui::{Galley, Pos2, Stroke, Ui, pos2};
 
+use super::widgets::{self, FrostedPopup};
+use crate::model::Action;
 use crate::spelling::{self, Spelling, Word};
 use crate::theme::{self, Palette};
 
@@ -42,7 +45,8 @@ fn hash(value: impl Hash) -> u64 {
 }
 
 /// The misspelled words of `text`, in the field `id`, leaving out the one
-/// being typed at `caret`. `changed` says the text changed this frame.
+/// being typed at `caret`, and the misspelling ending at the caret, if any.
+/// `changed` says the text changed this frame.
 pub fn marks(
     ui: &Ui,
     id: egui::Id,
@@ -51,9 +55,9 @@ pub fn marks(
     text: &str,
     caret: Option<usize>,
     changed: bool,
-) -> Vec<Word> {
+) -> (Vec<Word>, Option<Word>) {
     if language == Spelling::Off {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let ctx = ui.ctx();
     let memory_id = id.with("spelling");
@@ -78,8 +82,126 @@ pub fn marks(
         .filter(|word| Some(word.chars.end) != typing)
         .cloned()
         .collect();
+    let at_caret = word_ending_at(&memory.marks, caret).cloned();
     ctx.data_mut(|data| data.insert_temp(memory_id, memory));
-    marks
+    (marks, at_caret)
+}
+
+fn word_ending_at(words: &[Word], caret: Option<usize>) -> Option<&Word> {
+    let caret = caret?;
+    words.iter().find(|word| word.chars.end == caret)
+}
+
+const SUGGESTION_PAUSE: Duration = Duration::from_millis(300);
+
+#[derive(Clone)]
+struct AutomaticMenu {
+    word: Word,
+    language: Spelling,
+    ready_at: f64,
+    suggestions: Option<Vec<String>>,
+    dismissed: bool,
+}
+
+fn automatic_menu_id() -> egui::Id {
+    egui::Id::new("composer-text").with("automatic-spelling")
+}
+
+pub fn automatic_menu_open(ctx: &egui::Context) -> bool {
+    let id = automatic_menu_id();
+    ctx.read_response(id).is_some()
+        && ctx.data_mut(|data| {
+            data.get_temp::<AutomaticMenu>(id)
+                .is_some_and(|menu| !menu.dismissed)
+        })
+}
+
+/// Offers replacements when the caret rests at the end of a misspelling.
+pub fn automatic_menu(
+    ui: &Ui,
+    response: &egui::Response,
+    palette: &Palette,
+    language: Spelling,
+    candidate: Option<(Word, egui::Rect)>,
+) -> Option<Action> {
+    let ctx = &response.ctx;
+    let id = automatic_menu_id();
+    let pointer_in_menu = ctx.read_response(id).is_some_and(|menu| {
+        ctx.pointer_interact_pos()
+            .is_some_and(|pointer| menu.rect.contains(pointer))
+    });
+    let focused = ctx.input(|input| input.focused);
+    let eligible = focused && (response.has_focus() || pointer_in_menu);
+    let Some((word, bounds)) = candidate.filter(|_| eligible) else {
+        ctx.data_mut(|data| data.remove::<AutomaticMenu>(id));
+        theme::forget_motion(ctx, id.with("appear"));
+        return None;
+    };
+
+    let now = ctx.input(|input| input.time);
+    let mut menu = ctx
+        .data_mut(|data| data.get_temp::<AutomaticMenu>(id))
+        .filter(|menu| menu.word == word && menu.language == language)
+        .unwrap_or_else(|| AutomaticMenu {
+            word,
+            language,
+            ready_at: now + SUGGESTION_PAUSE.as_secs_f64(),
+            suggestions: None,
+            dismissed: false,
+        });
+
+    let mut action = None;
+    if response.secondary_clicked() {
+        menu.dismissed = true;
+    }
+    if !menu.dismissed {
+        if now < menu.ready_at {
+            ctx.request_repaint_after(Duration::from_secs_f64(menu.ready_at - now));
+        } else {
+            let word = &menu.word;
+            let suggestions = menu
+                .suggestions
+                .get_or_insert_with(|| spelling::suggestions(ctx, language, &word.text));
+            if !suggestions.is_empty() {
+                let labels: Vec<&str> = suggestions.iter().map(String::as_str).collect();
+                let mut open = true;
+                egui::Popup::from_response(response)
+                    .id(id)
+                    .at_position(bounds.left_top())
+                    .align(egui::RectAlign::TOP_START)
+                    .gap(6.0)
+                    .width(widgets::menu_width(ui, &labels, false))
+                    .open_bool(&mut open)
+                    .show_lifted(ctx, palette, |ui| {
+                        for suggestion in suggestions {
+                            if widgets::menu_item(ui, palette, None, suggestion) {
+                                action = Some(Action::ReplaceComposerWord {
+                                    start: word.chars.start,
+                                    end: word.chars.end,
+                                    word: word.text.clone(),
+                                    with: suggestion.clone(),
+                                });
+                                ui.close();
+                            }
+                        }
+                        let top = ui.min_rect().expand(3.0);
+                        ui.painter().line_segment(
+                            [
+                                top.left_top() + egui::vec2(8.0, 0.0),
+                                top.right_top() - egui::vec2(8.0, 0.0),
+                            ],
+                            Stroke::new(1.0, palette.text.gamma_multiply(0.10)),
+                        );
+                    });
+                menu.dismissed = !open;
+            }
+        }
+    }
+    if menu.dismissed {
+        theme::forget_motion(ctx, id.with("appear"));
+    }
+    ctx.data_mut(|data| data.insert_temp(id, menu));
+    action
 }
 
 /// Draws a wavy line in the palette's danger colour under each of `marks`,
@@ -170,4 +292,20 @@ pub fn target_at(
         suggestions,
         added: added_here,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automatic_suggestions_target_only_a_word_ending_at_the_caret() {
+        let words = spelling::words("🙂 definately tomorow");
+        let first = &words[0];
+        assert_eq!(first.text, "definately");
+        assert_eq!(word_ending_at(&words, Some(first.chars.end)), Some(first));
+        assert_eq!(word_ending_at(&words, Some(first.chars.end - 1)), None);
+        assert_eq!(word_ending_at(&words, Some(first.chars.end + 1)), None);
+        assert_eq!(word_ending_at(&words, None), None);
+    }
 }

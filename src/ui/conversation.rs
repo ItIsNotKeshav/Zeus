@@ -2624,7 +2624,7 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                         .char_range()
                                         .filter(|range| range.is_empty())
                                         .map(|range| range.primary.index.0);
-                                    let marks = super::spelling::marks(
+                                    let (marks, word_at_caret) = super::spelling::marks(
                                         ui,
                                         id,
                                         spelling,
@@ -2641,6 +2641,26 @@ fn composer(app: &mut App, ui: &mut egui::Ui, chat: &Chat) {
                                         output.galley_pos,
                                         &marks,
                                     );
+                                    let automatic_candidate = word_at_caret
+                                        .filter(|_| app.mention_start.is_none() && !app.demo_spelling_menu)
+                                        .and_then(|word| {
+                                            let (_, row) = crate::bidi::char_bounds_by_row(
+                                                &output.galley,
+                                                word.chars.start,
+                                                word.chars.end,
+                                            ).pop()?;
+                                            let bounds = row.translate(output.galley_pos.to_vec2());
+                                            ui.clip_rect().intersects(bounds).then_some((word, bounds))
+                                        });
+                                    if let Some(action) = super::spelling::automatic_menu(
+                                        ui,
+                                        &output.response.response,
+                                        &palette,
+                                        spelling,
+                                        automatic_candidate,
+                                    ) {
+                                        app.actions.push(action);
+                                    }
                                     // The menu opens as the button comes up, so the word
                                     // is found then too.
                                     if output.response.response.secondary_clicked()

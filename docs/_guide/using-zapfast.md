@@ -17,7 +17,9 @@ to make Enter add a line and send with Ctrl+Enter (Command+Enter on macOS).
 `*bold*`, `_italic_`, `~strike~`, and ```` ```monospace ```` ```` format
 like WhatsApp, and a message of nothing but emoji shows large.
 Misspelled words in the message field get a wavy red underline once you
-move past them. Right-click one for up to four suggestions, **Add to
+move past them. Pause with the caret at the end of a misspelled word to
+see up to four suggested replacements. Click a suggestion to apply it, or
+press Escape to dismiss the popup. The word’s context menu also offers **Add to
 dictionary** (kept in your settings), or **Ignore** (until Zeus quits); a word
 you added offers **Remove from dictionary**. Links, `@mentions`, `#tags`,
 monospace, words with digits or capitals inside (`WhatsApp`), and words in
