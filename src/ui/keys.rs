@@ -224,6 +224,7 @@ pub fn handle(app: &mut App, ctx: &egui::Context) {
         });
     }
     let escape = (!menu_open || app.reaction_target.is_some())
+        && !super::spelling::automatic_menu_open(ctx)
         && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
     if escape {
         if app.page == Page::Settings && super::settings::close_accent_picker(ctx) {

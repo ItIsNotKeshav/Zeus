@@ -4586,6 +4586,11 @@ pub fn apply_flags(app: &mut App, page: Option<&str>) {
                 app.focus_composer = true;
                 app.demo_spelling_menu = part == "spelling-menu";
             }
+            "spelling-auto" => {
+                app.open_chat = Some(SAMPLES[0].id.to_owned());
+                app.composer = "See you tomorow".to_owned();
+                app.focus_composer = true;
+            }
             "spelling-off" => app.settings.spelling = Some(crate::spelling::Spelling::Off),
             "emoji-complete" => {
                 app.composer = "hello :gri".to_owned();

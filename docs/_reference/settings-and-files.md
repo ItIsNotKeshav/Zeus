@@ -229,7 +229,9 @@ rows sits in its own white rounded card.
 - **Spell check**: **English (US)**, **English (UK)**, or **Off**. Until you
   pick one it follows your system: English (US) for the United States or no
   region, English (UK) for other English regions such as India or Australia.
-  Words added with **Add to dictionary** are saved in the settings file as
+  When enabled, suggestions appear after you pause at the end of a
+  misspelled word in the main composer. Words added with **Add to
+  dictionary** are saved in the settings file as
   `spelling_words`.
 - **Mention people with**: **@ only**, or `@` plus `/`, `+`, `#` or `&` to
   open a group's member list. The extra key counts at the start of the
